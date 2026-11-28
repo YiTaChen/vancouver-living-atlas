@@ -645,6 +645,129 @@ function flatSegment(b, id, a, z, width = 5, options = {}) {
   return passage(b, id, [a, z], width, options)[0];
 }
 
+function howeFareGates(b, centre, forward, lateral, yaw) {
+  const offsets = [-3.285, -1.635, -0.405, 0.825, 2.055, 3.285],
+    [x, y, z] = centre,
+    angle = (yaw * Math.PI) / 180,
+    id = 'waterfront-howe-fares';
+  for (const [index, offset] of offsets.entries()) {
+    const base = new THREE.Vector3(
+        x + offset * Math.cos(angle),
+        y,
+        z - offset * Math.sin(angle),
+      ),
+      position = (across, height, along) =>
+        tuple(
+          base
+            .clone()
+            .addScaledVector(lateral, across)
+            .addScaledVector(forward, along)
+            .add(new THREE.Vector3(0, height, 0)),
+        );
+    // Keep the original reader positions and solid envelopes. The working
+    // fare line is shown with its leaves held open against the housings.
+    b.box(
+      `${id}-reader-${index}`,
+      position(0, 0.53, 0),
+      [0.23, 1.06, 0.82],
+      'black',
+      'faregate',
+      yaw,
+      true,
+    );
+    const finish = (name, across, height, along, size, material) =>
+      b.box(
+        `${id}-${index}-${name}`,
+        position(across, height, along),
+        size,
+        material,
+        'finish',
+        yaw,
+      );
+    finish('steel-plinth', 0, 0.025, 0, [0.226, 0.05, 0.821], 'stainless');
+    finish('steel-top', 0, 1.055, 0, [0.228, 0.025, 0.808], 'stainless');
+    for (const side of [-1, 1]) {
+      finish(
+        `blue-fascia-${side}`,
+        0,
+        0.431,
+        side * 0.411,
+        [0.194, 0.762, 0.016],
+        'blue',
+      );
+      finish(
+        `reader-rim-${side}`,
+        0,
+        0.889,
+        side * 0.411,
+        [0.2, 0.142, 0.018],
+        'stainless',
+      );
+      finish(
+        `reader-face-${side}`,
+        0,
+        0.892,
+        side * 0.423,
+        [0.152, 0.098, 0.014],
+        'gate',
+      );
+      finish(
+        `tap-field-${side}`,
+        0,
+        0.897,
+        side * 0.432,
+        [0.105, 0.06, 0.01],
+        'blue',
+      );
+      finish(
+        `tap-mark-${side}`,
+        0,
+        0.897,
+        side * 0.438,
+        [0.053, 0.032, 0.006],
+        'white',
+      );
+      finish(
+        `tap-label-${side}`,
+        0,
+        0.722,
+        side * 0.422,
+        [0.088, 0.012, 0.007],
+        'white',
+      );
+      finish(
+        `tap-label-2-${side}`,
+        0,
+        0.697,
+        side * 0.422,
+        [0.065, 0.009, 0.007],
+        'white',
+      );
+      if (index + side < 0 || index + side >= offsets.length) continue;
+      const wideLane = Math.min(index, index + side) === 0;
+      finish(
+        `open-leaf-${side}`,
+        side * 0.116,
+        0.754,
+        0.012,
+        [0.025, 0.62, 0.32],
+        'black',
+      );
+      if (!wideLane)
+        finish(
+          `leaf-inset-${side}`,
+          side * 0.13,
+          0.754,
+          0.012,
+          [0.006, 0.575, 0.275],
+          'cream',
+        );
+    }
+    finish('status-post', 0, 1.109, 0, [0.109, 0.116, 0.14], 'black');
+    finish('status-top', 0, 1.166, 0, [0.086, 0.018, 0.106], 'light');
+  }
+}
+
 /** Join a wide landing to the narrower stair shaft without closing a lane. */
 function bankShoulderWalls(
   b,
@@ -1422,48 +1545,85 @@ export function rebuildWaterfront(input) {
     howePaidHall,
     tuple(vec(howeGateCentre).addScaledVector(howeGateLateral, 0.21)),
   );
-  b.fareGates(
-    'waterfront-howe-fares',
+  howeFareGates(
+    b,
     howeGateCentre,
-    [-3.285, -1.635, -0.405, 0.825, 2.055, 3.285],
+    howeGateDirection,
+    howeGateLateral,
     howeGateYaw,
   );
-  for (const side of [-1, 1])
+  for (const side of [-1, 1]) {
+    const start = vec(howeGateApproach).addScaledVector(
+        howeGateLateral,
+        side * 3.29,
+      ),
+      end = vec(howeGateDeparture).addScaledVector(
+        howeGateLateral,
+        side * 3.29,
+      ),
+      edge = (point, y) =>
+        tuple(
+          point
+            .clone()
+            .addScaledVector(howeGateLateral, side * -0.015)
+            .add(new THREE.Vector3(0, y, 0)),
+        );
     b.beam(
       `howe-farehall-perforated-panel-${side}`,
-      tuple(
-        vec(howeGateApproach)
-          .addScaledVector(howeGateLateral, side * 3.29)
-          .add(new THREE.Vector3(0, 1.325, 0)),
-      ),
-      tuple(
-        vec(howeGateDeparture)
-          .addScaledVector(howeGateLateral, side * 3.29)
-          .add(new THREE.Vector3(0, 1.325, 0)),
-      ),
+      tuple(start.clone().add(new THREE.Vector3(0, 1.325, 0))),
+      tuple(end.clone().add(new THREE.Vector3(0, 1.325, 0))),
       0.025,
       2.6,
-      'acoustic',
+      'howePerforated',
       'detail',
     );
+    for (const [index, height] of [0.065, 2.56].entries())
+      b.beam(
+        `howe-farehall-panel-rail-${side}-${index}`,
+        edge(start, height),
+        edge(end, height),
+        0.03,
+        index === 0 ? 0.105 : 0.046,
+        'stainless',
+        'finish',
+      );
+    for (let index = 0; index <= 4; index++) {
+      const divider = start.clone().lerp(end, index / 4);
+      b.box(
+        `howe-farehall-panel-mullion-${side}-${index}`,
+        edge(divider, 1.325),
+        [0.028, 2.53, 0.047],
+        'stainless',
+        'finish',
+        howeGateYaw,
+      );
+    }
+  }
   b.sign(
-    '↓ Exit  Howe Street · Waterfront Centre · Sinclair Centre',
-    tuple(vec(howeGateCentre).add(new THREE.Vector3(0, 2.37, 0))),
+    'Exit · Howe Street · Canada Place · Convention Centre · Waterfront Centre · Sinclair Centre',
+    tuple(
+      vec(howeGateCentre)
+        .addScaledVector(howeGateDirection, 0.018)
+        .add(new THREE.Vector3(0, 2.37, 0)),
+    ),
     (howeGateYaw * Math.PI) / 180,
-    6.4,
+    5.85,
     0.4,
+    '#f2eee7',
+    'howe-paid',
   );
   b.sign(
     'Expo Line  ↓  Platforms 1 · 2',
     tuple(
       vec(howeGateCentre)
-        .addScaledVector(howeGateDirection, -0.03)
+        .addScaledVector(howeGateDirection, -0.018)
         .add(new THREE.Vector3(0, 2.37, 0)),
     ),
     (howeGateYaw * Math.PI) / 180 + Math.PI,
-    6.4,
+    5.85,
     0.4,
-    '#004b7d',
+    '#104787',
+    'howe-unpaid',
   );
   b.s.authoredInterior.howeFareBoundary = {
     referencePhoto:
@@ -1518,28 +1678,144 @@ export function rebuildWaterfront(input) {
     howeMiddleWidth,
     howeLandingHeight,
   );
-  for (const part of b.s.geometryParts)
-    if (
+  for (const part of b.s.geometryParts) {
+    if (part.id.startsWith('waterfront-howe-upper-stairs-nosing-')) {
+      // Set the metal insert behind the tread face and lift it 1.1 cm clear
+      // of the concrete. At the bottom approach the former edge-aligned black
+      // strips produced visible alternating fragments along the stair noses.
+      part.centerM = tuple(
+        vec(part.centerM)
+          .addScaledVector(howeDirection, -0.012)
+          .add(new THREE.Vector3(0, 0.01, 0)),
+      );
+      part.sizeM = [part.sizeM[0] - 0.024, 0.01, 0.022];
+      part.material = 'howeStainless';
+      part.role = 'finish';
+    } else if (
       part.id.startsWith('waterfront-howe-upper-') &&
       part.id.includes('-balustrade-')
     ) {
-      part.material = 'stainless';
+      part.material = 'escalator';
       part.sizeM[0] = 0.07;
     }
-  for (const [i, offset] of [-2.2, 2.2].entries())
+  }
+  // The photographed lower station uses solid dark skirts, tubular stair
+  // supports, polished trim, and black belts curling into the landing. Keep
+  // those attachments separate from the station's existing pedestrian hull.
+  const howeBankYaw =
+    (Math.atan2(howeDirection.x, howeDirection.z) * 180) / Math.PI;
+  const howeAt = (s, offset, height) =>
+    tuple(
+      vec(howeBottom)
+        .addScaledVector(howeDirection, s)
+        .addScaledVector(howeLateral, offset)
+        .add(new THREE.Vector3(0, height, 0)),
+    );
+  for (const [i, offset] of [-2.2, 2.2].entries()) {
     b.box(
       `howe-escalator-approach-plate-${i}`,
-      tuple(
-        vec(howeBottom)
-          .addScaledVector(howeLateral, offset)
-          .addScaledVector(howeDirection, 0.38)
-          .add(new THREE.Vector3(0, 0.014, 0)),
-      ),
+      howeAt(0.38, offset, 0.014),
       [1.42, 0.026, 0.76],
-      'steel',
+      'howeStainless',
       'detail',
-      (Math.atan2(howeDirection.x, howeDirection.z) * 180) / Math.PI,
+      howeBankYaw,
     );
+    b.box(
+      `howe-escalator-comb-${i}`,
+      howeAt(0.055, offset, 0.032),
+      [1.09, 0.01, 0.06],
+      'escalator',
+      'finish',
+      howeBankYaw,
+    );
+    for (const side of [-1, 1]) {
+      const rail = offset + side * 0.48,
+        id = `howe-escalator-terminal-${i}-${side}`,
+        returnProfile = [
+          [-0.06, 1.002],
+          [0.16, 0.989],
+          [0.35, 0.944],
+          [0.51, 0.854],
+          [0.62, 0.702],
+          [0.66, 0.51],
+          [0.63, 0.31],
+        ];
+      b.beam(
+        `${id}-incline-trim`,
+        tuple(
+          vec(howeTop)
+            .addScaledVector(howeLateral, rail)
+            .add(new THREE.Vector3(0, 0.918, 0)),
+        ),
+        howeAt(0, rail, 0.918),
+        0.107,
+        0.046,
+        'howeStainless',
+        'finish',
+      );
+      for (let j = 1; j < returnProfile.length; j++) {
+        const [start, startY] = returnProfile[j - 1],
+          [end, endY] = returnProfile[j];
+        b.beam(
+          `${id}-belt-${j}`,
+          howeAt(start, rail, startY),
+          howeAt(end, rail, endY),
+          0.082,
+          0.065,
+          'black',
+          'finish',
+        );
+        b.beam(
+          `${id}-trim-${j}`,
+          howeAt(start, rail, startY - 0.08),
+          howeAt(end, rail, endY - 0.08),
+          0.152,
+          0.1,
+          'howeStainless',
+          'finish',
+        );
+      }
+      for (const [section, near, far, top] of [
+        [0, -0.035, 0.23, 0.89],
+        [1, 0.23, 0.42, 0.84],
+        [2, 0.42, 0.56, 0.72],
+        [3, 0.56, 0.64, 0.5],
+      ])
+        b.box(
+          `${id}-skirt-${section}`,
+          howeAt((near + far) / 2, rail, (top + 0.095) / 2),
+          [0.134, top - 0.095, far - near + 0.008],
+          'escalator',
+          'finish',
+          howeBankYaw,
+        );
+      b.box(
+        `${id}-brushed-foot`,
+        howeAt(0.38, rail, 0.096),
+        [0.146, 0.145, 0.53],
+        'howeStainless',
+        'finish',
+        howeBankYaw,
+      );
+    }
+  }
+  for (const side of [-1, 1]) {
+    const offset = side * 1.33;
+    const postFractions = [0.08, 0.23, 0.38, 0.53, 0.68, 0.83, 0.96];
+    for (const [i, fraction] of postFractions.entries()) {
+      const post = vec(howeTop)
+        .lerp(vec(howeBottom), fraction)
+        .addScaledVector(howeLateral, offset);
+      b.box(
+        `howe-central-stair-rail-post-${side}-${i}`,
+        tuple(post.add(new THREE.Vector3(0, 0.48, 0))),
+        [0.034, 0.98, 0.034],
+        'howeStainless',
+        'finish',
+        howeBankYaw,
+      );
+    }
+  }
   const howeLowerTop = [-42.11684546, -2.2, 87.45262666],
     howeLowerBottom = [-42.59920296, -7, 73.16344279];
   const lowerDir = vec(howeLowerBottom)
@@ -1647,85 +1923,73 @@ export function rebuildWaterfront(input) {
     mall,
     [-43.03, -2.2, 99.88624779],
   );
-  // Place the photographed recessed fixtures on the visible soffit face.
-  // Their top surfaces meet the underside of the existing ceiling panel.
+  const howeFinishedSurfaces = [
+    howeMiddleFirst,
+    howeJunction,
+    howeMiddleLast,
+    howePaidHall,
+  ];
+  for (const part of b.s.geometryParts) {
+    if (howeFinishedSurfaces.some((id) => part.id === `floor-${id}`))
+      part.material = 'howeFloor';
+    if (howeFinishedSurfaces.some((id) => part.id === `${id}-ceiling`))
+      part.material = 'howeCeiling';
+  }
+
+  // Low-profile discs share a 20-segment cylinder. The physical soffit and
+  // walking surfaces retain their authored bounds.
+  const downlight = (id, x, underside, z) => {
+    b.box(
+      `${id}-rim`,
+      [x, underside - 0.006, z],
+      [0.28, 0.012, 0.28],
+      'steel',
+      'ceiling-finish-disc',
+    );
+    b.box(
+      `${id}-lens`,
+      [x, underside - 0.01, z],
+      [0.24, 0.008, 0.24],
+      'light',
+      'ceiling-finish-disc',
+    );
+  };
   const howeCeilingUnderside = howeBottom[1] + howeLandingHeight - 0.09;
   for (const [i, [x, z]] of [
     [-44.6, 93.8],
     [-40.6, 93.8],
     [-44.6, 97.8],
     [-40.6, 97.8],
-  ].entries()) {
-    for (let strip = 0; strip < 16; strip++) {
-      const offset = -0.12 + (strip + 0.5) * 0.015,
-        span = 2 * Math.sqrt(0.12 * 0.12 - offset * offset);
-      b.box(
-        `howe-recessed-light-${i}-${strip}`,
-        [x + offset, howeCeilingUnderside - 0.008, z],
-        [0.015, 0.016, span],
-        'light',
-        'ceiling',
-      );
+  ].entries())
+    downlight(`howe-recessed-light-${i}`, x, howeCeilingUnderside, z);
+
+  // Replace the generic strips in these photographed ceiling bands.
+  const litPassages = [howeMiddleFirst, howeMiddleLast, howePaidHall];
+  b.s.geometryParts = b.s.geometryParts.filter(
+    (part) => !litPassages.some((id) => part.id === `${id}-light`),
+  );
+  for (const id of litPassages) {
+    const ceiling = b.s.geometryParts.find(
+        (part) => part.id === `${id}-ceiling`,
+      ),
+      floor = b.s.floorSurfaces.find((surface) => surface.surfaceId === id),
+      lateral = vec(floor.verticesM[3])
+        .sub(vec(floor.verticesM[0]))
+        .normalize(),
+      underside = ceiling.centerM[1] - ceiling.sizeM[1] / 2;
+    for (const side of [-1, 1]) {
+      const centre = vec(ceiling.centerM).addScaledVector(lateral, side * 1.36);
+      downlight(`${id}-downlight-${side}`, centre.x, underside, centre.z);
     }
-    for (let segment = 0; segment < 24; segment++) {
-      const angle = ((segment + 0.5) * Math.PI) / 12;
-      b.box(
-        `howe-recessed-light-rim-${i}-${segment}`,
-        [
-          x + Math.cos(angle) * 0.135,
-          howeCeilingUnderside - 0.01,
-          z + Math.sin(angle) * 0.135,
-        ],
-        [0.037, 0.02, 0.025],
-        'black',
-        'ceiling',
-        (-angle * 180) / Math.PI,
-      );
-    }
-  }
-  for (let i = 0; i < 13; i++) {
-    const offset = -3.9 + i * 0.6;
-    b.box(
-      `howe-square-tile-joint-x-${i}`,
-      [-42.66473407 + offset, -2.194, 95.78624779],
-      [0.012, 0.008, 8.1],
-      'tile',
-      'detail',
-    );
-    b.box(
-      `howe-square-tile-joint-z-${i}`,
-      [-42.66473407, -2.194, 95.78624779 + offset],
-      [8.1, 0.008, 0.012],
-      'tile',
-      'detail',
-    );
-    for (let j = 0; j < 13; j++)
-      if ((i + 2 * j) % 5 === 0)
-        b.box(
-          `howe-muted-floor-tile-${i}-${j}`,
-          [
-            -42.66473407 + offset + 0.3,
-            -2.197,
-            95.78624779 - 3.9 + j * 0.6 + 0.3,
-          ],
-          [0.576, 0.006, 0.576],
-          'warmfloor',
-          'detail',
-        );
   }
   b.sign(
-    '↑ Howe Street · Canada Place · Convention Centre',
+    '← Waterfront Centre · Sinclair Centre · ↑ Exit Howe Street · Canada Place · Convention Centre',
     [-50.9, 0.15, 94.4],
-    -Math.PI / 2,
+    Math.PI / 2,
     6.4,
     0.38,
-  );
-  b.sign(
-    '← Waterfront Centre · Sinclair Centre',
-    [-41.5, 0.15, 96.1],
-    0,
-    5.8,
-    0.36,
+    '#e1ccb0',
+    'howe-upper',
   );
   // The south 24-riser count fixes the representative 4m section. The north
   // bank reuses that section without claiming an independent counted survey.

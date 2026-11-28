@@ -235,6 +235,7 @@ export class InteriorBuilder {
     width = 4,
     height = 0.42,
     background = '#152c3b',
+    layout,
   ) {
     this.s.interiorSigns.push({
       text,
@@ -243,6 +244,7 @@ export class InteriorBuilder {
       width,
       height,
       background,
+      ...(layout ? { layout } : {}),
     });
   }
   /** Seat and solid base share the passenger inventory's real floor datum. */

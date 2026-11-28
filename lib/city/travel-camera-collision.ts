@@ -260,6 +260,12 @@ export class TravelCameraCollision {
       if (!geometry.boundingBox?.intersectsBox(region)) return;
       const data = geometryIndex(geometry);
       if (!data) return;
+      const visualOnly = mesh.userData.stationVisualOnlyPartIds as
+          | ReadonlySet<string>
+          | undefined,
+        triangleParts = mesh.userData.stationTrianglePartIds as
+          | readonly string[]
+          | undefined;
       const candidates = new Set(data.large),
         x0 = Math.floor(region.min.x / CELL),
         x1 = Math.floor(region.max.x / CELL),
@@ -273,6 +279,8 @@ export class TravelCameraCollision {
             for (const offset of data.cells.get(`${x},${z}`) ?? [])
               candidates.add(offset);
       for (const offset of candidates) {
+        if (triangleParts && visualOnly?.has(triangleParts[offset / 3]))
+          continue;
         triangle.a.fromBufferAttribute(
           data.position,
           data.index ? data.index.getX(offset) : offset,
@@ -365,7 +373,14 @@ export class TravelCameraCollision {
           const bounds = object.userData.stationCutawayPlane
             ? this.stationBounds(object)
             : null;
+          const visualOnly = object.userData.stationVisualOnlyPartIds as
+              | ReadonlySet<string>
+              | undefined,
+            parts = object.userData.stationPartIds as
+              | readonly string[]
+              | undefined;
           for (let i = 0; i < object.count; i++) {
+            if (parts && visualOnly?.has(parts[i])) continue;
             if (bounds && !bounds[i].intersectsBox(sweep)) continue;
             object.getMatrixAt(i, instance);
             inspect(
