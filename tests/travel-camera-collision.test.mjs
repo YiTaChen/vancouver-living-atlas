@@ -81,6 +81,37 @@ test('sphere clearance catches a thin edge missed by the centre ray, respects vi
   dispose(frame);
 });
 
+test('station instance filtering follows instance edits, parent motion and active count', () => {
+  const frame = new THREE.Group(),
+    walls = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 2, 0.1),
+      new THREE.MeshBasicMaterial(),
+      2,
+    ),
+    transform = new THREE.Matrix4(),
+    pivot = v(0, 1, 0),
+    desired = v(0, 1, -4),
+    sweep = () => collision.resolve(pivot, desired, [frame]);
+  walls.userData.stationCutawayPlane = new THREE.Plane(v(0, -1, 0), 1e7);
+  walls.setMatrixAt(0, transform.makeTranslation(8, 1, -2));
+  walls.setMatrixAt(1, transform.makeTranslation(16, 1, -2));
+  frame.add(walls);
+  try {
+    assert(sweep().equals(desired), 'remote instances do not block the boom');
+    walls.setMatrixAt(0, transform.makeTranslation(0, 1, -2));
+    walls.instanceMatrix.needsUpdate = true;
+    assert(sweep().z > -2, 'an edited nearby instance blocks the boom');
+    frame.position.x = 10;
+    assert(sweep().equals(desired), 'bounds follow the parent transform');
+    frame.position.x = 0;
+    assert(sweep().z > -2);
+    walls.count = 0;
+    assert(sweep().equals(desired), 'inactive instances do not block the boom');
+  } finally {
+    dispose(frame);
+  }
+});
+
 test('the sphere utility identifies the actual Waterfront ceiling with its cutaway disabled without changing source geometry', async () => {
   const { stationOwner } = await import('./helpers/skytrain-geometry.mjs');
   const owner = stationOwner('waterfront');
@@ -365,7 +396,7 @@ test('ordinary desktop and touch dragging keeps W/joystick movement aligned with
   }
 });
 
-test('neutral and dragged third-person pitches retain the same heading, elevation and pivot across street and real station ownership', async () => {
+test('neutral and dragged third-person pitches retain heading and requested zoom across street and real station ownership', async () => {
   const { stationOwner } = await import('./helpers/skytrain-geometry.mjs'),
     owner = stationOwner('waterfront');
   try {
@@ -413,6 +444,7 @@ test('neutral and dragged third-person pitches retain the same heading, elevatio
               pitch: -pitch,
               distanceView: 4,
               avatarSeated: seated,
+              cameraCollision: collision,
             });
           view.updateCamera();
           assert(
@@ -420,9 +452,10 @@ test('neutral and dragged third-person pitches retain the same heading, elevatio
               0.999999,
             `pitch ${pitch}: station ownership cannot rotate the requested street chase`,
           );
+          assert.equal(view.distanceView, 4);
           assert(
-            engine.camera.position.distanceTo(beforePosition) < 1e-7,
-            'the same supported feet and neutral/dragged pitch retain the same raised body pivot',
+            engine.camera.position.toArray().every(Number.isFinite),
+            'the station camera can adjust its distance without invalidating the street pose',
           );
           nav.position.copy(feet);
           nav.snapCamera = true;

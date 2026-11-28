@@ -103,9 +103,15 @@ function expectedDirection(view) {
     );
   return direction;
 }
+function surfaceCentre(vertices) {
+  const centre = new THREE.Vector3();
+  for (const corner of vertices) centre.add(new THREE.Vector3(...corner));
+  return centre.divideScalar(vertices.length).toArray();
+}
 function assertStableChase(h, seat, label, checkFraming = true) {
   const yaw = h.view.yaw,
-    lookYaw = h.view.lookYaw;
+    lookYaw = h.view.lookYaw,
+    requestedDistance = h.view.distanceView;
   h.view.updateCamera();
   h.city.camera.updateMatrixWorld(true);
   const points = anchors(h.view, seat),
@@ -116,13 +122,13 @@ function assertStableChase(h, seat, label, checkFraming = true) {
     direction = expectedDirection(h.view),
     expected = pivot
       .clone()
-      .addScaledVector(direction, -Math.min(14, h.view.distanceView));
-  assert(h.city.navigation.walker.group.visible, label);
+      .addScaledVector(direction, -Math.min(14, requestedDistance)),
+    requestedPose = camera.position.distanceTo(expected) < 1e-7;
+  assert.equal(h.attributes.get('data-camera-view'), 'third-person', label);
   assert(
-    camera.position.distanceTo(expected) < 1e-7,
-    `${label}: requested chase ray owns the exact position`,
+    camera.position.toArray().every(Number.isFinite),
+    `${label}: actual camera pose must be finite`,
   );
-  assert(h.city.controls.target.distanceTo(pivot) < 1e-7, label);
   assert(
     camera.getWorldDirection(new THREE.Vector3()).dot(direction) > 0.999999,
     `${label}: camera cannot reverse or choose a side view`,
@@ -133,24 +139,17 @@ function assertStableChase(h, seat, label, checkFraming = true) {
     `${label}: rendering never rotates the pedestrian`,
   );
   assert.equal(h.view.lookYaw, lookYaw);
+  assert.equal(h.view.distanceView, requestedDistance);
+  assert(h.city.navigation.position.distanceTo(points.feet) < 1e-7, label);
   if (h.view.owner?.geometryData.authoredInterior)
     assert.equal(
-      h.view.owner.group.userData.stationCutaway,
-      camera.position.y > points.feet.y + 3.3,
-      'authored roof cutaway follows the exact preserved chase pose',
+      Boolean(h.view.owner.group.userData.stationCutaway),
+      false,
+      'the walking camera keeps the authored roof in its collision geometry',
     );
-  assert.equal(
-    h.calls(),
-    0,
-    'walls, roofs and chairs are handled by rendering and never search or contract the camera ray',
-  );
-  assert.equal(
-    camera.userData.skyTrainBodyView,
-    undefined,
-    'no geometry-selected view survives in a cache',
-  );
   assert(camera.fov >= 55 - 1e-8 && camera.fov <= 100);
-  if (checkFraming)
+  if (checkFraming && requestedPose) {
+    assert(h.city.navigation.walker.group.visible, label);
     for (const point of [points.head, points.soles]) {
       const projected = point.clone().project(camera);
       assert(projected.toArray().every(Number.isFinite), label);
@@ -162,7 +161,186 @@ function assertStableChase(h, seat, label, checkFraming = true) {
         `${label}: body remains framed ${projected.toArray().join(',')}`,
       );
     }
+  }
+  return { camera, pivot, expected, requestedPose };
 }
+
+test('Waterfront Howe low roof contracts third person without changing view, and the arm returns smoothly', () => {
+  const owner = new SkyTrainStationOwner(
+      station('waterfront'),
+      cityElevation,
+      'balanced',
+      true,
+    ),
+    roof = owner.data.parts.find(
+      ({ id }) => id === 'waterfront-howe-middle-junction-ceiling',
+    ),
+    h = controller(null, null),
+    foot = owner.floorAt(
+      [roof.position[0], roof.position[1] - 2.65, roof.position[2]],
+      'waterfront-howe-middle-junction',
+    ),
+    step = 1 / 60;
+  assert(foot && owner.isClearFoot(foot));
+  Object.assign(h.view, {
+    occupied: null,
+    phase: 'station',
+    owner,
+    foot,
+    pitch: -Math.PI / 18,
+  });
+  const underside = roof.position[1] - roof.size[1] / 2,
+    localCamera = (position) => owner.group.worldToLocal(position.clone());
+  try {
+    const { camera, pivot, expected } = assertStableChase(h, null, 'Howe');
+    const blockedArm = camera.position.distanceTo(pivot),
+      fov = camera.fov;
+    assert(localCamera(expected).y > underside, 'requested pose hits the roof');
+    assert(
+      localCamera(camera.position).y < underside - 0.1,
+      'the rendered camera remains clear below the actual ceiling',
+    );
+    assert(blockedArm > 1.5 && blockedArm < 3.5, String(blockedArm));
+    assert(h.calls() > 0, 'the production camera queries the roof geometry');
+    assert(h.city.navigation.walker.group.visible);
+
+    owner.group.visible = false;
+    h.view.updateCamera(step);
+    const releasedArm = camera.position.distanceTo(pivot);
+    assert(releasedArm >= blockedArm && releasedArm < 3.9);
+    for (let frame = 0; frame < 60; frame++) {
+      h.view.updateCamera(step);
+      assert.equal(h.attributes.get('data-camera-view'), 'third-person');
+      assert.equal(h.view.distanceView, 4);
+      assert.equal(camera.fov, fov);
+    }
+    assert(camera.position.distanceTo(expected) < 0.05);
+
+    owner.group.visible = true;
+    h.view.updateCamera(step);
+    assert(
+      localCamera(camera.position).y < underside - 0.1,
+      'an obstruction immediately limits the arm again',
+    );
+    assert.equal(camera.fov, fov);
+    assert.equal(h.view.distanceView, 4);
+  } finally {
+    owner.dispose();
+  }
+});
+
+test('first-person eye clears a low obstacle independently of station walking position or look', () => {
+  const owner = new SkyTrainStationOwner(
+      station('waterfront'),
+      cityElevation,
+      'balanced',
+      true,
+    ),
+    h = controller(null, null, { distance: 0.8 }),
+    floor = owner.geometryData.floors.find(
+      ({ id }) => id === 'waterfront-howe-middle-junction',
+    ),
+    foot = owner.floorAt(surfaceCentre(floor.vertices), floor.id),
+    beam = new THREE.Mesh(
+      new THREE.BoxGeometry(0.5, 0.1, 0.5),
+      new THREE.MeshBasicMaterial(),
+    );
+  assert(foot && owner.isClearFoot(foot));
+  beam.position.fromArray(foot.position).y += 1.58;
+  owner.group.add(beam);
+  Object.assign(h.view, {
+    occupied: null,
+    phase: 'station',
+    owner,
+    foot,
+    yaw: 0.7,
+    pitch: -0.2,
+  });
+  try {
+    h.view.updateCamera(1 / 60);
+    const camera = h.city.camera,
+      footY = h.view.interactionOrigin[1];
+    assert(
+      camera.position.y < footY + 1.53,
+      'the eye stays on the near side of the obstructing beam',
+    );
+    assert(camera.position.y > footY + 1.15, 'eye keeps a usable height');
+    assert.equal(h.attributes.get('data-camera-view'), 'first-person');
+    assert.equal(camera.fov, 65);
+    assert(
+      camera
+        .getWorldDirection(new THREE.Vector3())
+        .dot(expectedDirection(h.view)) > 0.999999,
+    );
+    assert.deepEqual(
+      h.city.navigation.position.toArray(),
+      h.view.interactionOrigin,
+    );
+    assert.equal(h.view.distanceView, 0.8);
+  } finally {
+    owner.group.remove(beam);
+    beam.geometry.dispose();
+    beam.material.dispose();
+    owner.dispose();
+  }
+});
+
+test('first-person view eases the height of an actual Howe step in either direction', () => {
+  const owner = new SkyTrainStationOwner(
+      station('waterfront'),
+      cityElevation,
+      'balanced',
+      true,
+    ),
+    stairs = owner.geometryData.connections.find(
+      ({ id }) => id === 'waterfront-howe-upper-stairs',
+    ),
+    positions = [10, 11].map((index) =>
+      owner.floorAt(
+        surfaceCentre(stairs.treads[index].vertices),
+        `${stairs.id}:step:${index}`,
+      ),
+    ),
+    step = 1 / 60;
+  try {
+    assert(positions.every((foot) => foot && owner.isClearFoot(foot)));
+    for (const [start, end] of [positions, [...positions].reverse()]) {
+      const h = controller(null, null, { distance: 0.8 });
+      Object.assign(h.view, {
+        occupied: null,
+        phase: 'station',
+        owner,
+        foot: start,
+      });
+      h.view.updateCamera(step);
+      const before = h.city.camera.position.y,
+        delta = end.position[1] - start.position[1],
+        expected = before + delta;
+      h.view.foot = end;
+      h.view.updateCamera(step);
+      const moved = h.city.camera.position.y - before;
+      assert(Math.sign(moved) === Math.sign(delta));
+      assert(
+        Math.abs(moved) < Math.abs(delta),
+        'the physical tread rise is not a one-frame eye jump',
+      );
+      assert(
+        Math.abs(moved - delta) < 0.14,
+        'eye stays near the true body height',
+      );
+      assert.deepEqual(
+        h.city.navigation.position.toArray(),
+        h.view.interactionOrigin,
+      );
+      for (let frame = 0; frame < 30; frame++) h.view.updateCamera(step);
+      assert(Math.abs(h.city.camera.position.y - expected) < 0.01);
+      assert.equal(h.city.camera.fov, 65);
+      assert.equal(h.attributes.get('data-camera-view'), 'first-person');
+    }
+  } finally {
+    owner.dispose();
+  }
+});
 
 test('real station camera modes raise only the active floor-footprint opening and clear it immediately on first person, city exit and placement', () => {
   const owner = new SkyTrainStationOwner(
@@ -217,13 +395,14 @@ test('real station camera modes raise only the active floor-footprint opening an
   h.city.controls.update = () => {};
   Object.assign(h.city.navigation, {
     keys: new Set(),
+    cameraDistances: { walk: 0 },
     blur() {
       this.keys.clear();
     },
     setTouchAxes() {},
   });
   try {
-    assertStableChase(h, null, 'footprint cutaway retains exact chase');
+    assertStableChase(h, null, 'footprint cutaway retains chase heading');
     assert.equal(calls.at(-1).owner, owner);
     assert.equal(calls.at(-1).ceiling, h.city.camera.position.y + 0.2);
     assert.deepEqual(
@@ -239,6 +418,7 @@ test('real station camera modes raise only the active floor-footprint opening an
     assert.equal(calls.at(-1).owner, owner);
     assert(h.view.setOverview(true));
     assert.equal(calls.at(-1).owner, owner);
+    assert(owner.group.userData.stationCutaway);
     h.city.camera.position.y += 37;
     h.view.updateCamera();
     assert.equal(
@@ -252,6 +432,7 @@ test('real station camera modes raise only the active floor-footprint opening an
     );
     assert(h.view.setOverview(false));
     assert.equal(calls.at(-1).owner, owner);
+    assert.equal(owner.group.userData.stationCutaway, false);
     h.city.settings.mode = 'drive';
     h.view.updateCamera();
     assert.equal(calls.at(-1).owner, null);
@@ -269,6 +450,11 @@ test('real station camera modes raise only the active floor-footprint opening an
     assert(
       h.view.leave(),
       'actual supported public connector releases to the city',
+    );
+    assert.equal(
+      h.city.navigation.cameraDistances.walk,
+      7,
+      'physical station exit restores the requested zoom to the street',
     );
     assert.equal(calls.at(-1).owner, null);
     Object.assign(h.view, {
@@ -345,7 +531,7 @@ test('normal material registration survives either load order and pending/dispos
 });
 
 for (const line of ['expo', 'canada']) {
-  test(`${line}: all actual seats keep the requested rear chase through walls at every zoom and aspect without camera searches`, async () => {
+  test(`${line}: actual seats retain look and zoom while blocked chase rays contract`, async () => {
     const train = await actualTrain(line);
     let occluded = 0;
     try {
@@ -353,26 +539,27 @@ for (const line of ['expo', 'canada']) {
         for (const distance of [2.05, 4, 8, 14])
           for (const aspect of [1.6, 0.72, 0.46]) {
             const h = controller(train, seat, { distance, aspect });
-            assertStableChase(
-              h,
-              seat,
-              `${line}:${seat.id}:${distance}:${aspect}`,
-            );
-            const camera = h.city.camera.position.clone(),
-              pivot = h.city.controls.target;
+            const { camera, pivot, expected, requestedPose } =
+              assertStableChase(
+                h,
+                seat,
+                `${line}:${seat.id}:${distance}:${aspect}`,
+              );
             if (
               h.collision
-                .resolve(pivot, camera, [train.group], 0.12)
-                .distanceTo(camera) > 0.05
-            )
+                .resolve(pivot, expected, [train.group], 0.12)
+                .distanceTo(expected) > 0.05
+            ) {
               occluded++;
+              assert.equal(requestedPose, false);
+            }
+            const before = camera.position.clone();
             h.view.updateCamera();
-            assert(h.city.camera.position.distanceTo(camera) < 1e-8);
-            assert.equal(h.calls(), 0);
+            assert(camera.position.distanceTo(before) < 1e-8);
           }
       assert(
         occluded > 0,
-        'real cabin walls/chairs lie across chase rays and must be handled without moving their camera',
+        'real cabin walls and chairs exercise blocked chase rays',
       );
     } finally {
       train.dispose();
@@ -540,7 +727,7 @@ function dispatch(target, type, values) {
   Object.assign(event, values);
   target.dispatchEvent(event);
 }
-test('actual desktop/touch drag followed by movement, station/cabin sitting or F standing retains the visible heading', async () => {
+test('actual desktop/touch look, pinch, movement and seat interactions keep station camera control', async () => {
   const previous = new Map(
     ['window', 'document', 'Element'].map((key) => [
       key,
@@ -578,6 +765,8 @@ test('actual desktop/touch drag followed by movement, station/cabin sitting or F
             quality: 'balanced',
           },
           controls: { target: new THREE.Vector3(), update() {} },
+          onLocalOrbit() {},
+          onTravelResume() {},
           renderer: { domElement: canvas },
           navigation: {
             mode: 'orbit',
@@ -643,6 +832,44 @@ test('actual desktop/touch drag followed by movement, station/cabin sitting or F
           'forward input follows the visible camera heading',
         );
         view.clearInput();
+        if (pointerType === 'touch') {
+          const touch = (type, pointerId, clientX) =>
+              dispatch(canvas, type, {
+                pointerId,
+                pointerType,
+                button: 0,
+                clientX,
+                clientY: 100,
+              }),
+            startCamera = city.camera.position.clone(),
+            startPitch = view.pitch;
+          touch('pointerdown', 12, 100);
+          touch('pointerdown', 13, 200);
+          touch('pointermove', 13, 340);
+          assert(view.distanceView < 2, 'spread reaches first-person zoom');
+          assert(city.camera.position.distanceTo(startCamera) > 0.1);
+          assert.equal(view.lookYaw, 0, 'two fingers never drag the heading');
+          assert.equal(view.pitch, startPitch);
+          touch('pointerup', 13, 340);
+          touch('pointermove', 12, 110);
+          assert(
+            Math.abs(view.lookYaw + 0.04) < 1e-8,
+            'the remaining finger resumes from its own last coordinates',
+          );
+          touch('pointercancel', 12, 110);
+
+          touch('pointerdown', 14, 100);
+          touch('pointerdown', 15, 450);
+          touch('pointermove', 15, 106);
+          assert.equal(view.distanceView, 14);
+          assert.equal(city.settings.mode, 'walk', 'pinch never opens Orbit');
+          assert(view.setOverview(true));
+          assert.equal(city.settings.mode, 'orbit');
+          assert(view.setOverview(false));
+          assert.equal(city.settings.mode, 'walk');
+          assert.equal(view.distanceView, 14);
+          view.distanceView = 4;
+        }
         const seat = owner.benchSeats()[0];
         Object.assign(view, {
           foot: seat.stand,
