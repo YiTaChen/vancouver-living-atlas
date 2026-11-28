@@ -26,6 +26,90 @@ const built = rebuildWaterfront(original),
 const owner = () => new SkyTrainStationOwner(s, () => 0, 'balanced', false);
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2]);
 
+test('Howe landing shoulders block exterior sightlines beside both banks while preserving the lanes', () => {
+  const o = owner();
+  try {
+    const { boxes } = stationSolidIndex(o.group);
+    const transition = (bank, center, flight, towardBank, offLane) => {
+      const connection = s.connections.find((item) => item.id === flight);
+      const along = new THREE.Vector3(...connection.end)
+        .sub(new THREE.Vector3(...connection.start))
+        .setY(0)
+        .normalize();
+      const lateral = new THREE.Vector3(along.z, 0, -along.x);
+      const direction = along.clone().multiplyScalar(towardBank);
+      const sightline = (offset) => {
+        const eye = center
+          .clone()
+          .addScaledVector(direction, -0.55)
+          .addScaledVector(lateral, offset)
+          .add(new THREE.Vector3(0, 1.65, 0));
+        return new THREE.Ray(eye, direction);
+      };
+      const hit = new THREE.Vector3();
+      for (const side of [-1, 1]) {
+        const id = `${bank}-shoulder-${side}`,
+          entry = boxes.find((piece) => piece.id === id),
+          part = s.parts.find((piece) => piece.id === id),
+          obstacle = s.obstacles.find((piece) => piece.id === id);
+        assert(entry && part && obstacle, `${id} is rendered and physical`);
+        assert.deepEqual(obstacle.position, part.position);
+        assert.deepEqual(obstacle.size, part.size);
+        const ray = sightline(side * offLane);
+        assert(entry.box.intersectRay(ray, hit), `${id} closes the sightline`);
+        assert(hit.distanceTo(ray.origin) < 0.7);
+        for (const offset of [-2.2, 0, 2.2])
+          assert.equal(entry.box.intersectRay(sightline(offset), hit), null);
+      }
+    };
+    const upper = s.connections.find(
+      (item) => item.id === 'waterfront-howe-upper-stairs',
+    );
+    const upperMouth = new THREE.Vector3(...upper.end).addScaledVector(
+      new THREE.Vector3(...upper.end)
+        .sub(new THREE.Vector3(...upper.start))
+        .setY(0)
+        .normalize(),
+      -0.45,
+    );
+    const lowerHall = s.floors.find(
+      (floor) => floor.id === 'waterfront-howe-paid-hall-0',
+    );
+    const lowerMouth = new THREE.Vector3(...lowerHall.vertices[1]).lerp(
+      new THREE.Vector3(...lowerHall.vertices[2]),
+      0.5,
+    );
+    transition(
+      'waterfront-howe-upper-bank',
+      upperMouth,
+      'waterfront-howe-upper-stairs',
+      -1,
+      3.6,
+    );
+    transition(
+      'waterfront-howe-lower-bank',
+      lowerMouth,
+      'waterfront-howe-lower-stairs',
+      1,
+      3.15,
+    );
+    const ceiling = s.parts.find(
+      (part) => part.id === 'waterfront-howe-middle-junction-ceiling',
+    );
+    const underside = ceiling.position[1] - ceiling.size[1] / 2;
+    const trims = s.parts.filter((part) =>
+      part.id.startsWith('howe-recessed-light-'),
+    );
+    assert(trims.length > 0);
+    for (const part of trims) {
+      assert(part.position[1] + part.size[1] / 2 < underside + 1e-6);
+      assert(part.position[1] - part.size[1] / 2 > underside - 0.03);
+    }
+  } finally {
+    o.dispose();
+  }
+});
+
 test('Waterfront rendered platform-end walls reject supported bodies rather than allowing visible wall penetration', () => {
   const o = owner(),
     withoutWalls = structuredClone(s),

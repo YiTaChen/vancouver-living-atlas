@@ -645,6 +645,36 @@ function flatSegment(b, id, a, z, width = 5, options = {}) {
   return passage(b, id, [a, z], width, options)[0];
 }
 
+/** Join a wide landing to the narrower stair shaft without closing a lane. */
+function bankShoulderWalls(
+  b,
+  id,
+  centre,
+  tangent,
+  shaftWidth,
+  landingWidth,
+  height,
+) {
+  const lateral = new THREE.Vector3(tangent.z, 0, -tangent.x),
+    yaw = (Math.atan2(tangent.x, tangent.z) * 180) / Math.PI,
+    inner = shaftWidth / 2,
+    outer = landingWidth / 2 + 0.22;
+  for (const side of [-1, 1])
+    b.box(
+      `${id}-shoulder-${side}`,
+      tuple(
+        vec(centre)
+          .addScaledVector(lateral, side * ((inner + outer) / 2))
+          .add(new THREE.Vector3(0, height / 2 - 0.04, 0)),
+      ),
+      [outer - inner, height + 0.16, 0.24],
+      'cream',
+      'wall',
+      yaw,
+      true,
+    );
+}
+
 /** Remove only the solid's exact horizontal slice from a flat landing. The
  * retaining plinth stays physical; a flat walk/render slab cannot pass through
  * its small inclined corner. No body-radius or inferred clearance is added. */
@@ -1314,13 +1344,20 @@ export function rebuildWaterfront(input) {
   );
   b.entrance('howe-expo', 'Howe Street · Expo Line', howeEntry, howeTop);
   b.s.entrances.at(-1).inwardDirectionM = tuple(howeDirection);
+  const howeLandingHeight = 2.65,
+    howeUpperWidth = 6.2,
+    howeMiddleWidth = 8.2,
+    howeUpperLandingMouth = vec(howeBottom).addScaledVector(
+      howeDirection,
+      -0.45,
+    );
   const howeMiddleFirst = flatSegment(
     b,
     'waterfront-howe-middle-west',
-    [...tuple(vec(howeBottom).addScaledVector(howeDirection, -0.45))],
+    tuple(howeUpperLandingMouth),
     [-45.75, -2.2, 95.15 + (0.9 * howeDirection.z) / howeDirection.x],
-    8.2,
-    { height: 2.65, material: 'cream' },
+    howeMiddleWidth,
+    { height: howeLandingHeight, material: 'cream' },
   );
   const howeJunction = b.floor(
     'waterfront-howe-middle-junction',
@@ -1335,7 +1372,7 @@ export function rebuildWaterfront(input) {
     8.2,
     8.2,
     {
-      height: 2.65,
+      height: howeLandingHeight,
       material: 'cream',
       doors: {
         west: [[-4.1, 3.45]],
@@ -1350,6 +1387,7 @@ export function rebuildWaterfront(input) {
   // published. Separate support surfaces make that paid boundary explicit.
   const howeGateApproach = [-42.39, -2.2, 91.68624779],
     howeGateDeparture = [-42.11684546, -2.2, 87.05262666],
+    howeFareHallWidth = 6.8,
     howeGateCentre = pointAlong(howeGateApproach, howeGateDeparture, 0.5),
     howeGateDirection = vec(howeGateDeparture)
       .sub(vec(howeGateApproach))
@@ -1367,16 +1405,16 @@ export function rebuildWaterfront(input) {
       'waterfront-howe-middle-north',
       howeGateApproach,
       howeGateCentre,
-      6.8,
-      { height: 2.65, material: 'cream' },
+      howeFareHallWidth,
+      { height: howeLandingHeight, material: 'cream' },
     ),
     howePaidHall = flatSegment(
       b,
       'waterfront-howe-paid-hall',
       howeGateCentre,
       howeGateDeparture,
-      6.8,
-      { height: 2.65, material: 'cream' },
+      howeFareHallWidth,
+      { height: howeLandingHeight, material: 'cream' },
     );
   b.walk(
     'howe-fare-boundary',
@@ -1467,10 +1505,19 @@ export function rebuildWaterfront(input) {
       width,
       { kind, enclosed: false },
     );
-  b.shaft('waterfront-howe-upper-bank', howeTop, howeBottom, 6.2, {
+  b.shaft('waterfront-howe-upper-bank', howeTop, howeBottom, howeUpperWidth, {
     material: 'cream',
     height: 2.9,
   });
+  bankShoulderWalls(
+    b,
+    'waterfront-howe-upper-bank',
+    tuple(howeUpperLandingMouth),
+    howeDirection,
+    howeUpperWidth,
+    howeMiddleWidth,
+    howeLandingHeight,
+  );
   for (const part of b.s.geometryParts)
     if (
       part.id.startsWith('waterfront-howe-upper-') &&
@@ -1527,10 +1574,26 @@ export function rebuildWaterfront(input) {
       width,
       { kind, enclosed: false },
     );
-  b.shaft('waterfront-howe-lower-bank', howeLowerTop, howeLowerBottom, 5.4, {
-    material: 'cream',
-    height: 2.9,
-  });
+  const howeLowerWidth = 5.4;
+  b.shaft(
+    'waterfront-howe-lower-bank',
+    howeLowerTop,
+    howeLowerBottom,
+    howeLowerWidth,
+    {
+      material: 'cream',
+      height: 2.9,
+    },
+  );
+  bankShoulderWalls(
+    b,
+    'waterfront-howe-lower-bank',
+    howeGateDeparture,
+    lowerDir,
+    howeLowerWidth,
+    howeFareHallWidth,
+    howeLandingHeight,
+  );
   b.floor(
     'waterfront-expo-west-landing',
     [-43.51, -7, 41.77],
@@ -1584,6 +1647,9 @@ export function rebuildWaterfront(input) {
     mall,
     [-43.03, -2.2, 99.88624779],
   );
+  // Place the photographed recessed fixtures on the visible soffit face.
+  // Their top surfaces meet the underside of the existing ceiling panel.
+  const howeCeilingUnderside = howeBottom[1] + howeLandingHeight - 0.09;
   for (const [i, [x, z]] of [
     [-44.6, 93.8],
     [-40.6, 93.8],
@@ -1595,7 +1661,7 @@ export function rebuildWaterfront(input) {
         span = 2 * Math.sqrt(0.12 * 0.12 - offset * offset);
       b.box(
         `howe-recessed-light-${i}-${strip}`,
-        [x + offset, 0.398, z],
+        [x + offset, howeCeilingUnderside - 0.008, z],
         [0.015, 0.016, span],
         'light',
         'ceiling',
@@ -1605,7 +1671,11 @@ export function rebuildWaterfront(input) {
       const angle = ((segment + 0.5) * Math.PI) / 12;
       b.box(
         `howe-recessed-light-rim-${i}-${segment}`,
-        [x + Math.cos(angle) * 0.135, 0.397, z + Math.sin(angle) * 0.135],
+        [
+          x + Math.cos(angle) * 0.135,
+          howeCeilingUnderside - 0.01,
+          z + Math.sin(angle) * 0.135,
+        ],
         [0.037, 0.02, 0.025],
         'black',
         'ceiling',
@@ -1657,15 +1727,6 @@ export function rebuildWaterfront(input) {
     5.8,
     0.36,
   );
-  b.sign(
-    'Expo Line ↓  Platforms 1 · 2',
-    [-42.2, 0.15, 87.8],
-    0,
-    5,
-    0.38,
-    '#004b7d',
-  );
-
   // The south 24-riser count fixes the representative 4m section. The north
   // bank reuses that section without claiming an independent counted survey.
   // Both paid concourses are rigidly placed in the mapped station box.
