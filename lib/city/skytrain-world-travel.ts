@@ -1711,7 +1711,8 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       this.cameraPose.foot.distanceToSquared(foot) > 0.75 ** 2
     )
       this.cameraPose = { frame, foot, seated: Boolean(seat) };
-    const pose = this.cameraPose;
+    const pose = this.cameraPose,
+      movement = foot.clone().sub(pose.foot);
     pose.foot.copy(foot);
     const bodyUp = UP.clone().applyQuaternion(bodyQuaternion),
       avatarQuaternion = bodyQuaternion
@@ -1731,13 +1732,52 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         desired = pivot.clone().addScaledVector(direction, -distance),
         clear = collision.resolve(pivot, desired, roots),
         available = pivot.distanceTo(clear);
-      // Pull inward immediately. Expanding into cleared space is damped and
-      // never writes back to the player's distance or perspective preference.
+      let targetArm = available;
+      const speedStep = Math.hypot(movement.x, movement.z);
+      if (
+        pose.arm !== undefined &&
+        pose.arm > 0.2 &&
+        dt > 0 &&
+        speedStep > 0.001
+      ) {
+        // Test a short, walkable step ahead so a roof edge doesn't eat the
+        // whole boom in one frame. The actual sweep remains the hard limit.
+        const lead = Math.min(0.4 / speedStep, 0.16 / dt),
+          x = movement.x * lead,
+          z = movement.z * lead,
+          ahead = aboard
+            ? this.cabinFoot &&
+              this.train.passengerSpace?.walk(this.cabinFoot, x, z)
+            : this.foot && this.owner!.walk(this.foot, x, z).position;
+        if (ahead) {
+          const offset = movement
+            .fromArray(ahead)
+            .sub(foot)
+            .applyQuaternion(bodyQuaternion);
+          if (offset.lengthSq() > 1e-6) {
+            const aheadPivot = pivot.clone().add(offset),
+              aheadEye = desired.clone().add(offset);
+            targetArm = Math.min(
+              available,
+              aheadPivot.distanceTo(
+                collision.resolve(aheadPivot, aheadEye, roots),
+              ),
+            );
+          }
+        }
+      }
+      // Clamp actual contact immediately and ease both the predicted retraction
+      // and recovery. The resulting distance never changes the user's zoom.
       pose.arm = Math.min(
         available,
         pose.arm === undefined
           ? available
-          : THREE.MathUtils.damp(pose.arm, available, 10, dt),
+          : THREE.MathUtils.damp(
+              pose.arm,
+              targetArm,
+              targetArm < pose.arm ? 16 : 10,
+              dt,
+            ),
       );
       pose.eyeY = undefined;
       camera = pivot.clone().addScaledVector(direction, -pose.arm);

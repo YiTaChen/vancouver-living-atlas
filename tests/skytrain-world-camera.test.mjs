@@ -229,6 +229,64 @@ test('Waterfront Howe low roof contracts third person without changing view, and
   }
 });
 
+test('walking toward a wall starts boom retraction before the current chase ray is blocked', () => {
+  const h = controller(null, null),
+    group = new THREE.Group(),
+    wall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 3, 0.2),
+      new THREE.MeshBasicMaterial(),
+    );
+  wall.position.set(0.48, 1.5, -1.8);
+  group.add(wall);
+  const owner = {
+    group,
+    yaw: 0,
+    toWorld: (point) => point.position,
+    walk: (point, dx, dz) => ({
+      ...point,
+      position: [
+        point.position[0] + dx,
+        point.position[1],
+        point.position[2] + dz,
+      ],
+    }),
+  };
+  const footAt = (x) => ({ surfaceId: 'flat-corridor', position: [x, 0, 0] });
+  Object.assign(h.view, {
+    occupied: null,
+    phase: 'station',
+    owner,
+    foot: footAt(0),
+    pitch: 0,
+  });
+  const boom = () =>
+    h.city.camera.position.distanceTo(
+      new THREE.Vector3(h.view.foot.position[0], 1.13, 0),
+    );
+  try {
+    h.view.updateCamera(0.04);
+    assert(Math.abs(boom() - 4) < 1e-6);
+
+    // At x=0.10 the actual 4 m arm still clears the wall. The next walkable
+    // position does not, so the camera begins moving now while speed is known.
+    h.view.foot = footAt(0.1);
+    h.view.updateCamera(0.04);
+    const anticipated = boom();
+    assert(anticipated > 2.5 && anticipated < 3.5, String(anticipated));
+
+    h.view.foot = footAt(0.2);
+    h.view.updateCamera(0.04);
+    assert(boom() < 2 && boom() > 1, String(boom()));
+    assert(anticipated - boom() < 1.6);
+    assert.equal(h.view.distanceView, 4);
+    assert.equal(h.city.camera.fov, 55);
+    assert.equal(h.attributes.get('data-camera-view'), 'third-person');
+  } finally {
+    wall.geometry.dispose();
+    wall.material.dispose();
+  }
+});
+
 test('first-person eye clears a low obstacle independently of station walking position or look', () => {
   const owner = new SkyTrainStationOwner(
       station('waterfront'),
