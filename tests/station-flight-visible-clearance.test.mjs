@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
+import { createStationSignCanvas } from './helpers/station-sign-canvas.mjs';
 
 const { SkyTrainStationOwner } = await import(cityModule('skytrain-stations'));
 const targets = [
@@ -19,10 +20,7 @@ const up = new THREE.Vector3(0, 1, 0);
 function ownerWithSigns(data) {
   const previous = globalThis.document;
   globalThis.document = Object.fromEntries([
-    [
-      'createElement',
-      () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }),
-    ],
+    ['createElement', createStationSignCanvas],
   ]);
   try {
     return new SkyTrainStationOwner(data, () => 0);

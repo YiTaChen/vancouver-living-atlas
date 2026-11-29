@@ -67,6 +67,8 @@ const editable = (target: EventTarget | null) =>
     ),
   );
 
+type SkyTrainLookPointer = { id: number; x: number; y: number; touch: boolean };
+
 /** One authority for the walking passenger, local station floor and moving
  * train frame. The city's ordinary vehicle navigation never consumes these floors. */
 export class SkyTrainTravel {
@@ -102,7 +104,12 @@ export class SkyTrainTravel {
   protected readonly passengerEye = new THREE.Vector3();
   protected readonly passengerQuaternion = new THREE.Quaternion();
   protected readonly passengerEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  protected drag: { id: number; x: number; y: number } | null = null;
+  protected drag: SkyTrainLookPointer | null = null;
+  private pinch: {
+    points: [SkyTrainLookPointer, SkyTrainLookPointer];
+    distance: number;
+  } | null = null;
+  protected zoom?(factor: number): void;
   protected walkDistance = 0;
   protected tube: THREE.Group | null = null;
   protected pathKey = '';
@@ -535,6 +542,7 @@ export class SkyTrainTravel {
     this.keys.clear();
     this.axes = { x: 0, y: 0 };
     this.drag = null;
+    this.pinch = null;
   };
   protected visibility = () => {
     if (document.hidden) this.clearInput();
@@ -1353,17 +1361,45 @@ export class SkyTrainTravel {
       !this.inputEnabled ||
       this.busy ||
       event.button !== 0 ||
-      this.drag
+      (this.zoom && this.city.settings.mode !== 'walk') ||
+      this.pinch
     )
       return;
+    const touch = event.pointerType === 'touch';
+    if (this.drag && (!this.drag.touch || !touch || !this.zoom)) return;
     this.city.renderer.domElement.focus({ preventScroll: true });
-    this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
     this.city.renderer.domElement.setPointerCapture(event.pointerId);
+    const point = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      touch,
+    };
+    if (this.drag) {
+      this.pinch = {
+        points: [this.drag, point],
+        distance: Math.hypot(this.drag.x - point.x, this.drag.y - point.y),
+      };
+      this.drag = null;
+    } else this.drag = point;
     event.preventDefault();
   };
   protected pointerMove = (event: PointerEvent) => {
-    if (!this.drag || event.pointerId !== this.drag.id || !this.inputEnabled)
+    if (!this.inputEnabled) return;
+    if (this.pinch) {
+      const point = this.pinch.points.find((p) => p.id === event.pointerId);
+      if (!point) return;
+      point.x = event.clientX;
+      point.y = event.clientY;
+      const [first, second] = this.pinch.points;
+      const distance = Math.hypot(first.x - second.x, first.y - second.y);
+      const previous = this.pinch.distance;
+      this.pinch.distance = distance;
+      event.preventDefault();
+      if (previous > 4 && distance > 4) this.zoom?.(previous / distance);
       return;
+    }
+    if (!this.drag || event.pointerId !== this.drag.id) return;
     this.lookYaw -= (event.clientX - this.drag.x) * 0.004;
     this.pitch = clampTravelPitch(
       this.pitch - (event.clientY - this.drag.y) * 0.003,
@@ -1374,7 +1410,12 @@ export class SkyTrainTravel {
     this.updateCamera();
   };
   protected pointerEnd = (event: PointerEvent) => {
-    if (this.drag?.id === event.pointerId) this.drag = null;
+    const pinch = this.pinch;
+    if (pinch?.points.some((point) => point.id === event.pointerId)) {
+      this.drag =
+        pinch.points.find((point) => point.id !== event.pointerId) ?? null;
+      this.pinch = null;
+    } else if (this.drag?.id === event.pointerId) this.drag = null;
   };
   dispose() {
     this.resetSeat();

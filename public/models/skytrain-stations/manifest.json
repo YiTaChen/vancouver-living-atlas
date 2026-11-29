@@ -1,50 +1,50 @@
 {
   "schema": 1,
   "source": "tools/assets/skytrain-stations-stage2/station-layout.json",
-  "sourceSha256": "31701d5f7cda6933af604965690bf3da085a47e4eadf7546182b5c5e03a5cebf",
+  "sourceSha256": "eefd49192fceed1400a8beaecf9e1eb3d1b96a8f54ec6b6bb97eea2e98fc11ca",
   "sourceLicense": "Vancouver Living Atlas Noncommercial Research and Attribution 1.0",
   "files": [
     {
       "id": "waterfront",
       "file": "waterfront.json",
-      "bytes": 980400,
-      "sha256": "dd1e1f6ff8889e7ec9eceaec8053223c7811991accbfcf50463b9bbdd58facba"
+      "bytes": 995844,
+      "sha256": "caea0de5dc2fcc864778253b270f93fc19971079da7518208bd907de06606766"
     },
     {
       "id": "burrard",
       "file": "burrard.json",
       "bytes": 604951,
-      "sha256": "614ed920cd5dc8b9d1a1ad74567187c2d16e0c3212c94785f2d53605947cf190"
+      "sha256": "f217523398c3fb051adecaaf582575500d4aad5eb368ecb64c4e67ce7d2e2e3b"
     },
     {
       "id": "granville",
       "file": "granville.json",
       "bytes": 1076613,
-      "sha256": "46451eed5a522c9311d45e62fe96f7ca32a9f3e16a5b663b15af3a041928aecd"
+      "sha256": "f76cdae94acf6c12e77068c861daffa4e9915b034c19607bc1f980f01d2e248c"
     },
     {
       "id": "stadium-chinatown",
       "file": "stadium-chinatown.json",
       "bytes": 312500,
-      "sha256": "845ef953203cb0bc8eb9708b7014eea9ca797d68247f9f84f8b26e4ceb40ca8d"
+      "sha256": "0c05c4ba3631808c39a9bd7bf6aa59fdf8847dca8b20817e565bee6265a7621d"
     },
     {
       "id": "main-street-science-world",
       "file": "main-street-science-world.json",
       "bytes": 61798,
-      "sha256": "67d4ebbf6d00e86f633401d6dbb9f9aea366cde0d3a34074d7467686202d6893"
+      "sha256": "bb06779c65d1c41f63e51847005396003191a451347cad128ca0c29fe343c33c"
     },
     {
       "id": "vancouver-city-centre",
       "file": "vancouver-city-centre.json",
       "bytes": 39161,
-      "sha256": "ba586078b8a3cc28c8a739f62871c4172099593e6a862355313687518795b101"
+      "sha256": "f0b6433d9f0a9bd117ba5ef15a045e345a9b8f323bac3d1ad315b56799427117"
     },
     {
       "id": "yaletown-roundhouse",
       "file": "yaletown-roundhouse.json",
       "bytes": 453723,
-      "sha256": "fbf1a4c22d794af3378fbde2c11625eeba0ef0d9aab09e0592318c048e426c5e"
+      "sha256": "5d063bb196aa97904c94a3700a7021cad1eb09005004ab4244d9d0da953f5457"
     }
   ]
 }

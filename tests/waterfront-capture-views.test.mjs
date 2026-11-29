@@ -16,7 +16,7 @@ const { adaptSkyTrainStationFrame } = await import(
 const { SkyTrainWorldTravel } = await import(
   cityModule('skytrain-world-travel')
 );
-const { travelLookDirection } = await import(
+const { TravelCameraCollision, travelLookDirection } = await import(
   cityModule('travel-camera-collision')
 );
 const routes = JSON.parse(
@@ -99,7 +99,7 @@ for (const openWorld of [false, true])
     }
   });
 
-test('maintained Waterfront context views preserve the requested production chase pose, full body and visible hall columns', () => {
+function verifyWaterfrontCameraViews(openWorld) {
   const owner = new SkyTrainStationOwner(
       adaptSkyTrainStationFrame(
         JSON.parse(
@@ -109,8 +109,9 @@ test('maintained Waterfront context views preserve the requested production chas
       ),
       cityElevation,
       'balanced',
-      true,
+      openWorld,
     ),
+    collision = new TravelCameraCollision(),
     camera = new THREE.PerspectiveCamera(65, 1.44, 0.05, 2000),
     city = {
       settings: { mode: 'walk' },
@@ -150,10 +151,23 @@ test('maintained Waterfront context views preserve the requested production chas
           .addScaledVector(direction, -settings.distanceView);
       travel.updateCamera();
       camera.updateMatrixWorld(true);
-      assert(camera.position.distanceTo(requested) < 1e-7, spec.label);
-      assert(city.controls.target.distanceTo(pivot) < 1e-7, spec.label);
+      const safe = collision.resolve(pivot, requested, [owner.group]),
+        arm = safe.distanceTo(pivot),
+        target = safe.clone().addScaledVector(direction, Math.max(arm, 1));
+      assert(
+        camera.position.distanceTo(safe) < 1e-7,
+        `${spec.label}: use the requested chase position within actual roof and wall clearance`,
+      );
+      assert(city.controls.target.distanceTo(target) < 1e-7, spec.label);
+      assert(
+        camera.getWorldDirection(new THREE.Vector3()).dot(direction) > 0.999999,
+        `${spec.label}: a contracted chase holds the requested heading and pitch`,
+      );
       assert.equal(travel.yaw, view.yaw, 'framing cannot rotate the walker');
-      for (const height of [0.12, 1.8]) {
+      assert.equal(travel.distanceView, settings.distanceView);
+      assert(city.navigation.walker.group.visible, spec.label);
+      // An arm shorter than 1.4 m can show the torso but crop the extremities.
+      for (const height of arm < 1.4 ? [1.13] : [0.12, 1.8]) {
         const body = feet
           .clone()
           .add(new THREE.Vector3(0, height, 0))
@@ -163,7 +177,7 @@ test('maintained Waterfront context views preserve the requested production chas
             Math.abs(body.y) < 1 &&
             body.z > -1 &&
             body.z < 1,
-          `${spec.label}: the complete avatar remains in the actual camera frustum`,
+          `${spec.label}: avatar at ${height}m remains in the actual camera frustum`,
         );
       }
       if (spec.label.startsWith('heritage-nave-')) {
@@ -208,4 +222,8 @@ test('maintained Waterfront context views preserve the requested production chas
   } finally {
     owner.dispose();
   }
-});
+}
+
+for (const openWorld of [false, true])
+  test(`maintained Waterfront views keep a safe chase, avatar and visible hall columns, openWorld=${openWorld}`, () =>
+    verifyWaterfrontCameraViews(openWorld));

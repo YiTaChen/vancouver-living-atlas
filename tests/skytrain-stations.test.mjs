@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createStationSignCanvas } from './helpers/station-sign-canvas.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -504,12 +505,11 @@ test('fixed instancing budgets remain small at all world qualities and disposal 
     for (const data of catalog) {
       const o = owner(data.id, quality),
         stats = o.stats();
-      // Complete enclosures replace the former few generic corridor boxes;
-      // batching remains bounded independently of world quality.
-      assert(
-        stats.drawCalls <= (data.authoredInterior ? 32 : 24),
-        `${data.id}: ${stats.drawCalls}`,
-      );
+      // Howe uses five dedicated finish and recessed-light batches. Other
+      // stations keep their existing enclosure budgets at every quality.
+      const drawBudget =
+        data.id === 'waterfront' ? 37 : data.authoredInterior ? 32 : 24;
+      assert(stats.drawCalls <= drawBudget, `${data.id}: ${stats.drawCalls}`);
       assert(stats.triangles < (data.authoredInterior ? 50_000 : 20_000));
       assert(stats.instances < (data.authoredInterior ? 4_000 : 1600));
       assert(o.group.children.some((c) => c instanceof THREE.InstancedMesh));
@@ -1079,9 +1079,8 @@ test('legacy underground shells retain access-floor clearance and full train por
 });
 
 test('boarding text billboards and overhead station signs have correctly oriented front and back faces', () => {
-  const previous = globalThis.document,
-    canvas = () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) });
-  globalThis.document = Object.fromEntries([['createElement', canvas]]);
+  const previous = globalThis.document;
+  globalThis.document = { createElement: createStationSignCanvas };
   let o;
   try {
     for (const data of catalog) {
@@ -1094,10 +1093,12 @@ test('boarding text billboards and overhead station signs have correctly oriente
           .replace(/[‐‑‒–—−]/g, '-')
           .toLowerCase();
       const sourceSign = o.data.authoredInterior
-        ? o.data.signs.find((sign) =>
-            normalized(sign.text).includes(
-              normalized(o.data.name.replace(' Station', '')),
-            ),
+        ? o.data.signs.find(
+            (sign) =>
+              !sign.layout &&
+              normalized(sign.text).includes(
+                normalized(o.data.name.replace(' Station', '')),
+              ),
           )
         : null;
       if (o.data.authoredInterior)
@@ -1122,13 +1123,44 @@ test('boarding text billboards and overhead station signs have correctly oriente
       assert.equal(uv.getX(0), uv.getX(4));
       assert.equal(uv.getX(1), uv.getX(5));
       const resources = [
-          boarding.material.map,
-          boarding.material,
-          sign.geometry,
-          sign.material.map,
-          sign.material,
-        ],
-        disposed = resources.map(() => 0);
+        boarding.material.map,
+        boarding.material,
+        sign.geometry,
+        sign.material.map,
+        sign.material,
+      ];
+      if (data.id === 'waterfront') {
+        const signs = o.data.signs.filter((candidate) => candidate.layout);
+        assert.deepEqual(signs.map((candidate) => candidate.layout).sort(), [
+          'howe-paid',
+          'howe-unpaid',
+          'howe-upper',
+        ]);
+        const towardPlatform = new THREE.Vector3(
+          ...o.data.authoredInterior.howeFareBoundary.directionToPlatformM,
+        );
+        for (const candidate of signs) {
+          const position = new THREE.Vector3(...candidate.position),
+            face = o.group
+              .getObjectsByProperty('name', `station-sign-${candidate.text}`)
+              .find((object) => object.position.equals(position));
+          assert(face instanceof THREE.Mesh);
+          assert.equal(face.material.side, THREE.FrontSide);
+          assert.equal(face.userData.cameraCollision, false);
+          assert.equal(face.geometry.index.count, 6, candidate.layout);
+          const normal = face.geometry.getAttribute('normal');
+          for (let i = 0; i < normal.count; i++) close(normal.getZ(i), 1);
+          close(face.rotation.y, candidate.yaw);
+          if (candidate.layout !== 'howe-upper') {
+            const facing = new THREE.Vector3(0, 0, 1)
+              .applyQuaternion(face.quaternion)
+              .dot(towardPlatform);
+            close(facing, candidate.layout === 'howe-paid' ? 1 : -1);
+          }
+          resources.push(face.geometry, face.material.map, face.material);
+        }
+      }
+      const disposed = resources.map(() => 0);
       resources.forEach((resource, index) =>
         resource.addEventListener('dispose', () => disposed[index]++),
       );

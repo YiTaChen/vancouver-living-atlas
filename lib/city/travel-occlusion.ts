@@ -655,9 +655,8 @@ function eligibleMaterial(material: THREE.Material) {
 }
 function excluded(object: THREE.Object3D) {
   return (
-    object.userData.travelOcclusion === false ||
-    object.userData.cameraCollision === false ||
-    object.userData.portalId != null
+    (object.userData.travelOcclusion ?? object.userData.cameraCollision) ===
+      false || object.userData.portalId != null
   );
 }
 function allowedAncestors(object: THREE.Object3D) {

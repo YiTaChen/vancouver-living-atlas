@@ -6,6 +6,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBB } from 'three/addons/math/OBB.js';
 import { project } from './geo';
 import {
+  drawHoweSign,
+  howeFinish,
+  type HoweSign,
+} from './skytrain-howe-finishes';
+import {
   SKYTRAIN_STREET_ENTRANCES,
   makeStationStreetAccess,
   type StationStreetAccess,
@@ -116,6 +121,7 @@ interface StationInteriorSign {
   width: number;
   height: number;
   background?: string;
+  layout?: HoweSign;
 }
 interface AuthoredStationInterior {
   revision: string;
@@ -495,7 +501,12 @@ export function validateRuntimeStation(
         ) ||
         (sign.background !== undefined &&
           (typeof sign.background !== 'string' ||
-            !/^#[\da-f]{6}$/i.test(sign.background)))
+            !/^#[\da-f]{6}$/i.test(sign.background))) ||
+        (sign.layout !== undefined &&
+          (d.id !== 'waterfront' ||
+            !['howe-upper', 'howe-paid', 'howe-unpaid'].includes(
+              sign.layout as string,
+            )))
       )
         fail();
     }
@@ -654,6 +665,12 @@ export function stationWorldPose(
   };
 }
 
+// Surface finishes can obscure the avatar even when they have no collision hull.
+function markStationFinish(mesh: THREE.Mesh) {
+  mesh.userData.cameraCollision = false;
+  mesh.userData.travelOcclusion = true;
+}
+
 /** Bake an explicitly declared walking slab into the existing material batch.
  * A tilted box cannot represent a non-planar miter: its rectangular overhang
  * can project above the actual foot plane or leave a wedge unsupported visually.
@@ -663,6 +680,7 @@ function authoredFloorGeometry(
   parts: readonly StationPart[],
   floors: readonly StationFloor[],
   cube: THREE.BufferGeometry,
+  projection?: { span: readonly [number, number]; vertical: boolean },
 ) {
   const positions: number[] = [],
     trianglePartIds: string[] = [],
@@ -757,6 +775,17 @@ function authoredFloorGeometry(
     'position',
     new THREE.Float32BufferAttribute(positions, 3),
   );
+  if (projection) {
+    const uv = new Float32Array((positions.length / 3) * 2);
+    for (let offset = 0, index = 0; offset < positions.length; offset += 3) {
+      const x = positions[offset],
+        y = positions[offset + 1],
+        z = positions[offset + 2];
+      uv[index++] = (projection.vertical ? x + z : x) / projection.span[0];
+      uv[index++] = (projection.vertical ? y : -z) / projection.span[1];
+    }
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  }
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
@@ -1705,6 +1734,7 @@ export class SkyTrainStationOwner {
     color = '#073c62',
     parent: THREE.Object3D = this.group,
     billboard = false,
+    layout?: HoweSign,
   ) {
     if (typeof document === 'undefined') return;
     const canvas = document.createElement('canvas');
@@ -1725,6 +1755,7 @@ export class SkyTrainStationOwner {
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(text, 512, 67, 990);
+    if (layout) drawHoweSign(c, layout);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     this.resources.add(texture);
@@ -1741,11 +1772,14 @@ export class SkyTrainStationOwner {
       this.resources.add(material);
       return;
     }
-    const front = new THREE.PlaneGeometry(width, height),
-      back = front.clone().rotateY(Math.PI),
+    const front = new THREE.PlaneGeometry(width, height);
+    let geometry: THREE.BufferGeometry = front;
+    if (!layout) {
+      const back = front.clone().rotateY(Math.PI);
       geometry = mergeGeometries([front, back])!;
-    front.dispose();
-    back.dispose();
+      front.dispose();
+      back.dispose();
+    }
     const material = new THREE.MeshBasicMaterial({
         map: texture,
         side: THREE.FrontSide,
@@ -1753,6 +1787,7 @@ export class SkyTrainStationOwner {
       }),
       mesh = new THREE.Mesh(geometry, material);
     mesh.name = `station-sign-${text}`;
+    if (layout) markStationFinish(mesh);
     mesh.position.fromArray(position);
     mesh.rotation.y = yaw;
     parent.add(mesh);
@@ -1768,7 +1803,13 @@ export class SkyTrainStationOwner {
       /(?:roof|ceiling|soffit)/i.test(part.role);
     for (const part of this.geometryData.parts) {
       if (part.role === 'threshold') continue;
-      const key = `${part.material}:${overhead(part) ? 'overhead' : 'structure'}`;
+      const profile =
+        part.role === 'ceiling-finish-disc'
+          ? 'disc'
+          : overhead(part)
+            ? 'overhead'
+            : 'structure';
+      const key = `${part.material}:${profile}`;
       const items = groups.get(key) ?? [];
       items.push(part);
       groups.set(key, items);
@@ -1776,11 +1817,21 @@ export class SkyTrainStationOwner {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     geometry.computeBoundingBox();
     this.resources.add(geometry);
+    let discGeometry: THREE.BufferGeometry | undefined;
     for (const [key, items] of groups) {
       const name = items[0].material,
         color = palette[name] ?? palette.concrete,
         metal = ['steel', 'stainless', 'escalator'].includes(name),
         glass = name === 'glass',
+        finish = howeFinish(name),
+        visualOnly = new Set(
+          items
+            .filter(
+              (part) =>
+                part.role === 'finish' || part.role === 'ceiling-finish-disc',
+            )
+            .map((part) => part.id),
+        ),
         material =
           name === 'light'
             ? new THREE.MeshBasicMaterial({
@@ -1788,12 +1839,21 @@ export class SkyTrainStationOwner {
                 clippingPlanes: [this.cutawayPlane],
               })
             : new THREE.MeshStandardMaterial({
-                color,
-                roughness: metal ? 0.42 : glass ? 0.2 : 0.85,
-                metalness: metal ? 0.55 : 0.02,
-                emissive: color,
+                color: finish ? 0xffffff : color,
+                map: finish?.texture ?? null,
+                roughness:
+                  finish?.roughness ?? (metal ? 0.42 : glass ? 0.2 : 0.85),
+                metalness: finish?.metalness ?? (metal ? 0.55 : 0.02),
+                emissive:
+                  name === 'howeCeiling' ? 0xcab38d : finish ? 0x645447 : color,
                 emissiveIntensity:
-                  name === 'white' || name === 'light' ? 0.3 : 0.16,
+                  name === 'howeCeiling'
+                    ? 0.23
+                    : finish
+                      ? 0.08
+                      : name === 'white' || name === 'light'
+                        ? 0.3
+                        : 0.16,
                 transparent: glass,
                 opacity: glass ? 0.32 : 1,
                 depthWrite: !glass,
@@ -1802,11 +1862,16 @@ export class SkyTrainStationOwner {
                 clipShadows: true,
               });
       this.resources.add(material);
-      if (items.some((part) => part.renderFloorSurfaceId !== undefined)) {
+      if (finish) this.resources.add(finish.texture);
+      if (
+        finish ||
+        items.some((part) => part.renderFloorSurfaceId !== undefined)
+      ) {
         const baked = authoredFloorGeometry(
             items,
             this.geometryData.floors,
             geometry,
+            finish,
           ),
           mesh = new THREE.Mesh(baked.geometry, material);
         this.resources.add(baked.geometry);
@@ -1815,14 +1880,33 @@ export class SkyTrainStationOwner {
         mesh.userData.stationPartRoles = items.map((part) => part.role);
         mesh.userData.stationTrianglePartIds = baked.trianglePartIds;
         mesh.userData.stationPartRanges = baked.partRanges;
-        mesh.userData.stationOverhead = false;
+        mesh.userData.stationOverhead = overhead(items[0]);
         mesh.userData.stationCutawayPlane = this.cutawayPlane;
+        if (visualOnly.size)
+          mesh.userData.stationVisualOnlyPartIds = visualOnly;
+        if (visualOnly.size === items.length) markStationFinish(mesh);
         mesh.castShadow = false;
         mesh.receiveShadow = true;
+        if (mesh.userData.stationOverhead)
+          this.overheadMeshes.push({
+            mesh,
+            minimumY: baked.geometry.boundingBox!.min.y,
+          });
         this.group.add(mesh);
         continue;
       }
-      const mesh = new THREE.InstancedMesh(geometry, material, items.length),
+      if (items[0].role === 'ceiling-finish-disc' && !discGeometry) {
+        discGeometry = new THREE.CylinderGeometry(0.5, 0.5, 1, 20, 1);
+        discGeometry.computeBoundingBox();
+        this.resources.add(discGeometry);
+      }
+      const baseGeometry =
+        items[0].role === 'ceiling-finish-disc' ? discGeometry! : geometry;
+      const mesh = new THREE.InstancedMesh(
+          baseGeometry,
+          material,
+          items.length,
+        ),
         matrix = new THREE.Matrix4(),
         rotation = new THREE.Quaternion();
       mesh.name = `station-authored-${key.replace(':', '-')}`;
@@ -1830,6 +1914,8 @@ export class SkyTrainStationOwner {
       mesh.userData.stationPartRoles = items.map((part) => part.role);
       mesh.userData.stationOverhead = overhead(items[0]);
       mesh.userData.stationCutawayPlane = this.cutawayPlane;
+      if (visualOnly.size) mesh.userData.stationVisualOnlyPartIds = visualOnly;
+      if (visualOnly.size === items.length) markStationFinish(mesh);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       let minimumY = Infinity;
@@ -1849,7 +1935,7 @@ export class SkyTrainStationOwner {
         if (overhead(part))
           minimumY = Math.min(
             minimumY,
-            geometry.boundingBox!.clone().applyMatrix4(matrix).min.y,
+            baseGeometry.boundingBox!.clone().applyMatrix4(matrix).min.y,
           );
       });
       mesh.computeBoundingSphere();
@@ -1906,6 +1992,9 @@ export class SkyTrainStationOwner {
         sign.width,
         sign.height,
         sign.background ?? '#073c62',
+        this.group,
+        false,
+        sign.layout,
       );
     // Emissive luminaires make the authored fixture pattern visible; bounded
     // local fill lights illuminate the occupied platform without changing city

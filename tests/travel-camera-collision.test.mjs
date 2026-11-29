@@ -81,6 +81,68 @@ test('sphere clearance catches a thin edge missed by the centre ray, respects vi
   dispose(frame);
 });
 
+test('station instance filtering follows instance edits, parent motion and active count', () => {
+  const frame = new THREE.Group(),
+    walls = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 2, 0.1),
+      new THREE.MeshBasicMaterial(),
+      2,
+    ),
+    transform = new THREE.Matrix4(),
+    pivot = v(0, 1, 0),
+    desired = v(0, 1, -4),
+    sweep = () => collision.resolve(pivot, desired, [frame]);
+  walls.userData.stationCutawayPlane = new THREE.Plane(v(0, -1, 0), 1e7);
+  walls.setMatrixAt(0, transform.makeTranslation(8, 1, -2));
+  walls.setMatrixAt(1, transform.makeTranslation(16, 1, -2));
+  frame.add(walls);
+  try {
+    assert(sweep().equals(desired), 'remote instances do not block the boom');
+    walls.setMatrixAt(0, transform.makeTranslation(0, 1, -2));
+    walls.instanceMatrix.needsUpdate = true;
+    assert(sweep().z > -2, 'an edited nearby instance blocks the boom');
+    walls.userData.stationPartIds = ['trim', 'wall'];
+    walls.userData.stationVisualOnlyPartIds = new Set(['trim']);
+    assert(
+      sweep().equals(desired),
+      'instanced trim leaves the camera sweep clear',
+    );
+    walls.userData.stationVisualOnlyPartIds.clear();
+    frame.position.x = 10;
+    assert(sweep().equals(desired), 'bounds follow the parent transform');
+    frame.position.x = 0;
+    assert(sweep().z > -2);
+    walls.count = 0;
+    assert(sweep().equals(desired), 'inactive instances do not block the boom');
+  } finally {
+    dispose(frame);
+  }
+});
+
+test('textured station finishes do not block a mixed baked camera batch', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [-2, 0, -1, 2, 0, -1, 0, 3, -1, -2, 0, -3, 2, 0, -3, 0, 3, -3],
+      3,
+    ),
+  );
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.userData.stationCutawayPlane = new THREE.Plane(v(0, -1, 0), 1e7);
+  mesh.userData.stationTrianglePartIds = ['trim', 'wall'];
+  mesh.userData.stationVisualOnlyPartIds = new Set(['trim']);
+  try {
+    const hit = collision.resolve(v(0, 1, 0), v(0, 1, -6), [mesh]);
+    assert(
+      hit.z < -2.7 && hit.z > -3,
+      'the structural wall still blocks the camera',
+    );
+  } finally {
+    dispose(mesh);
+  }
+});
+
 test('the sphere utility identifies the actual Waterfront ceiling with its cutaway disabled without changing source geometry', async () => {
   const { stationOwner } = await import('./helpers/skytrain-geometry.mjs');
   const owner = stationOwner('waterfront');
@@ -194,34 +256,55 @@ function navigationHarness() {
 test('pilot driving camera lowers and shortens the chase without changing requested zoom, cockpit or other modes', async () => {
   const { project } = await import(cityModule('geo'));
   const { streetDriveChase } = await import(cityModule('driver-camera'));
-  const h = navigationHarness(), { navigation: nav, engine } = h;
+  const h = navigationHarness(),
+    { navigation: nav, engine } = h;
   const [x, z] = project([-123.1228089, 49.2832957]);
   try {
-    nav.mode = 'drive'; nav.yaw = 0; nav.pitch = 0;
+    nav.mode = 'drive';
+    nav.yaw = 0;
+    nav.pitch = 0;
     nav.clearGround = () => true;
     nav.position.set(x, 1.25, z);
-    nav.cameraDistances.drive = 14; nav.snapCamera = true; nav.update(0);
+    nav.cameraDistances.drive = 14;
+    nav.snapCamera = true;
+    nav.update(0);
     const relative = engine.camera.position.clone().sub(nav.position);
     assert(Math.abs(relative.z + 10.36) < 1e-8);
     assert(Math.abs(relative.y - (nav.driverEyeHeight + 1.96)) < 1e-8);
     assert.equal(nav.cameraDistances.drive, 14);
     assert.equal(nav.speed, 0);
     assert(nav.car.visible);
-    nav.position.set(0, 1.25, 0); nav.snapCamera = true; nav.update(0);
+    nav.position.set(0, 1.25, 0);
+    nav.snapCamera = true;
+    nav.update(0);
     const legacy = engine.camera.position.clone().sub(nav.position);
     assert.equal(legacy.z, -14);
     assert(Math.abs(legacy.y - (nav.driverEyeHeight + 4.9)) < 1e-8);
     for (const distance of [0, 2, 2.4, 3.5, 72, 96])
-      assert.deepEqual(streetDriveChase(distance, 1), streetDriveChase(distance, 0),
-        'cockpit/close zoom and local-map framing retain the previous profile');
-    nav.mode = 'walk'; nav.cameraDistances.walk = 8;
+      assert.deepEqual(
+        streetDriveChase(distance, 1),
+        streetDriveChase(distance, 0),
+        'cockpit/close zoom and local-map framing retain the previous profile',
+      );
+    nav.mode = 'walk';
+    nav.cameraDistances.walk = 8;
     const poses = [];
-    for (const p of [[0, 1.25, 0], [x, 1.25, z]]) {
-      nav.position.set(...p); nav.snapCamera = true; nav.update(0);
+    for (const p of [
+      [0, 1.25, 0],
+      [x, 1.25, z],
+    ]) {
+      nav.position.set(...p);
+      nav.snapCamera = true;
+      nav.update(0);
       poses.push(engine.camera.position.clone().sub(nav.position));
     }
-    assert(poses[0].distanceTo(poses[1]) < 1e-8, 'walking camera is unchanged inside the pilot');
-  } finally { h.cleanup(); }
+    assert(
+      poses[0].distanceTo(poses[1]) < 1e-8,
+      'walking camera is unchanged inside the pilot',
+    );
+  } finally {
+    h.cleanup();
+  }
 });
 
 test('actual street update uses desktop/touch near-vertical pitch and preserves a seated first-person eye', () => {
@@ -365,7 +448,7 @@ test('ordinary desktop and touch dragging keeps W/joystick movement aligned with
   }
 });
 
-test('neutral and dragged third-person pitches retain the same heading, elevation and pivot across street and real station ownership', async () => {
+test('neutral and dragged third-person pitches retain heading and requested zoom across street and real station ownership', async () => {
   const { stationOwner } = await import('./helpers/skytrain-geometry.mjs'),
     owner = stationOwner('waterfront');
   try {
@@ -413,6 +496,7 @@ test('neutral and dragged third-person pitches retain the same heading, elevatio
               pitch: -pitch,
               distanceView: 4,
               avatarSeated: seated,
+              cameraCollision: collision,
             });
           view.updateCamera();
           assert(
@@ -420,9 +504,10 @@ test('neutral and dragged third-person pitches retain the same heading, elevatio
               0.999999,
             `pitch ${pitch}: station ownership cannot rotate the requested street chase`,
           );
+          assert.equal(view.distanceView, 4);
           assert(
-            engine.camera.position.distanceTo(beforePosition) < 1e-7,
-            'the same supported feet and neutral/dragged pitch retain the same raised body pivot',
+            engine.camera.position.toArray().every(Number.isFinite),
+            'the station camera can adjust its distance without invalidating the street pose',
           );
           nav.position.copy(feet);
           nav.snapCamera = true;

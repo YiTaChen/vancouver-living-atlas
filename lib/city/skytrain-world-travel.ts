@@ -39,7 +39,10 @@ import {
   applySkyTrainWorldOpenings,
   type SkyTrainWorldOpenings,
 } from './skytrain-world-openings';
-import { travelLookDirection } from './travel-camera-collision';
+import {
+  travelLookDirection,
+  TravelCameraCollision,
+} from './travel-camera-collision';
 import type { SkyTrainTravelSnapshot } from './skytrain-travel-types';
 import type { InteractionCandidate } from './proximity-interactions';
 import {
@@ -69,6 +72,7 @@ interface GroundOpeningMaterial {
   disposed: () => void;
 }
 const UP = new THREE.Vector3(0, 1, 0);
+const MAX_STATION_CAMERA_ARM = 14;
 const pair = (line: LineId, from: StationId, to: StationId) =>
   `${line}:${from}:${to}`;
 const separation = (a: readonly number[], b: readonly number[]) =>
@@ -93,6 +97,14 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   private worldTime = 0;
   private nextPublish = 0;
   private distanceView = 4;
+  private cameraCollision?: TravelCameraCollision;
+  private cameraPose?: {
+    frame: THREE.Object3D;
+    foot: THREE.Vector3;
+    seated: boolean;
+    arm?: number;
+    eyeY?: number;
+  };
   private overviewAnchor: THREE.Vector3 | null = null;
   private overviewMoved = false;
   private readonly constructionAccess = new Map<
@@ -1236,6 +1248,8 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     nav.position.fromArray(point);
     nav.yaw = this.owner.yaw + this.yaw + this.lookYaw;
     nav.pitch = -this.pitch;
+    if (nav.cameraDistances) nav.cameraDistances.walk = this.distanceView;
+    nav.snapCamera = true;
     nav.blur();
     for (const key of this.keys)
       nav.keys.add(
@@ -1472,7 +1486,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
           this.leave();
         }
       }
-      this.updateCamera();
+      this.updateCamera(dt);
       if (this.active && nav) {
         const walked = this.walkDistance - previousWalkDistance;
         nav.walker.update(
@@ -1626,12 +1640,11 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   }
   zoom(factor: number) {
     if (!Number.isFinite(factor) || factor <= 0) return;
-    const next = zoomTravel(this.distanceView, factor);
-    this.distanceView = next.distance;
-    if (next.exit) {
-      this.setOverview(true);
-      return;
-    }
+    const next = zoomTravel(
+      Math.min(MAX_STATION_CAMERA_ARM, this.distanceView),
+      factor,
+    );
+    this.distanceView = Math.min(MAX_STATION_CAMERA_ARM, next.distance);
     this.updateCamera();
   }
   private worldWheel = (event: WheelEvent) => {
@@ -1646,16 +1659,22 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    this.zoom(Math.exp(THREE.MathUtils.clamp(event.deltaY * 0.003, -0.7, 0.7)));
+    const pixels =
+      event.deltaY *
+      (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 600 : 1);
+    this.zoom(Math.exp(THREE.MathUtils.clamp(pixels * 0.003, -0.7, 0.7)));
   };
-  protected updateCamera() {
+  protected updateCamera(dt = 0) {
     if (!this.active || this.city.settings.mode !== 'walk') {
+      this.cameraPose = undefined;
       this.syncViewCutaway();
       return;
     }
     const origin = this.interactionOrigin;
     if (!origin) return;
-    const third = !firstPerson('walk', this.distanceView),
+    const aboard = this.aboard,
+      seat = this.cabinSeat ?? this.stationSeat,
+      third = !firstPerson('walk', this.distanceView),
       viewPitch = third
         ? -Math.atan(0.28) - THREE.MathUtils.clamp(-this.pitch, -0.22, 1.1)
         : this.pitch,
@@ -1663,85 +1682,145 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       bodyQuaternion = new THREE.Quaternion(),
       eye = feet.clone(),
       direction = travelLookDirection(
-        this.yaw + this.lookYaw + (this.aboard ? 0 : (this.owner?.yaw ?? 0)),
+        this.yaw + this.lookYaw + (aboard ? 0 : (this.owner?.yaw ?? 0)),
         viewPitch,
-      );
-    if (this.aboard) {
+      ),
+      frame = aboard ? this.train.passengerFrame : this.owner!.group,
+      localFoot = aboard
+        ? (this.cabinSeat?.position ?? this.cabinFoot)
+        : (this.stationSeat?.position ?? this.foot?.position);
+    if (aboard) {
       this.train.setPassengerLocal(
-        this.cabinSeat?.position ?? this.cabinFoot!,
+        localFoot!,
         this.cabinSeat?.eyeHeight ?? 1.65,
         this.cabinSeat?.eyeOffsetXZ,
       );
       this.train.passengerWorldPose(eye, bodyQuaternion);
       direction.applyQuaternion(bodyQuaternion);
     } else {
-      bodyQuaternion.copy(this.owner!.group.quaternion);
-      eye.y += this.stationSeat ? 1.15 : 1.65;
+      bodyQuaternion.copy(frame.quaternion);
+      eye.y += seat ? 1.15 : 1.65;
+      // Orbit owns the architectural cutaway. Walking cameras stay inside
+      // the actual station and must still collide with its low ceilings.
+      if (frame.userData.stationCutaway) this.owner!.setCutaway(null);
     }
-    const avatarQuaternion = bodyQuaternion
+    const foot = new THREE.Vector3(...(localFoot ?? [0, 0, 0]));
+    if (
+      this.cameraPose?.frame !== frame ||
+      this.cameraPose.seated !== Boolean(seat) ||
+      this.cameraPose.foot.distanceToSquared(foot) > 0.75 ** 2
+    )
+      this.cameraPose = { frame, foot, seated: Boolean(seat) };
+    const pose = this.cameraPose,
+      movement = foot.clone().sub(pose.foot);
+    pose.foot.copy(foot);
+    const bodyUp = UP.clone().applyQuaternion(bodyQuaternion),
+      avatarQuaternion = bodyQuaternion
         .clone()
         .multiply(new THREE.Quaternion().setFromAxisAngle(UP, this.yaw)),
-      bodyUp = UP.clone().applyQuaternion(bodyQuaternion),
-      bodyForward = new THREE.Vector3(0, 0, 1).applyQuaternion(
-        avatarQuaternion,
-      );
-    let camera = eye,
-      target = eye.clone().add(direction),
-      fov = 65;
+      pivot = feet
+        .clone()
+        .addScaledVector(bodyUp, seat ? seat.seatHeight + 0.43 : 1.13),
+      roots = [aboard ? this.train.group : frame],
+      collision = (this.cameraCollision ??= new TravelCameraCollision());
+    let camera: THREE.Vector3,
+      target: THREE.Vector3,
+      fov = 65,
+      showAvatar = third;
     if (third) {
-      const seated = this.passengerSeated,
-        seatHeight =
-          this.cabinSeat?.seatHeight ?? this.stationSeat?.seatHeight ?? 0.46,
-        pivot = feet
-          .clone()
-          .addScaledVector(bodyUp, seated ? seatHeight + 0.43 : 1.13),
-        distance = Math.min(14, this.distanceView),
-        right = new THREE.Vector3(1, 0, 0).applyQuaternion(avatarQuaternion),
-        shoulders = feet
-          .clone()
-          .addScaledVector(bodyUp, seated ? seatHeight + 0.68 : 1.42),
-        anchors = [
-          feet
-            .clone()
-            .addScaledVector(bodyUp, seated ? seatHeight + 1.02 : 1.88),
-          feet
-            .clone()
-            .addScaledVector(bodyUp, 0.04)
-            .addScaledVector(bodyForward, seated ? 0.6 : 0),
-          shoulders.clone().addScaledVector(right, 0.35),
-          shoulders.clone().addScaledVector(right, -0.35),
-        ];
-      // Requested heading and pitch own the chase ray. Occluders are handled
-      // during rendering, so stairs, chairs and roofs cannot orbit the camera.
-      camera = pivot.clone().addScaledVector(direction, -distance);
-      target = pivot;
-      const inverseView = new THREE.Quaternion()
-          .setFromRotationMatrix(new THREE.Matrix4().lookAt(camera, target, UP))
-          .invert(),
-        local = new THREE.Vector3(),
-        aspect = Math.max(0.25, this.city.camera.aspect);
-      let tangent = Math.tan(THREE.MathUtils.degToRad(55) / 2);
-      for (const anchor of anchors) {
-        local.copy(anchor).sub(camera).applyQuaternion(inverseView);
-        const depth = Math.max(0.08, -local.z);
-        tangent = Math.max(
-          tangent,
-          Math.abs(local.y) / (depth * 0.88),
-          Math.abs(local.x) / (depth * aspect * 0.88),
-        );
+      const distance = Math.min(MAX_STATION_CAMERA_ARM, this.distanceView),
+        desired = pivot.clone().addScaledVector(direction, -distance),
+        clear = collision.resolve(pivot, desired, roots),
+        available = pivot.distanceTo(clear);
+      let targetArm = available;
+      const speedStep = Math.hypot(movement.x, movement.z);
+      if (
+        pose.arm !== undefined &&
+        pose.arm > 0.2 &&
+        dt > 0 &&
+        speedStep > 0.001
+      ) {
+        // Test a short, walkable step ahead so a roof edge doesn't eat the
+        // whole boom in one frame. The actual sweep remains the hard limit.
+        const lead = Math.min(0.4 / speedStep, 0.16 / dt),
+          x = movement.x * lead,
+          z = movement.z * lead,
+          ahead = aboard
+            ? this.cabinFoot &&
+              this.train.passengerSpace?.walk(this.cabinFoot, x, z)
+            : this.foot && this.owner!.walk(this.foot, x, z).position;
+        if (ahead) {
+          const offset = movement
+            .fromArray(ahead)
+            .sub(foot)
+            .applyQuaternion(bodyQuaternion);
+          if (offset.lengthSq() > 1e-6) {
+            const aheadPivot = pivot.clone().add(offset),
+              aheadEye = desired.clone().add(offset);
+            targetArm = Math.min(
+              available,
+              aheadPivot.distanceTo(
+                collision.resolve(aheadPivot, aheadEye, roots),
+              ),
+            );
+          }
+        }
       }
-      fov = Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(tangent)));
+      // Clamp actual contact immediately and ease both the predicted retraction
+      // and recovery. The resulting distance never changes the user's zoom.
+      pose.arm = Math.min(
+        available,
+        pose.arm === undefined
+          ? available
+          : THREE.MathUtils.damp(
+              pose.arm,
+              targetArm,
+              targetArm < pose.arm ? 16 : 10,
+              dt,
+            ),
+      );
+      pose.eyeY = undefined;
+      camera = pivot.clone().addScaledVector(direction, -pose.arm);
+      const shoulderBlend = Math.max(0, 1 - pose.arm / 0.65);
+      if (shoulderBlend > 0) {
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(
+            avatarQuaternion,
+          ),
+          shoulder = camera
+            .clone()
+            .addScaledVector(bodyUp, 0.36 * shoulderBlend)
+            .addScaledVector(right, 0.28 * shoulderBlend);
+        camera = collision.resolve(camera, shoulder, roots);
+        // At eye distance the avatar's head would fill the lens. The selected
+        // third-person setting still applies as soon as there is space again.
+        showAvatar = pose.arm >= 0.4;
+      }
+      target = camera.clone().addScaledVector(direction, Math.max(pose.arm, 1));
+      const aspect = Math.max(0.25, this.city.camera.aspect);
+      fov = Math.max(
+        55,
+        THREE.MathUtils.radToDeg(2 * Math.atan(0.35 / (1.76 * aspect))),
+      );
+    } else {
+      pose.arm = undefined;
+      if (!aboard && !seat) {
+        const requestedY = eye.y;
+        pose.eyeY = THREE.MathUtils.clamp(
+          THREE.MathUtils.damp(pose.eyeY ?? requestedY, requestedY, 18, dt),
+          requestedY - 0.12,
+          requestedY + 0.12,
+        );
+        eye.y = pose.eyeY;
+      }
+      camera = collision.resolve(pivot, eye, roots, 0.1);
+      target = camera.clone().add(direction);
     }
-    // The requested chase pose is preserved by whole-object occlusion. Use
-    // that exact pose for the authored station's higher roof cutaway too.
-    this.owner?.updateCutaway(
-      camera,
-      !this.aboard && third ? this.owner.toLocal(feet.toArray())[1] : null,
-    );
     delete this.city.camera.userData.skyTrainBodyView;
-    this.city.camera.near = 0.05;
-    this.city.camera.fov = fov;
-    this.city.camera.updateProjectionMatrix();
+    if (this.city.camera.near !== 0.05 || this.city.camera.fov !== fov) {
+      this.city.camera.near = 0.05;
+      this.city.camera.fov = fov;
+      this.city.camera.updateProjectionMatrix();
+    }
     this.city.camera.position.copy(camera);
     this.city.camera.up.copy(UP);
     this.city.camera.lookAt(target);
@@ -1761,7 +1840,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       }
       walker.group.position.copy(feet);
       walker.group.quaternion.copy(avatarQuaternion);
-      walker.group.visible = third;
+      walker.group.visible = showAvatar;
     }
     this.city.renderer.domElement.setAttribute(
       'data-camera-view',

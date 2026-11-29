@@ -164,6 +164,44 @@ function sphereTriangleFraction(
  * tests only triangles in the local boom's cells, rather than all city faces.
  */
 export class TravelCameraCollision {
+  private readonly stationInstances = new WeakMap<
+    THREE.InstancedMesh,
+    {
+      matrix: THREE.Matrix4;
+      version: number;
+      geometry: THREE.BufferGeometry;
+      boxes: THREE.Box3[];
+    }
+  >();
+
+  private stationBounds(mesh: THREE.InstancedMesh) {
+    const cached = this.stationInstances.get(mesh),
+      version = mesh.instanceMatrix.version;
+    if (
+      cached?.version === version &&
+      cached.geometry === mesh.geometry &&
+      cached.boxes.length === mesh.count &&
+      cached.matrix.equals(mesh.matrixWorld)
+    )
+      return cached.boxes;
+    const geometry = mesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const instance = new THREE.Matrix4(),
+      world = new THREE.Matrix4(),
+      boxes = Array.from({ length: mesh.count }, (_, index) => {
+        mesh.getMatrixAt(index, instance);
+        return geometry
+          .boundingBox!.clone()
+          .applyMatrix4(world.multiplyMatrices(mesh.matrixWorld, instance));
+      });
+    this.stationInstances.set(mesh, {
+      matrix: mesh.matrixWorld.clone(),
+      version,
+      geometry,
+      boxes,
+    });
+    return boxes;
+  }
   resolve(
     pivot: THREE.Vector3,
     desired: THREE.Vector3,
@@ -222,6 +260,12 @@ export class TravelCameraCollision {
       if (!geometry.boundingBox?.intersectsBox(region)) return;
       const data = geometryIndex(geometry);
       if (!data) return;
+      const visualOnly = mesh.userData.stationVisualOnlyPartIds as
+          | ReadonlySet<string>
+          | undefined,
+        triangleParts = mesh.userData.stationTrianglePartIds as
+          | readonly string[]
+          | undefined;
       const candidates = new Set(data.large),
         x0 = Math.floor(region.min.x / CELL),
         x1 = Math.floor(region.max.x / CELL),
@@ -235,6 +279,8 @@ export class TravelCameraCollision {
             for (const offset of data.cells.get(`${x},${z}`) ?? [])
               candidates.add(offset);
       for (const offset of candidates) {
+        if (triangleParts && visualOnly?.has(triangleParts[offset / 3]))
+          continue;
         triangle.a.fromBufferAttribute(
           data.position,
           data.index ? data.index.getX(offset) : offset,
@@ -304,7 +350,10 @@ export class TravelCameraCollision {
       }
     };
     const instance = new THREE.Matrix4(),
-      world = new THREE.Matrix4();
+      world = new THREE.Matrix4(),
+      sweep = new THREE.Box3()
+        .setFromPoints([pivot, desired])
+        .expandByScalar(radius);
     for (const root of roots) {
       // A hidden ancestor (such as a disabled city layer) also disables collision.
       let parent: THREE.Object3D | null = root;
@@ -319,7 +368,20 @@ export class TravelCameraCollision {
         )
           return;
         if (object instanceof THREE.InstancedMesh) {
+          // Station batches share a fixed geometry but can contain hundreds of
+          // boxes. Reject distant instances before transforming the sweep.
+          const bounds = object.userData.stationCutawayPlane
+            ? this.stationBounds(object)
+            : null;
+          const visualOnly = object.userData.stationVisualOnlyPartIds as
+              | ReadonlySet<string>
+              | undefined,
+            parts = object.userData.stationPartIds as
+              | readonly string[]
+              | undefined;
           for (let i = 0; i < object.count; i++) {
+            if (parts && visualOnly?.has(parts[i])) continue;
+            if (bounds && !bounds[i].intersectsBox(sweep)) continue;
             object.getMatrixAt(i, instance);
             inspect(
               object,

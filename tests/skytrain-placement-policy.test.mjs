@@ -7,6 +7,9 @@ import { cityModule } from './helpers/city-modules.mjs';
 import { actualTrain, stationOwner } from './helpers/skytrain-geometry.mjs';
 
 const { TravelReturn } = await import(cityModule('travel-return'));
+const { SkyTrainWorldTravel } = await import(
+  cityModule('skytrain-world-travel')
+);
 const { WorldSkyTrainRun } = await import(cityModule('skytrain-world-service'));
 const service = JSON.parse(
   readFileSync('public/data/transit/skytrain-world-routes.json'),
@@ -28,11 +31,11 @@ function members(file, className, names, predicate) {
 const code = ts.transpileModule(
   `
   import * as THREE from '${import.meta.resolve('three')}';
-  import { zoomTravel, firstPerson } from '${cityModule('travel-camera')}';
+  import { firstPerson } from '${cityModule('travel-camera')}';
   export class PassengerPolicy {
     ${members('skytrain-travel', 'SkyTrainTravel', ['active', 'passengerSeated', 'interactionOrigin'], ts.isGetAccessorDeclaration)}
     ${members('skytrain-world-travel', 'SkyTrainWorldTravel', ['aboard', 'canResumeOverview'], ts.isGetAccessorDeclaration)}
-    ${members('skytrain-world-travel', 'SkyTrainWorldTravel', ['observeOverviewMoved', 'releaseForPlacement', 'setOverview', 'zoom', 'syncViewCutaway'], ts.isMethodDeclaration)}
+    ${members('skytrain-world-travel', 'SkyTrainWorldTravel', ['observeOverviewMoved', 'releaseForPlacement', 'setOverview', 'syncViewCutaway'], ts.isMethodDeclaration)}
     ${members('skytrain-travel', 'SkyTrainTravel', ['resetSeat', 'clearTube', 'publish'], ts.isMethodDeclaration)}
     ${members('skytrain-travel', 'SkyTrainTravel', ['clearInput'], ts.isPropertyDeclaration)}
   }
@@ -50,6 +53,7 @@ const code = ts.transpileModule(
 const { PassengerPolicy, EnginePlacementPolicy } = await import(
   'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
 );
+PassengerPolicy.prototype.zoom = SkyTrainWorldTravel.prototype.zoom;
 
 const pageSource = readFileSync('app/page.tsx', 'utf8'),
   pageAst = ts.createSourceFile(
@@ -433,7 +437,7 @@ test('each explicit travel mode releases old passenger ownership without moving 
   }
 });
 
-test('station zoom naturally reaches Overview and a direct new-placement intent first opens a usable map', async () => {
+test('station zoom stays in Walk, while explicit Overview and direct placement still open the map', async () => {
   const originalWindow = globalThis.window;
   globalThis.window = new BrowserEvents();
   const owner = stationOwner('waterfront'),
@@ -444,15 +448,18 @@ test('station zoom naturally reaches Overview and a direct new-placement intent 
       try {
         f.passenger.zoom(3);
         assert.equal(f.city.settings.mode, 'walk');
-        assert(
-          f.passenger.distanceView > 14,
-          'logical zoom retains its normal map threshold',
-        );
+        assert.equal(f.passenger.distanceView, 14);
         f.passenger.zoom(20);
+        assert.equal(f.city.settings.mode, 'walk');
+        assert.equal(f.passenger.distanceView, 14);
+        assert.equal(f.passenger.active, true);
+        assert.equal(f.passenger.canResumeOverview, false);
+        assert.equal(f.passenger.setOverview(true), true);
         assert.equal(f.city.settings.mode, 'orbit');
         assert.equal(f.passenger.canResumeOverview, true);
-        f.passenger.setOverview(false);
+        assert.equal(f.passenger.setOverview(false), true);
         assert.equal(f.city.settings.mode, 'walk');
+        assert.equal(f.passenger.distanceView, 14);
         assert.equal(f.passenger.releaseForPlacement(), true);
         assert.equal(f.city.settings.mode, 'orbit');
         assert.equal(f.passenger.active, false);

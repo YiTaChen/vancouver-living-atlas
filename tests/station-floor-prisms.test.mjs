@@ -289,7 +289,19 @@ test('actual Waterfront graded miter slabs match every sampled walking triangle 
       ),
     );
     assert(mesh, 'source explicitly declares exact floor-surface rendering');
-    assert(owner.stats().drawCalls <= 32);
+    // The Howe finishes add five net draws to the station budget. The
+    // under-Cordova prisms still share one draw, independently of those finishes.
+    const floorIds = new Set(floors.map((floor) => floor.id));
+    assert.deepEqual(
+      owner.group.children.filter((child) =>
+        child.userData.stationPartRanges?.some((part) =>
+          floorIds.has(part.renderFloorSurfaceId),
+        ),
+      ),
+      [mesh],
+    );
+    const { drawCalls } = owner.stats();
+    assert(drawCalls <= 32 + 5, `Waterfront has ${drawCalls} draws`);
     assert(floors.length >= 3);
     let sampled = 0;
     for (const floor of floors)
