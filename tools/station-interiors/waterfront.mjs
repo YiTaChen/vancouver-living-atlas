@@ -664,17 +664,24 @@ function howeFareGates(b, centre, forward, lateral, yaw) {
             .addScaledVector(forward, along)
             .add(new THREE.Vector3(0, height, 0)),
         );
-    // Keep the original reader positions and solid envelopes. The working
-    // fare line is shown with its leaves held open against the housings.
+    // The working fare line shows its leaves held open against the housings.
+    const readerId = `${id}-reader-${index}`;
     b.box(
-      `${id}-reader-${index}`,
+      readerId,
       position(0, 0.53, 0),
       [0.23, 1.06, 0.82],
       'black',
       'faregate',
       yaw,
-      true,
     );
+    // One envelope per reader includes the faceplate and both folded leaves.
+    b.s.obstacles.push({
+      id: readerId,
+      centerM: position(0, 0.588, 0),
+      sizeM: [0.268, 1.176, 0.884],
+      yawDegrees: yaw,
+      type: 'oriented-box',
+    });
     const finish = (name, across, height, along, size, material) =>
       b.box(
         `${id}-${index}-${name}`,
@@ -1700,8 +1707,7 @@ export function rebuildWaterfront(input) {
     }
   }
   // The photographed lower station uses solid dark skirts, tubular stair
-  // supports, polished trim, and black belts curling into the landing. Keep
-  // those attachments separate from the station's existing pedestrian hull.
+  // supports, polished trim, and black belts curling into the landing.
   const howeBankYaw =
     (Math.atan2(howeDirection.x, howeDirection.z) * 180) / Math.PI;
   const howeAt = (s, offset, height) =>
@@ -1740,6 +1746,15 @@ export function rebuildWaterfront(input) {
           [0.66, 0.51],
           [0.63, 0.31],
         ];
+      // The landing return extends beyond the inclined rail's existing hull.
+      // Cover its steel skirt, foot and belt with one narrow pedestrian box.
+      b.s.obstacles.push({
+        id,
+        centerM: howeAt(0.325, rail, 0.52),
+        sizeM: [0.156, 1.04, 0.78],
+        yawDegrees: howeBankYaw,
+        type: 'oriented-box',
+      });
       b.beam(
         `${id}-incline-trim`,
         tuple(

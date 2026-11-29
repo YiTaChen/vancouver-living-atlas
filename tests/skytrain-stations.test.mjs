@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createStationSignCanvas } from './helpers/station-sign-canvas.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -1078,22 +1079,8 @@ test('legacy underground shells retain access-floor clearance and full train por
 });
 
 test('boarding text billboards and overhead station signs have correctly oriented front and back faces', () => {
-  const previous = globalThis.document,
-    canvas = () => ({
-      getContext: () => ({
-        fillRect() {},
-        fillText() {},
-        save() {},
-        translate() {},
-        rotate() {},
-        beginPath() {},
-        moveTo() {},
-        lineTo() {},
-        stroke() {},
-        restore() {},
-      }),
-    });
-  globalThis.document = Object.fromEntries([['createElement', canvas]]);
+  const previous = globalThis.document;
+  globalThis.document = { createElement: createStationSignCanvas };
   let o;
   try {
     for (const data of catalog) {

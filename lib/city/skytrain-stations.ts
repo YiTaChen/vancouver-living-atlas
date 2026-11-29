@@ -665,6 +665,12 @@ export function stationWorldPose(
   };
 }
 
+// Surface finishes can obscure the avatar even when they have no collision hull.
+function markStationFinish(mesh: THREE.Mesh) {
+  mesh.userData.cameraCollision = false;
+  mesh.userData.travelOcclusion = true;
+}
+
 /** Bake an explicitly declared walking slab into the existing material batch.
  * A tilted box cannot represent a non-planar miter: its rectangular overhang
  * can project above the actual foot plane or leave a wedge unsupported visually.
@@ -1781,7 +1787,7 @@ export class SkyTrainStationOwner {
       }),
       mesh = new THREE.Mesh(geometry, material);
     mesh.name = `station-sign-${text}`;
-    if (layout) mesh.userData.cameraCollision = false;
+    if (layout) markStationFinish(mesh);
     mesh.position.fromArray(position);
     mesh.rotation.y = yaw;
     parent.add(mesh);
@@ -1878,8 +1884,7 @@ export class SkyTrainStationOwner {
         mesh.userData.stationCutawayPlane = this.cutawayPlane;
         if (visualOnly.size)
           mesh.userData.stationVisualOnlyPartIds = visualOnly;
-        if (visualOnly.size === items.length)
-          mesh.userData.cameraCollision = false;
+        if (visualOnly.size === items.length) markStationFinish(mesh);
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         if (mesh.userData.stationOverhead)
@@ -1910,8 +1915,7 @@ export class SkyTrainStationOwner {
       mesh.userData.stationOverhead = overhead(items[0]);
       mesh.userData.stationCutawayPlane = this.cutawayPlane;
       if (visualOnly.size) mesh.userData.stationVisualOnlyPartIds = visualOnly;
-      if (visualOnly.size === items.length)
-        mesh.userData.cameraCollision = false;
+      if (visualOnly.size === items.length) markStationFinish(mesh);
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       let minimumY = Infinity;
