@@ -798,6 +798,25 @@ test('visible ticket reader posts block the pedestrian body and retain a usable 
   }
 });
 
+test('Granville Dunsmuir names both directions at the fork facing the descending escalators', () => {
+  const o = owner('granville');
+  const sign = o.data.signs.find((s) =>
+    s.text.includes('Platform 1 · Waterfront') && s.text.includes('Platform 2 · King George'),
+  );
+  assert(sign && sign.text.startsWith('←') && sign.text.endsWith('Downstairs →'));
+  const bank = o.data.connections.find((c) => c.id === 'granville-dunsmuir-main-triple-2');
+  const stairs = o.data.connections.find((c) => c.id === 'granville-dunsmuir-interplatform-stairs');
+  const platform = o.data.floors.find((f) => f.id === 'granville-upper');
+  const forward = new THREE.Vector3(...bank.end).sub(new THREE.Vector3(...bank.start)).setY(0).normalize();
+  const left = new THREE.Vector3(forward.z, 0, -forward.x);
+  const offset = (position) => new THREE.Vector3(...position).sub(new THREE.Vector3(...bank.end));
+  assert(offset(sign.position).dot(forward) > 0 && Math.abs(offset(sign.position).dot(left)) < sign.width / 2);
+  assert(new THREE.Vector3(Math.sin(sign.yaw), 0, Math.cos(sign.yaw)).dot(forward) < -0.99);
+  assert(offset(platform.vertices[0]).dot(left) > 0);
+  assert(offset(stairs.start).dot(left) < 0 && stairs.end[1] < stairs.start[1]);
+  o.dispose();
+});
+
 test('Dunsmuir retains the actual source escalator lanes, sloped handrails and supported bidirectional flights', () => {
   for (const id of ['granville', 'burrard']) {
     const o = owner(id);

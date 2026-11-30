@@ -2129,6 +2129,15 @@ export function rebuildGranville(source) {
     [45, lowerY, dHubZ - 1.6],
     2.4,
   );
+  // Face the arriving escalator lanes at the fork. The level exit (+X)
+  // reaches Platform 1, while the stairs on the right (-X) reach Platform 2.
+  b.sign(
+    '← Platform 1 · Waterfront     |     Platform 2 · King George · Downstairs →',
+    [dBankX, upperY + 1.85, dEndZ + 9.8],
+    Math.PI,
+    8,
+    0.74,
+  );
   b.box(
     'granville-dunsmuir-lower-hub-ceiling',
     [(57 + westX) / 2, lowerY + 2.8, dHubZ],

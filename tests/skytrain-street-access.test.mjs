@@ -71,6 +71,27 @@ function follow(o, foot, goals, checkFoot = () => {}) {
   );
   return foot;
 }
+test('both lanes of the Burrard plaza public stair and escalator open onto the actual sidewalk', () => {
+  const station = owner(catalog.find((s) => s.id === 'burrard'));
+  try {
+    const entrance = station.streetEntrances().find((e) => e.id === 'burrard-plaza');
+    const [x, , z] = station.toLocal(entrance.threshold);
+    const [dx, , dz] = entrance.localDirection;
+    for (const lateral of [-4, -2.6, 0, 2.6, 4]) {
+      const outside = [x + dz * lateral - dx * 3.1, 0, z - dx * lateral - dz * 3.1];
+      const foot = station.floorAt(outside, entrance.surfaceId);
+      assert(foot && station.isClearFoot(foot));
+      const released = station.streetExit(foot);
+      assert(released, 'return to city at lateral offset ' + lateral);
+      assert(Math.abs(released[1] - cityElevation(released[0], released[2])) < 0.1);
+      const approaching = station.toWorld([outside[0] + dx, foot.position[1], outside[2] + dz]);
+      approaching[1] = cityElevation(approaching[0], approaching[2]);
+      assert(station.tryEnterFromStreet(approaching), 'enter from the same lane');
+    }
+  } finally {
+    station.dispose();
+  }
+});
 test('all map-interpreted street entrances preserve raw platform provenance and hand off at their actual bounded support height', () => {
   let entries = 0;
   for (const data of catalog) {

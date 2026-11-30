@@ -10,6 +10,7 @@ export type WalkingSign = {
   arrow: Arrow;
   exit: boolean;
   floorArrow: boolean;
+  boardHeight?: number;
 };
 
 const stationDestinations = {
@@ -102,6 +103,40 @@ export function stationWalkingSigns(access: StationStreetAccess) {
         c = path[i + 1];
       const approach = direction(a, b),
         onward = direction(b, c);
+      // The Main Street gallery continues over the switchback. A rider on
+      // either edge needs to see the turn ahead, and still see it at the
+      // junction instead of looking below the deck for the next flight.
+      if (
+        id === 'main-street-science-world' &&
+        exit &&
+        a.distanceTo(b) > 14 &&
+        Math.abs(a.y - b.y) < 0.05 &&
+        Math.abs(b.y - center.y) < 0.05 &&
+        approach.z > 0.99 &&
+        onward.x > 0.99
+      ) {
+        const farSide = walkingSignAt(
+          b.clone().addScaledVector(approach, 3.8),
+          approach,
+          onward,
+          true,
+          false,
+        );
+        // This board sits beyond the turn. Mount its centre at reading
+        // height so the mobile mode switcher does not cover the street name.
+        farSide.boardHeight = 1.52;
+        signs.push(farSide);
+        // A reassurance arrow on the approach leads to the landing. Reserve
+        // the sideways floor chevron for the actual opening onto the stair.
+        signs.push(
+          walkingSignAt(
+            b.clone().addScaledVector(approach, -5.2),
+            approach,
+            approach,
+            true,
+          ),
+        );
+      }
       if (a !== distal && Math.abs(a.y - b.y) < 0.05 && a.distanceTo(b) > 14) {
         signs.push(
           walkingSignAt(
@@ -228,7 +263,9 @@ export function buildWalkingSignMesh(
   for (const sign of layout.signs) {
     const { point, normal, onward, exit } = sign;
     const right = new THREE.Vector3(normal.z, 0, -normal.x);
-    const boardCenter = point.clone().add(new THREE.Vector3(0, 2.1, 0));
+    const boardCenter = point
+      .clone()
+      .add(new THREE.Vector3(0, sign.boardHeight ?? 2.1, 0));
     const halfWidth = sign.floorArrow ? 1.15 : 1.3;
     const corners = [
       [-1, -1],

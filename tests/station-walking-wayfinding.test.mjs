@@ -36,6 +36,24 @@ for (const [id, street, exitZ] of [
     try {
       const { signs, street: label } = stationWalkingSigns(owner.streetAccess);
       assert(label.includes(street));
+      if (id === 'main-street-science-world') {
+        // At the outer edge of the upper gallery, the immediate turn board
+        // was already beside the rider. Both edges must still see a left
+        // turn face ahead at head height above this same deck.
+        for (const x of [-0.8, 2.46]) {
+          const eye = new THREE.Vector3(x, 9.65, 63.3);
+          assert(signs.some(s => {
+            const to = s.point.clone().add(new THREE.Vector3(0, s.boardHeight ?? 2.1, 0)).sub(eye);
+            // The 844 x 390 touch HUD covers the first 102 CSS px.
+            const upperEdgeAngle = Math.atan2(to.y + 0.27, Math.hypot(to.x, to.z));
+            const topPx = 195 * (1 - Math.tan(upperEdgeAngle + 0.197) /
+              Math.tan(65 * Math.PI / 360));
+            return s.exit && !s.floorArrow && s.arrow === '←' &&
+              s.normal.z < -0.99 && to.z > 3 && to.length() < 8 &&
+              Math.abs(Math.atan2(to.x, to.z)) < 0.38 && topPx > 102;
+          }), 'upper gallery lacks a readable far-side turn board');
+        }
+      }
       assert(owner.group.getObjectByName('station-walking-direction-signs'));
       assert(
         !owner.group.children.some((mesh) =>
@@ -128,9 +146,9 @@ for (const [id, street, exitZ] of [
 test('approach signage follows the authored station landings and releases its GPU atlas on departure', async () => {
   const { concourseSignLayouts } = await import(cityModule('skytrain-concourse-signs'));
   for (const [id, streets] of Object.entries({
-    waterfront: ['Howe Street', 'Granville Street'],
+    waterfront: ['Howe Street', 'Granville Street', 'Cordova Street'],
     burrard: ['Burrard / Dunsmuir'],
-    granville: ['Dunsmuir Street'],
+    granville: ['Dunsmuir Street', 'Granville Street'],
     'stadium-chinatown': ['Beatty Street'],
     'yaletown-roundhouse': ['Davie / Mainland'],
   })) {
@@ -139,6 +157,24 @@ test('approach signage follows the authored station landings and releases its GP
     try {
       const layouts = concourseSignLayouts(owner.geometryData);
       assert.deepEqual(layouts.map(l => l.street), streets);
+      if (id === 'waterfront') {
+        const [, south, north] = layouts;
+        for (const [layout, signOfDirection] of [[south, 1], [north, -1]]) {
+          const boardingFaces = layout.signs.filter(s => s.exit && !s.floorArrow);
+          assert(boardingFaces.length >= 2);
+          assert(boardingFaces.every(s => s.onward.x * signOfDirection > 0.5));
+        }
+        const gate = new THREE.Vector3(48, 0.2, 85.3);
+        assert(north.signs.some(s => s.exit && s.floorArrow &&
+          s.point.distanceTo(gate) < 2 && s.onward.x < -0.9),
+        'north hall gate opening must lead onto the Cordova passage');
+        for (const sign of north.signs.filter(s => s.floorArrow)) {
+          const support = owner.floorAt(sign.point.toArray());
+          assert(support, 'street arrow must sit inside the walking corridor');
+          assert(Math.abs(sign.point.y - support.position[1]) < 0.02,
+            'street arrow must follow the actual passage slope');
+        }
+      }
       for (const layout of layouts) {
         assert(layout.signs.some(s => !s.exit && s.floorArrow));
         assert(layout.signs.some(s => s.exit && !s.floorArrow));

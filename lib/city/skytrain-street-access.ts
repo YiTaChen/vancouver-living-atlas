@@ -24,6 +24,8 @@ export interface StreetEntranceReference {
   coordinateSource?: string;
   /** Explicitly distinguish interpreted street mouths from mapped stair endpoints. */
   coordinateAccuracy?: string;
+  /** Clear width of the modeled street approach where it spans several lanes. */
+  apronWidth?: number;
 }
 export const SKYTRAIN_STREET_ENTRANCES: Readonly<
   Record<StationId, readonly StreetEntranceReference[]>
@@ -65,6 +67,8 @@ export const SKYTRAIN_STREET_ENTRANCES: Readonly<
   burrard: [
     {
       id: 'burrard-plaza',
+      // The public stair and parallel escalator share this open plaza edge.
+      apronWidth: 10,
       label: 'Burrard / Dunsmuir · station plaza',
       lonlat: [-123.120065, 49.2854422],
       bearing: 315,
@@ -192,6 +196,7 @@ export interface StreetEntrance {
   threshold: StationVector;
   inward: StationVector;
   outward: StationVector;
+  apronWidth?: number;
   /** Local unit vector pointing through the public doorway. */
   localDirection: StationVector;
 }
@@ -1432,8 +1437,14 @@ function attachAuthoredStation(
     const apronRows = mappedDoor
       ? [-3.5, -2.8, -2.2, -1.2, -0.6, 0]
       : [-3.5, -2.8, -1, 0, 1.1, 2.2];
+    const halfWidth = (ref.apronWidth ?? 3.8) / 2;
+    // Sample the wider plaza at each outer edge as well as the standard
+    // doorway width, so the rendered apron follows the sloping sidewalk.
+    const columns = ref.apronWidth
+      ? [-halfWidth, -1.9, 0, 1.9, halfWidth]
+      : [-halfWidth, 0, halfWidth];
     for (const along of apronRows)
-      for (const side of [-1.9, 0, 1.9]) {
+      for (const side of columns) {
         const v = p
             .clone()
             .addScaledVector(inward, along)
@@ -1450,9 +1461,9 @@ function attachAuthoredStation(
         grid.push(tuple(v));
       }
     for (let row = 0; row < apronRows.length - 1; row++)
-      for (let col = 0; col < 2; col++) {
-        const a = row * 3 + col,
-          b = a + 3;
+      for (let col = 0; col < columns.length - 1; col++) {
+        const a = row * columns.length + col,
+          b = a + columns.length;
         gridIndices.push(a, b, b + 1, a, b + 1, a + 1);
       }
     geometry.floors.push({
@@ -1466,9 +1477,9 @@ function attachAuthoredStation(
       0,
       vertices.length,
       grid[0],
-      grid.at(-3)!,
+      grid.at(-columns.length)!,
       grid.at(-1)!,
-      grid[2],
+      grid[columns.length - 1],
     );
     const rampStart = p.clone().addScaledVector(inward, mappedDoor ? -0.6 : 2),
       rampWorld = world(rampStart);
@@ -1541,6 +1552,7 @@ function attachAuthoredStation(
       stationId: source.id,
       label: ref.label,
       source: ref.source,
+      apronWidth: ref.apronWidth,
       accuracy:
         'Official street anchor and preserved reference-authored interior; secondary attachment extents are representative, not a survey.',
       surfaceId: apronId,

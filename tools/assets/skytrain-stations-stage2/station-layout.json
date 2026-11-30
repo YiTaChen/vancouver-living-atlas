@@ -270507,6 +270507,18 @@
           "background": "#152c3b"
         },
         {
+          "text": "← Platform 1 · Waterfront     |     Platform 2 · King George · Downstairs →",
+          "position": [
+            61.46,
+            -18.15,
+            -48.94
+          ],
+          "yaw": 3.141592653589793,
+          "width": 8,
+          "height": 0.74,
+          "background": "#152c3b"
+        },
+        {
           "text": "Elevator  ↕",
           "position": [
             70.78010356,
