@@ -2478,7 +2478,14 @@ export class SkyTrainStationOwner {
             0.035,
           );
         for (const side of [-1, 1]) {
-          const offset = bank + side * 0.58;
+          // These two street adapters generate fixed concrete stairs. Place their rails
+          // at the edges of the actual treads so a rider following the
+          // visible steps cannot be caught outside a narrow escalator lane.
+          const halfLane = this.openWorld &&
+            ['main-street-science-world', 'vancouver-city-centre'].includes(this.geometryData.id)
+            ? flight.width / 2 - 0.06
+            : 0.58;
+          const offset = bank + side * halfLane;
           beam(
             'escalator',
             a

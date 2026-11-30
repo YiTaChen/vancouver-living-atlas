@@ -36,6 +36,17 @@ for (const [id, street, exitZ] of [
     try {
       const { signs, street: label } = stationWalkingSigns(owner.streetAccess);
       assert(label.includes(street));
+      for (const flight of owner.geometryData.connections.filter(c => c.type === 'stairs')) {
+        const sides = [-1, 1].map(side => owner.collisionObstacles.find(
+          p => p.id === `${flight.id}-handrail-0-${side}`,
+        ));
+        assert(sides.every(Boolean));
+        const [left, right] = sides;
+        const clear = Math.hypot(left.position[0] - right.position[0],
+          left.position[2] - right.position[2]) - (left.size[0] + right.size[0]) / 2;
+        assert(clear > 2.20 && clear <= flight.width,
+          `${flight.id}: ${clear} m between inner rail faces on a ${flight.width} m fixed stair`);
+      }
       assert(owner.group.getObjectByName('station-walking-direction-signs'));
       assert(
         !owner.group.children.some((mesh) =>
