@@ -766,13 +766,20 @@ test('visible bank handrails stop sideways passage while the actual stair walkin
             `${data.id}: lateral capsule remains clear`,
           );
         }
-        assert(
-          Math.hypot(
-            foot.position[0] - center[0],
-            foot.position[2] - center[2],
-          ) < (data.authoredInterior ? c.width / 2 - 0.22 : 0.4),
-          `${data.id}: body cannot pass through the actual handrail`,
-        );
+        if (data.authoredInterior) {
+          assert(
+            Math.hypot(foot.position[0] - center[0], foot.position[2] - center[2]) < c.width / 2 - 0.22,
+            `${data.id}: body stays within the authored stair handrails`,
+          );
+        } else {
+          const rail = o.collisionObstacles.find((item) => item.id === `${c.id}-handrail-0-${direction}`);
+          assert(rail, `${data.id}: fixed stair has a matching side rail`);
+          const remaining = direction * (
+            (rail.position[0] - foot.position[0]) * lateral[0] +
+            (rail.position[2] - foot.position[2]) * lateral[1]
+          ) - rail.size[0] / 2;
+          assert(remaining >= 0.22, `${data.id}: capsule stopped inside the actual handrail`);
+        }
         const moved = o.walk(
           foot,
           -direction * lateral[0] * 0.2,
