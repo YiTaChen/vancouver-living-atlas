@@ -2761,12 +2761,16 @@ export class SkyTrainStationOwner {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     this.resources.add(geometry);
     for (const [name, items] of groups) {
-      const color = palette[name] ?? palette.concrete;
+      const glazing = name === 'lobbyGlazing';
+      const color = (glazing ? palette.glass : palette[name]) ?? palette.concrete;
       const material =
         name === 'light'
           ? new THREE.MeshBasicMaterial({ color })
           : new THREE.MeshStandardMaterial({
               color,
+              transparent: glazing,
+              depthWrite: !glazing,
+              opacity: glazing ? 0.22 : 1,
               roughness: name === 'steel' ? 0.45 : 0.88,
               metalness: name === 'steel' ? 0.45 : 0.02,
               emissive: color,

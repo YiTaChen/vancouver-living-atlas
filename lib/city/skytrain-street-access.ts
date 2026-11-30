@@ -356,6 +356,7 @@ export function makeStationStreetAccess(
     finish: THREE.Vector3,
     initialDirection?: THREE.Vector3,
     bendDirection?: THREE.Vector3,
+    inlineFlights = false,
   ): StationVector[] => {
     if (Math.abs(finish.y - start.y) < 1e-6) {
       const d = finish.clone().sub(start),
@@ -400,12 +401,14 @@ export function makeStationStreetAccess(
     if (flightAxis.lengthSq() < 0.1) flightAxis.set(1, 0, 0);
     const progress = new THREE.Vector3(-flightAxis.z, 0, flightAxis.x);
     if (progress.dot(delta) < 0) progress.negate();
-    const span = (rise / flights) * 1.95 + 5,
+    const span = inlineFlights
+        ? Math.hypot(delta.x, delta.z) / flights
+        : (rise / flights) * 1.95 + 5,
       path: StationVector[] = [tuple(start)];
     let previousId = fromId,
       current = start.clone();
     for (let i = 0; i < flights; i++) {
-      const direction = flightAxis.clone().multiplyScalar(i % 2 ? -1 : 1),
+      const direction = flightAxis.clone().multiplyScalar(!inlineFlights && i % 2 ? -1 : 1),
         b = current
           .clone()
           .addScaledVector(direction, span)
@@ -451,6 +454,11 @@ export function makeStationStreetAccess(
         strip(begin, end, source.id === 'granville' ? 4.8 : 3.25),
       );
       path.push(tuple(begin), tuple(end), tuple(b));
+      if (inlineFlights) {
+        previousId = nextId;
+        current = b;
+        continue;
+      }
       const turnEnd = b.clone().addScaledVector(progress, 5.2),
         turnId = `${id}-turn-${i + 1}`;
       landing(turnId, turnEnd);
@@ -461,6 +469,10 @@ export function makeStationStreetAccess(
       );
       previousId = turnId;
       current = turnEnd;
+    }
+    if (inlineFlights) {
+      link(previousId, targetId, current, finish);
+      return path;
     }
     // Leave each compact switchback perpendicular to its flight before the
     // level station passage. No flat floor covers the next ascending tread.
@@ -503,7 +515,7 @@ export function makeStationStreetAccess(
           ? -1
           : -3.5,
       source.id === 'main-street-science-world'
-        ? firstBox.max.z + 9
+        ? firstBox.max.z + 1.5
         : firstBox.min.z - 9,
     ),
     hubId = `${source.id}-public-concourse`;
@@ -532,6 +544,12 @@ export function makeStationStreetAccess(
       top = bottom.clone().setY(hub.y),
       topId = `${f.id}-descent-top`,
       bottomId = `${f.id}-descent-bottom`;
+    if (east && Math.abs(target.y - hub.y) < 0.01) {
+      // The east end of the island and the stair head share one level.
+      // A second, flat "descent" slab would extend over the real treads.
+      platformRoutes.set(f.id, route(`${f.id}-platform-passage`, hubId, hub, f.id, target));
+      continue;
+    }
     if (['burrard', 'granville'].includes(source.id) && platformIndex) {
       top.x += 28;
       bottom.x += 28;
@@ -653,8 +671,11 @@ export function makeStationStreetAccess(
     if (!elevated) landing(bottomId, bottom);
     let path: StationVector[];
     if (elevated) {
-      const stairBottom = new THREE.Vector3(hub.x, p.y, firstBox.max.z + 12),
-        stairTop = new THREE.Vector3(hub.x, hub.y, firstBox.max.z + 35),
+      // The east stationhouse rises under the extended island. Run the
+      // flights lengthwise between the two tracks. The Terminal Avenue
+      // passage crosses beneath the guideway only after reaching street level.
+      const stairTop = new THREE.Vector3(hub.x, hub.y, firstBox.max.z + 3),
+        stairBottom = new THREE.Vector3(hub.x, p.y, stairTop.z + 32),
         bottomFloor = `${source.id}-east-stair-foyer`,
         topFloor = `${source.id}-east-stair-gallery`,
         // The east stair lies back toward the street side of this west-facing
@@ -663,12 +684,9 @@ export function makeStationStreetAccess(
         inwardTurn = p.clone().addScaledVector(inward, 4.5),
         across = Math.sign(stairBottom.clone().sub(p).dot(side)) || 1,
         sideTurn = inwardTurn.clone().addScaledVector(side, across * 4.6),
-        stairTurn = stairBottom
-          .clone()
-          .addScaledVector(
-            side,
-            across * 4.6 - stairBottom.clone().sub(p).dot(side),
-          ),
+        // The street passage stays beside the rising stair; it crosses
+        // under the west track at the foot, clear of the sloped soffit.
+        stairTurn = new THREE.Vector3(sideTurn.x, p.y, stairBottom.z),
         inwardFloor = `${source.id}-east-entrance-inward-turn`,
         sideFloor = `${source.id}-east-entrance-side-turn`,
         stairTurnFloor = `${source.id}-east-stair-side-turn`;
@@ -677,6 +695,23 @@ export function makeStationStreetAccess(
       landing(inwardFloor, inwardTurn);
       landing(sideFloor, sideTurn);
       landing(stairTurnFloor, stairTurn);
+      // The as-built east stationhouse has a steel frame and glass curtain
+      // walls. Keep both approaches on the open side of this ground lobby.
+      const lobbyX = (stairTurn.x + stairBottom.x) / 2,
+        lobbyWidth = Math.abs(stairBottom.x - stairTurn.x) + 4.8,
+        rearZ = stairBottom.z + 2.45;
+      addPart('main-east-lobby-canopy', new THREE.Vector3(lobbyX, p.y + 4.1, stairBottom.z),
+        [lobbyWidth, 0.18, 4.9], 'steel', 0, 'removable-roof');
+      addPart('main-east-lobby-glazed-rear', new THREE.Vector3(lobbyX, p.y + 2, rearZ),
+        [lobbyWidth, 4, 0.07], 'lobbyGlazing', 0, 'glazing');
+      for (const end of [-1, 1]) {
+        const x = lobbyX + end * lobbyWidth / 2;
+        addPart(`main-east-lobby-glazed-side-${end}`,
+          new THREE.Vector3(x, p.y + 2, stairBottom.z), [0.07, 4, 4.9], 'lobbyGlazing', 0, 'glazing');
+        for (const z of [stairBottom.z - 2.4, rearZ])
+          addPart(`main-east-lobby-frame-${end}-${z}`,
+            new THREE.Vector3(x, p.y + 2, z), [0.12, 4, 0.12], 'steel', 0, 'column');
+      }
       path = [
         ...route(
           `${source.id}-east-entrance-inward-passage`,
@@ -713,7 +748,8 @@ export function makeStationStreetAccess(
           topFloor,
           stairTop,
           undefined,
-          new THREE.Vector3(1, 0, 0),
+          new THREE.Vector3(0, 0, -1),
+          true,
         ).slice(1),
         ...route(
           `${source.id}-east-platform-gallery`,

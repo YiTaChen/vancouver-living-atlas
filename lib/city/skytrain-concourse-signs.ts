@@ -96,6 +96,10 @@ const banks: Partial<Record<RuntimeStationData['id'], SignBank[]>> = {
       landings: [
         landing('burrard-street-plaza', 0.5, 0.71, '-z', '-z'),
         landing('burrard-ticket-atrium', 0.42, 0.52, '-z', '+x'),
+        // A rider leaving either outside escalator lane can already be past
+        // the bank's first sign. Keep the plaza stairs marked across the hall,
+        // before the brightly lit side passage comes into view.
+        landing('burrard-ticket-atrium', 0.69, 0.53, '+x', '+x'),
         landing('burrard-ticket-atrium', 0.88, 0.62, '+x', '+x'),
         landing('burrard-upper-hub', 0.5, 0.48, '+x', '+z'),
         landing('burrard-lower-hub', 0.62, 0.9, '+z', '+x'),

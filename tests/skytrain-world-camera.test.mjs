@@ -400,7 +400,8 @@ test('first-person view eases the height of an actual Howe step in either direct
   }
 });
 
-// Adjacent 40 ms walking samples recorded at the affected public door/stairs.
+// Adjacent 40 ms walking samples at the affected public door/stairs. Main's
+// tread pair follows the same rise after rotating its east flights off the tracks.
 for (const [id, samples] of [
   [
     'granville',
@@ -414,11 +415,11 @@ for (const [id, samples] of [
     [
       [
         'main-street-science-world-east-public-stairs-flight-2:step:1',
-        [3.22651, 5.99503, 59.4],
+        [0.85, 5.99503, 48.19],
       ],
       [
         'main-street-science-world-east-public-stairs-flight-2:step:0',
-        [3.12739, 5.8408, 59.4],
+        [0.85, 5.8408, 48.29],
       ],
     ],
   ],

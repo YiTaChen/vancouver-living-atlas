@@ -270507,15 +270507,27 @@
           "background": "#152c3b"
         },
         {
-          "text": "← Platform 1 · Waterfront     |     Platform 2 · King George · Downstairs →",
+          "text": "← Platform 1 · Waterfront",
           "position": [
             61.46,
-            -18.15,
+            -18.66,
             -48.94
           ],
           "yaw": 3.141592653589793,
-          "width": 8,
-          "height": 0.74,
+          "width": 5,
+          "height": 0.55,
+          "background": "#152c3b"
+        },
+        {
+          "text": "Platform 2 · King George · Stairs down →",
+          "position": [
+            61.46,
+            -19.22,
+            -48.94
+          ],
+          "yaw": 3.141592653589793,
+          "width": 5,
+          "height": 0.55,
           "background": "#152c3b"
         },
         {

@@ -36,24 +36,6 @@ for (const [id, street, exitZ] of [
     try {
       const { signs, street: label } = stationWalkingSigns(owner.streetAccess);
       assert(label.includes(street));
-      if (id === 'main-street-science-world') {
-        // At the outer edge of the upper gallery, the immediate turn board
-        // was already beside the rider. Both edges must still see a left
-        // turn face ahead at head height above this same deck.
-        for (const x of [-0.8, 2.46]) {
-          const eye = new THREE.Vector3(x, 9.65, 63.3);
-          assert(signs.some(s => {
-            const to = s.point.clone().add(new THREE.Vector3(0, s.boardHeight ?? 2.1, 0)).sub(eye);
-            // The 844 x 390 touch HUD covers the first 102 CSS px.
-            const upperEdgeAngle = Math.atan2(to.y + 0.27, Math.hypot(to.x, to.z));
-            const topPx = 195 * (1 - Math.tan(upperEdgeAngle + 0.197) /
-              Math.tan(65 * Math.PI / 360));
-            return s.exit && !s.floorArrow && s.arrow === '←' &&
-              s.normal.z < -0.99 && to.z > 3 && to.length() < 8 &&
-              Math.abs(Math.atan2(to.x, to.z)) < 0.38 && topPx > 102;
-          }), 'upper gallery lacks a readable far-side turn board');
-        }
-      }
       assert(owner.group.getObjectByName('station-walking-direction-signs'));
       assert(
         !owner.group.children.some((mesh) =>
@@ -157,6 +139,14 @@ test('approach signage follows the authored station landings and releases its GP
     try {
       const layouts = concourseSignLayouts(owner.geometryData);
       assert.deepEqual(layouts.map(l => l.street), streets);
+      if (id === 'burrard') {
+        const bank = owner.geometryData.connections.find(c => c.id === 'burrard-main-escalator-bank-2');
+        const stair = owner.geometryData.connections.find(c => c.id === 'burrard-street-stairs');
+        const halfway = new THREE.Vector3(...bank.start).lerp(new THREE.Vector3(...stair.end), 0.5);
+        assert(layouts[0].signs.some(s =>
+          s.exit && s.normal.x > 0.9 && s.onward.x < -0.9 && s.point.distanceTo(halfway) < 1.5),
+        'the landing faces a street exit confirmation before the mall passage');
+      }
       if (id === 'waterfront') {
         const [, south, north] = layouts;
         for (const [layout, signOfDirection] of [[south, 1], [north, -1]]) {
@@ -198,5 +188,46 @@ test('approach signage follows the authored station landings and releases its GP
       delete globalThis.document;
       owner.dispose();
     }
+  }
+});
+
+test('Main east stairs stay between operating tracks and only cross the guideway at street level', async () => {
+  const { SKYTRAIN_WORLD_STOCK } = await import(cityModule('skytrain-world-exterior'));
+  const id = 'main-street-science-world';
+  const data = adaptSkyTrainStationFrame(
+    JSON.parse(readFileSync('public/models/skytrain-stations/' + id + '.json')), routes);
+  const owner = new SkyTrainStationOwner(data, cityElevation, 'balanced', true, () => 6.05);
+  try {
+    const geometry = owner.geometryData;
+    const flights = geometry.connections.filter(c => c.id.includes('east-public-stairs-flight-'));
+    assert.equal(flights.length, 3);
+    assert(flights.every(c => c.width >= 2.4 && c.treads.length >= 12));
+    const surfaces = [
+      ...geometry.floors.filter(f => f.id !== 'main-expo'),
+      ...flights.flatMap(c => c.treads),
+    ];
+    const lowerTracks = new Set();
+    const margin = SKYTRAIN_WORLD_STOCK.expo.width / 2 + 0.22;
+    for (const rail of geometry.platforms) {
+      const [trackX, railY] = rail.position;
+      for (const floor of surfaces) {
+        const xs = floor.vertices.map(p => p[0]), ys = floor.vertices.map(p => p[1]);
+        if (Math.min(...xs) > trackX + margin || Math.max(...xs) < trackX - margin) continue;
+        // Testing the maximum over the whole incident slab is conservative
+        // for a sloping triangle that only partly enters a train envelope.
+        const highest = Math.max(...ys);
+        assert(highest + 2.4 < railY, `${rail.direction}: ${floor.id} enters train headroom`);
+        if (floor.id.endsWith('east-ground-passage-floor')) lowerTracks.add(rail.direction);
+      }
+    }
+    assert(lowerTracks.has('westbound'), 'the real street approach passes below the west guideway');
+    const canopy = geometry.parts.find(p => p.id === 'main-east-lobby-canopy');
+    const foyer = geometry.floors.find(f => f.id.endsWith('east-stair-foyer'));
+    assert(canopy && canopy.position[1] - canopy.size[1] / 2 - foyer.vertices[0][1] > 3.9);
+    const signs = stationWalkingSigns(owner.streetAccess).signs;
+    assert(signs.some(s => s.exit && s.arrow === '↑' && s.boardHeight < 1.7 &&
+      s.normal.z < -0.99 && s.point.y > 7.99), 'downhill riders must see a sign at the actual stair head');
+  } finally {
+    owner.dispose();
   }
 });
