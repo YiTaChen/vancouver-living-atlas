@@ -618,13 +618,15 @@ function platformShell(
     start = Math.max(start, q);
   }
   for (let z = -33; z <= 33; z += 6) {
-    b.box(
-      `${id}-wall-joint-${z}`,
-      [-2.34, y + 1.1, z],
-      [0.025, 2.2, 0.025],
-      'steel',
-      'detail',
-    );
+    // Wall seams stop at an opening just like the wall they decorate.
+    if (!westDoors.some(([from, to]) => z >= from && z <= to))
+      b.box(
+        `${id}-wall-joint-${z}`,
+        [-2.34, y + 1.1, z],
+        [0.025, 2.2, 0.025],
+        'steel',
+        'finish',
+      );
     b.box(
       `${id}-poster-${z}`,
       [5.45, y + 1.15, z],

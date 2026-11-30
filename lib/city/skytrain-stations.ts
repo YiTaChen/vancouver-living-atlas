@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBB } from 'three/addons/math/OBB.js';
 import { project } from './geo';
+import { buildConcourseSigns } from './skytrain-concourse-signs';
+import { buildStationWalkingSigns } from './skytrain-walking-signs';
 import {
   drawHoweSign,
   howeFinish,
@@ -821,6 +823,7 @@ export class SkyTrainStationOwner {
     new THREE.BoxGeometry(1, 1, 1),
     new THREE.MeshBasicMaterial({ color: 0xb8c5cb }),
   );
+  private passengerSigns: NonNullable<ReturnType<typeof buildStationWalkingSigns>>[] | null = null;
   private readonly boardingMarker = new THREE.Group();
   private disposed = false;
   private benchSeatCache: readonly StationSeat[] | null = null;
@@ -925,6 +928,25 @@ export class SkyTrainStationOwner {
     this.group.add(this.bridge);
     this.buildBoardingMarker();
     this.group.updateMatrixWorld(true);
+  }
+  /** Generate passenger-scale signs on approach; distant city stations keep no extra atlas textures. */
+  showPassengerSigns(visible: boolean) {
+    if (!this.streetAccess || visible === (this.passengerSigns !== null)) return;
+    if (visible) {
+      const banks = this.geometryData.authoredInterior
+        ? buildConcourseSigns(this.geometryData, this.cutawayPlane)
+        : [buildStationWalkingSigns(this.streetAccess, this.cutawayPlane)];
+      this.passengerSigns = banks.filter((bank) => bank !== null);
+      for (const bank of this.passengerSigns) this.group.add(bank.mesh);
+    } else {
+      for (const bank of this.passengerSigns ?? []) {
+        bank.mesh.removeFromParent();
+        bank.geometry.dispose();
+        bank.material.dispose();
+        bank.texture.dispose();
+      }
+      this.passengerSigns = null;
+    }
   }
   /** Reveal the occupied level from above while retaining every wall below
    * head height. Null restores the complete architecture for walking views. */
@@ -2565,13 +2587,20 @@ export class SkyTrainStationOwner {
         0.6,
         line === 'expo' ? '#004b7d' : '#007d9f',
       );
-      this.sign(
-        `${label}   •   EXIT / SORTIE ↑`,
-        [center.x, y + 2.7, center.z - (alongX ? 0 : length / 2 - 4)],
-        heading,
-        5,
-        0.42,
-      );
+      if (
+        !this.streetAccess ||
+        !['main-street-science-world', 'vancouver-city-centre'].includes(
+          this.data.id,
+        )
+      ) {
+        this.sign(
+          `${label}   •   EXIT / SORTIE ↑`,
+          [center.x, y + 2.7, center.z - (alongX ? 0 : length / 2 - 4)],
+          heading,
+          5,
+          0.42,
+        );
+      }
       for (
         let offset = -length / 2 + 3;
         offset < length / 2;
@@ -2848,6 +2877,7 @@ export class SkyTrainStationOwner {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.showPassengerSigns(false);
     this.boardingDoorCache.clear();
     this.group.removeFromParent();
     this.group.traverse((o) => {

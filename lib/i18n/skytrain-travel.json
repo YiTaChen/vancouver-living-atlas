@@ -36,7 +36,11 @@
     "expand": "Expand journey controls",
     "planTrip": "Plan a SkyTrain trip",
     "platformLevel": "Platform",
-    "concourseAction": "Return to concourse"
+    "concourseAction": "Return to concourse",
+    "currentStop": "Now at",
+    "waitingMark": "Follow the arrow to a blue waiting mark.",
+    "faceDoor": "Face the door",
+    "waitHere": "Wait here"
   },
   "zh-Hant": {
     "title": "搭乘 SkyTrain",
@@ -75,7 +79,11 @@
     "expand": "展開搭乘操作",
     "planTrip": "規劃 SkyTrain 行程",
     "platformLevel": "月台",
-    "concourseAction": "返回站廳"
+    "concourseAction": "返回站廳",
+    "currentStop": "本站",
+    "waitingMark": "依箭頭走到藍色候車標記。",
+    "faceDoor": "面向車門",
+    "waitHere": "在此候車"
   },
   "zh-Hans": {
     "title": "搭乘 SkyTrain",
@@ -114,7 +122,11 @@
     "expand": "展开乘车操作",
     "planTrip": "规划 SkyTrain 行程",
     "platformLevel": "站台",
-    "concourseAction": "返回站厅"
+    "concourseAction": "返回站厅",
+    "currentStop": "本站",
+    "waitingMark": "按箭头走到蓝色候车标记。",
+    "faceDoor": "面向车门",
+    "waitHere": "在此候车"
   },
   "fr": {
     "title": "Voyager en SkyTrain",
@@ -153,7 +165,11 @@
     "expand": "Développer les commandes du trajet",
     "planTrip": "Préparer un trajet SkyTrain",
     "platformLevel": "Quai",
-    "concourseAction": "Retour au hall"
+    "concourseAction": "Retour au hall",
+    "currentStop": "Arrêt actuel",
+    "waitingMark": "Suivez la flèche vers un repère bleu au sol.",
+    "faceDoor": "Face à la porte",
+    "waitHere": "Attendez ici"
   },
   "es": {
     "title": "Viajar en SkyTrain",
@@ -192,7 +208,11 @@
     "expand": "Expandir controles del trayecto",
     "planTrip": "Planear viaje en SkyTrain",
     "platformLevel": "Andén",
-    "concourseAction": "Volver al vestíbulo"
+    "concourseAction": "Volver al vestíbulo",
+    "currentStop": "Estación actual",
+    "waitingMark": "Sigue la flecha hasta una marca azul en el suelo.",
+    "faceDoor": "Mira a la puerta",
+    "waitHere": "Espera aquí"
   },
   "de": {
     "title": "SkyTrain fahren",
@@ -231,7 +251,11 @@
     "expand": "Fahrtsteuerung ausklappen",
     "planTrip": "SkyTrain-Fahrt planen",
     "platformLevel": "Bahnsteig",
-    "concourseAction": "Zur Verteilerebene"
+    "concourseAction": "Zur Verteilerebene",
+    "currentStop": "Aktueller Halt",
+    "waitingMark": "Dem Pfeil zur blauen Bodenmarkierung folgen.",
+    "faceDoor": "Zur Tür blicken",
+    "waitHere": "Hier warten"
   },
   "ja": {
     "title": "SkyTrain に乗る",
@@ -270,7 +294,11 @@
     "expand": "乗車操作を開く",
     "planTrip": "SkyTrain の行程を計画",
     "platformLevel": "ホーム",
-    "concourseAction": "コンコースへ戻る"
+    "concourseAction": "コンコースへ戻る",
+    "currentStop": "停車駅",
+    "waitingMark": "矢印に沿って青い乗車位置へ。",
+    "faceDoor": "ドアの方を向く",
+    "waitHere": "ここで待つ"
   },
   "ko": {
     "title": "SkyTrain 탑승",
@@ -309,7 +337,11 @@
     "expand": "탑승 조작 펼치기",
     "planTrip": "SkyTrain 이동 계획",
     "platformLevel": "승강장",
-    "concourseAction": "대합실로 돌아가기"
+    "concourseAction": "대합실로 돌아가기",
+    "currentStop": "현재 정차역",
+    "waitingMark": "화살표를 따라 파란 승차 위치로 가세요.",
+    "faceDoor": "출입문 쪽 보기",
+    "waitHere": "여기서 대기"
   },
   "uk": {
     "title": "Поїздка SkyTrain",
@@ -348,7 +380,11 @@
     "expand": "Розгорнути керування поїздкою",
     "planTrip": "Спланувати поїздку SkyTrain",
     "platformLevel": "Платформа",
-    "concourseAction": "До вестибюля"
+    "concourseAction": "До вестибюля",
+    "currentStop": "Поточна станція",
+    "waitingMark": "Рухайтеся за стрілкою до синьої позначки на підлозі.",
+    "faceDoor": "Поверніться до дверей",
+    "waitHere": "Чекайте тут"
   },
   "ru": {
     "title": "Поездка SkyTrain",
@@ -387,6 +423,10 @@
     "expand": "Развернуть управление поездкой",
     "planTrip": "Спланировать поездку SkyTrain",
     "platformLevel": "Платформа",
-    "concourseAction": "В вестибюль"
+    "concourseAction": "В вестибюль",
+    "currentStop": "Текущая станция",
+    "waitingMark": "Идите по стрелке к синей отметке на полу.",
+    "faceDoor": "Повернитесь к двери",
+    "waitHere": "Ждите здесь"
   }
 }

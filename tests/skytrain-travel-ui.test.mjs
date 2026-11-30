@@ -718,3 +718,61 @@ test('all ten locales explain physical stairs, F interaction and mobile movement
     host.unmount();
   }
 });
+
+test('a stopped passenger sees their current station before alighting and the next stop while moving', () => {
+  const h = setup(),
+    { TransitWorldStatus } = h.load('transit-world-status');
+  const props = {
+    locale: 'zh-Hant',
+    touch: true,
+    visible: true,
+    bus: null,
+    train: state({
+      phase: 'riding',
+      stationId: 'burrard',
+      atStop: 'burrard',
+      atStopName: 'Burrard',
+      headsign: 'Expo Line To King George',
+      nextStopName: 'Granville Station @ Platform 2',
+      doorsOpen: true,
+    }),
+  };
+  const host = h.mount(TransitWorldStatus, props);
+  assert.match(text(host.tree), /本站 · Burrard/);
+  assert.doesNotMatch(text(host.tree), /Granville/);
+  host.render({
+    ...props,
+    train: {
+      ...props.train,
+      atStop: null,
+      atStopName: undefined,
+      doorsOpen: false,
+      speedMps: 6,
+    },
+  });
+  assert.match(text(host.tree), /下一站.*Granville/);
+  assert.doesNotMatch(text(host.tree), /本站/);
+  host.render({
+    ...props,
+    train: state({
+      phase: 'station',
+      stationId: 'burrard',
+      level: 'platform',
+      platformSides: [
+        {
+          number: '2',
+          terminus: 'King George',
+          next: 'Granville',
+          distance: 5,
+          ready: false,
+          arrow: '↗',
+        },
+      ],
+    }),
+  });
+  assert.match(text(host.tree), /藍色候車標記/);
+  assert.match(text(host.tree), /月台 2 ·\s+King George/);
+  assert.match(text(host.tree), /Granville/);
+  assert.match(text(host.tree), /5 m/);
+  host.unmount();
+});

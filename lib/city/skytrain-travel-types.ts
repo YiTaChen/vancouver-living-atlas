@@ -1,5 +1,14 @@
 import type { LineId, StationId } from './skytrain-network';
 
+export interface PlatformSideGuide {
+  number: string;
+  terminus: string;
+  next: string;
+  distance: number;
+  ready: boolean;
+  arrow: string;
+}
+
 /** Public state shared by the city controller and its desktop/mobile controls. */
 export interface SkyTrainTravelSnapshot {
   phase: 'idle' | 'loading' | 'station' | 'riding' | 'error';
@@ -25,6 +34,9 @@ export interface SkyTrainTravelSnapshot {
   availableLines?: readonly LineId[];
   headsign?: string;
   nextStopName?: string;
+  atStopName?: string;
+  alightingArrow?: string;
+  platformSides?: PlatformSideGuide[];
   atStop?: StationId | null;
   hint?:
     | 'approach-access'

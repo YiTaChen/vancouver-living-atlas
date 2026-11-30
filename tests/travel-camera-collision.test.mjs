@@ -119,6 +119,36 @@ test('station instance filtering follows instance edits, parent motion and activ
   }
 });
 
+test('camera clearance stays spherical in metres around a rotated, stretched trackbed corner', () => {
+  const track = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial(),
+    1,
+  );
+  const rotation = new THREE.Quaternion().setFromAxisAngle(
+    v(0, 1, 0),
+    Math.PI / 4,
+  );
+  track.setMatrixAt(
+    0,
+    new THREE.Matrix4().compose(v(0, 0, 0), rotation, v(2.9, 0.4, 86)),
+  );
+  track.userData.stationPartIds = ['trackbed'];
+  // Both test paths enter the expanded AABB. The first passes diagonally
+  // outside a 10 cm sphere; the second grazes the same real corner.
+  const sweep = (gap) => {
+    const pivot = v(1.45 + gap, 0.55, 43 + gap).applyQuaternion(rotation);
+    const desired = pivot.clone().add(v(0, -0.6, 0));
+    return collision.resolve(pivot, desired, [track], 0.1).distanceTo(desired);
+  };
+  try {
+    assert(sweep(0.08) < 1e-8);
+    assert(sweep(0.05) > 0.25);
+  } finally {
+    dispose(track);
+  }
+});
+
 test('textured station finishes do not block a mixed baked camera batch', () => {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute(
