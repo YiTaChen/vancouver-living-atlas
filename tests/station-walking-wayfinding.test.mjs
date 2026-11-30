@@ -257,8 +257,12 @@ test('Main east stairs stay between operating tracks and only cross the guideway
     const foyer = geometry.floors.find(f => f.id.endsWith('east-stair-foyer'));
     assert(canopy && canopy.position[1] - canopy.size[1] / 2 - foyer.vertices[0][1] > 3.9);
     const signs = stationWalkingSigns(owner.streetAccess).signs;
-    assert(signs.some(s => s.exit && s.arrow === '↑' && s.boardHeight < 1.7 &&
-      s.normal.z < -0.99 && s.point.y > 7.99), 'downhill riders must see a sign at the actual stair head');
+    const stairHead = signs.find(s => s.exit && s.arrow === '↑' &&
+      s.normal.z < -0.99 && s.point.y > 7.99 && s.boardHeight !== undefined);
+    assert(stairHead, 'downhill riders must see a sign at the actual stair head');
+    const angleFromFiveMetres = Math.atan2(stairHead.boardHeight - 1.65, 5);
+    assert(angleFromFiveMetres < THREE.MathUtils.degToRad(15),
+      'the sign stays in front of an approaching passenger looking level');
   } finally {
     owner.dispose();
   }
