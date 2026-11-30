@@ -732,6 +732,7 @@ test('a stopped passenger sees their current station before alighting and the ne
       stationId: 'burrard',
       atStop: 'burrard',
       atStopName: 'Burrard',
+      alightingArrow: '←',
       headsign: 'Expo Line To King George',
       nextStopName: 'Granville Station @ Platform 2',
       doorsOpen: true,
@@ -740,6 +741,7 @@ test('a stopped passenger sees their current station before alighting and the ne
   const host = h.mount(TransitWorldStatus, props);
   assert.match(text(host.tree), /本站 · Burrard/);
   assert.doesNotMatch(text(host.tree), /Granville/);
+  assert.match(text(host.tree), /←.*面向車門/);
   host.render({
     ...props,
     train: {
@@ -774,5 +776,63 @@ test('a stopped passenger sees their current station before alighting and the ne
   assert.match(text(host.tree), /月台 2 ·\s+King George/);
   assert.match(text(host.tree), /Granville/);
   assert.match(text(host.tree), /5 m/);
+  host.render({
+    ...props,
+    train: state({
+      phase: 'station',
+      stationId: 'vancouver-city-centre',
+      level: 'platform',
+      doorsOpen: true,
+      canBoard: true,
+      nextStopName: 'Waterfront Station @ Platform 5',
+      platformSides: [
+        {
+          number: '1',
+          terminus: 'Waterfront',
+          next: 'Waterfront',
+          distance: 1,
+          ready: true,
+          arrow: '↓',
+        },
+        {
+          number: '2',
+          terminus: 'Richmond-Brighouse',
+          next: 'Yaletown-Roundhouse',
+          distance: 6,
+          ready: false,
+          arrow: '↑',
+        },
+      ],
+    }),
+  });
+  assert.match(text(host.tree), /↓.*面向車門/);
+  assert.match(text(host.tree), /車門已開啟/);
+  assert.doesNotMatch(text(host.tree), /Richmond/);
+  host.render({
+    ...props,
+    train: state({
+      phase: 'station',
+      stationId: 'waterfront',
+      atStop: 'waterfront',
+      nextStationId: 'waterfront',
+      level: 'platform',
+      canBoard: true,
+      doorsOpen: true,
+      nextStopName: 'Waterfront Station @ Platform 5',
+      platformSides: [
+        {
+          number: '4',
+          terminus: 'Richmond-Brighouse',
+          next: 'Vancouver City Centre',
+          ready: false,
+          distance: 6,
+          arrow: '↑',
+        },
+      ],
+    }),
+  });
+  assert.match(text(host.tree), /Richmond-Brighouse/);
+  assert.match(text(host.tree), /下一站.*Vancouver City Centre/);
+  assert.doesNotMatch(text(host.tree), /Waterfront Station/);
   host.unmount();
 });

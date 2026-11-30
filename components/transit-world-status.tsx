@@ -42,7 +42,11 @@ export function TransitWorldStatus({
       : undefined;
   // A nearby open door can be behind the passenger. Retain its bearing
   // until the player has turned far enough to see the actual Board button.
-  const openTrainNext = train.canBoard
+  const terminalArrival = Boolean(
+    train.atStop && train.atStop === train.nextStationId,
+  );
+  const boardingDeparture = train.canBoard && !terminalArrival;
+  const openTrainNext = boardingDeparture
     ? train.nextStopName?.split(' @ ')[0].replace(/ Station$/, '')
     : undefined;
   const sides =
@@ -77,6 +81,7 @@ export function TransitWorldStatus({
         </strong>
         {trainActive &&
           !currentStop &&
+          !terminalArrival &&
           train.nextStopName &&
           !sides?.length && (
             <span>
@@ -85,7 +90,11 @@ export function TransitWorldStatus({
           )}
         {sides?.length ? (
           <div className="transit-platform-guide">
-            <small>{train.doorsOpen ? t.doorsOpen : t.waitingMark}</small>
+            <small>
+              {boardingDeparture && train.doorsOpen
+                ? t.doorsOpen
+                : t.waitingMark}
+            </small>
             {sides.map((side) => (
               <div
                 className="transit-platform-side"
@@ -106,7 +115,7 @@ export function TransitWorldStatus({
                 <span className="transit-platform-distance">
                   {side.ready
                     ? side.arrow === '↑'
-                      ? train.canBoard
+                      ? boardingDeparture
                         ? t.board
                         : t.waitHere
                       : t.faceDoor
