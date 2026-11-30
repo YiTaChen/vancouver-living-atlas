@@ -47,6 +47,27 @@ for (const [id, street, exitZ] of [
         assert(clear > 2.20 && clear <= flight.width,
           `${flight.id}: ${clear} m between inner rail faces on a ${flight.width} m fixed stair`);
       }
+      if (id === 'main-street-science-world') {
+        const mesh = owner.group.getObjectByName('station-walking-direction-signs');
+        const vertices = mesh.geometry.getAttribute('position');
+        const flights = owner.geometryData.connections.filter(c => c.type === 'stairs');
+        for (const end of flights.flatMap(c => [c.start, c.end])) {
+          const anchor = new THREE.Vector3(...end);
+          const walkingFaces = signs.filter(s => s.floorArrow && s.point.distanceTo(anchor) < 0.5);
+          assert.equal(walkingFaces.length, 2, 'entry and exit both have clearance at each flight end');
+          for (const s of walkingFaces) {
+            const support = owner.floorAt(s.point.toArray());
+            assert(support);
+            const faceIndex = signs.slice(0, signs.indexOf(s))
+              .reduce((n, prior) => n + (prior.floorArrow ? 10 : 4), 0);
+            const soffit = vertices.getY(faceIndex);
+            assert(soffit - support.position[1] > 2.2,
+              `panel blocks the walking eye above ${support.surfaceId}`);
+            assert(Math.abs(vertices.getY(faceIndex + 4) - (s.point.y + 0.035)) < 1e-5,
+              'the painted chevron stays on the landing');
+          }
+        }
+      }
       assert(owner.group.getObjectByName('station-walking-direction-signs'));
       assert(
         !owner.group.children.some((mesh) =>

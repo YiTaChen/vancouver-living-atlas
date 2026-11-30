@@ -49,6 +49,8 @@ export const SKYTRAIN_STREET_ENTRANCES: Readonly<
     },
     {
       id: 'granville-canada',
+      // The full open edge of the modeled glass pavilion meets Granville Street.
+      apronWidth: 8.4,
       label: 'Granville Street · Canada Line stairs',
       lonlat: [-123.114375, 49.285054],
       bearing: 45.651265,

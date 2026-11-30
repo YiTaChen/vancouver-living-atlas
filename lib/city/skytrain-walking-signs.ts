@@ -129,9 +129,14 @@ export function stationWalkingSigns(access: StationStreetAccess) {
         onward,
         exit,
       );
-      // Keep the downhill destination visible below the mobile mode strip.
-      if (id === 'main-street-science-world' && exit && c.y < b.y - 0.5)
-        board.boardHeight = 1.58;
+      // At each end of a Main Street flight, the hanging panel must also
+      // clear the raised tread directly beneath its approach-side offset.
+      // Leave the painted chevron at the level of the landing.
+      if (
+        id === 'main-street-science-world' &&
+        (Math.abs(a.y - b.y) > 0.5 || Math.abs(c.y - b.y) > 0.5)
+      )
+        board.boardHeight = 2.7;
       signs.push(board);
     }
     if (exit) {

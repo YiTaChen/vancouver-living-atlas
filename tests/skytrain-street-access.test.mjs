@@ -92,6 +92,56 @@ test('both lanes of the Burrard plaza public stair and escalator open onto the a
     station.dispose();
   }
 });
+test('walk out and back through the full open side of the Waterfront Granville Street pavilion', () => {
+  const station = owner(catalog.find((s) => s.id === 'waterfront'));
+  try {
+    const entrance = station.streetEntrances().find(
+      (e) => e.id === 'granville-canada',
+    );
+    const pavilion = 'waterfront-granville-pavilion-0';
+    const threshold = new THREE.Vector3(...station.toLocal(entrance.threshold));
+    const inward = new THREE.Vector3(...entrance.localDirection);
+    const across = new THREE.Vector3(inward.z, 0, -inward.x);
+    const lanePoint = (along, lateral) =>
+      threshold.clone().addScaledVector(inward, along).addScaledVector(across, lateral);
+    for (const lateral of [-3.6, -2.4, 0, 2.4, 3.6]) {
+      const start = lanePoint(1.4, lateral);
+      let foot = station.floorAt(start.toArray(), pavilion);
+      assert(foot && station.isClearFoot(foot));
+      const step = (direction) => {
+        const next = station.walk(
+          foot,
+          direction * inward.x * 0.04,
+          direction * inward.z * 0.04,
+        );
+        assert(station.isClearFoot(next));
+        assert(Math.abs(next.position[1] - foot.position[1]) <= 0.221);
+        foot = next;
+      };
+      let city;
+      for (let i = 0; i < 124 && !city; i++) {
+        step(-1);
+        city = station.streetExit(foot);
+      }
+      assert(city, `pavilion opens onto the street at lateral offset ${lateral}`);
+      assert(Math.abs(city[1] - cityElevation(city[0], city[2])) < 0.1);
+      assert.equal(
+        station.tryEnterFromStreet(city),
+        null,
+        'outward steps cannot immediately reacquire the station',
+      );
+      const returnPoint = station.toWorld(lanePoint(-2.65, lateral).toArray());
+      returnPoint[1] = cityElevation(returnPoint[0], returnPoint[2]);
+      foot = station.tryEnterFromStreet(returnPoint);
+      assert(foot, `step back in from the same lane ${lateral}`);
+      for (let i = 0; i < 102; i++) step(1);
+      assert.equal(foot.surfaceId, pavilion);
+      assert(new THREE.Vector3(...foot.position).distanceTo(start) < 0.07);
+    }
+  } finally {
+    station.dispose();
+  }
+});
 test('all map-interpreted street entrances preserve raw platform provenance and hand off at their actual bounded support height', () => {
   let entries = 0;
   for (const data of catalog) {
