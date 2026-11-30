@@ -798,6 +798,34 @@ test('visible ticket reader posts block the pedestrian body and retain a usable 
   }
 });
 
+test('Granville Dunsmuir names both directions at the fork facing the descending escalators', () => {
+  const o = owner('granville');
+  const waterfront = o.data.signs.find((s) => s.text === '← Platform 1 · Waterfront');
+  const kingGeorge = o.data.signs.find((s) => s.text === 'Platform 2 · King George · Stairs down →');
+  assert(waterfront && kingGeorge);
+  const bank = o.data.connections.find(
+    (c) => c.id === 'granville-dunsmuir-main-triple-2',
+  );
+  const stairs = o.data.connections.find(
+    (c) => c.id === 'granville-dunsmuir-interplatform-stairs',
+  );
+  const platform = o.data.floors.find((f) => f.id === 'granville-upper');
+  const forward = new THREE.Vector3(...bank.end)
+    .sub(new THREE.Vector3(...bank.start)).setY(0).normalize();
+  const left = new THREE.Vector3(forward.z, 0, -forward.x);
+  const offset = (position) => new THREE.Vector3(...position).sub(new THREE.Vector3(...bank.end));
+  for (const sign of [waterfront, kingGeorge]) {
+    assert(offset(sign.position).dot(forward) > 0);
+    assert(Math.abs(offset(sign.position).dot(left)) < sign.width / 2);
+    const normal = new THREE.Vector3(Math.sin(sign.yaw), 0, Math.cos(sign.yaw));
+    assert(normal.dot(forward) < -0.99);
+    assert(sign.position[1] - bank.end[1] < 1.6, 'readable below the phone HUD');
+  }
+  assert(offset(platform.vertices[0]).dot(left) > 0);
+  assert(offset(stairs.start).dot(left) < 0 && stairs.end[1] < stairs.start[1]);
+  o.dispose();
+});
+
 test('Dunsmuir retains the actual source escalator lanes, sloped handrails and supported bidirectional flights', () => {
   for (const id of ['granville', 'burrard']) {
     const o = owner(id);
@@ -1371,5 +1399,76 @@ test('every maintained Waterfront heritage column renders at source scale and st
     assert.deepEqual(o.data, before);
   } finally {
     o.dispose();
+  }
+});
+
+test('platform paint and guides agree with every real door and exclude the terminating side', async () => {
+  const { SkyTrainPlatformGuidance } = await import(
+    cityModule('skytrain-platform-guidance')
+  );
+  const { routes } = JSON.parse(
+    readFileSync('public/data/transit/skytrain-world-routes.json'),
+  );
+  const original = globalThis.document;
+  globalThis.document = { createElement: createStationSignCanvas };
+  try {
+    for (const data of catalog) {
+      const o = owner(data.id),
+        guide = new SkyTrainPlatformGuidance(o, routes);
+      try {
+        for (const platform of data.platforms) {
+          const route = routes.find(
+            (r) =>
+              r.lineId === platform.line && r.direction === platform.direction,
+          );
+          const i = route.stops.findIndex((s) => s.stationId === data.id);
+          const number = route.stops[i].name.split(' @ Platform ')[1];
+          const marks = o.group.getObjectByName(
+            'platform-waiting-marks-' + platform.id,
+          );
+          const sign = o.group.getObjectByName(
+            'platform-direction-' + platform.id,
+          );
+          assert(sign && sign.userData.cameraCollision === false);
+          if (i === route.stops.length - 1) {
+            assert.equal(marks, undefined);
+            continue;
+          }
+          const doors = o.boardingDoors(platform.line, platform.direction);
+          assert.equal(marks.count, doors.length);
+          assert.equal(marks.userData.cameraCollision, false);
+          for (const [k, { waiting }] of doors.entries()) {
+            const matrix = new THREE.Matrix4();
+            marks.getMatrixAt(k, matrix);
+            const pos = new THREE.Vector3().setFromMatrixPosition(matrix);
+            close(pos.x, waiting.position[0], 1e-4);
+            close(pos.z, waiting.position[2], 1e-4);
+            const here = guide
+              .sides(waiting, waiting.yaw)
+              .find((g) => g.number === number);
+            assert(here.ready);
+            assert.equal(here.arrow, '↑');
+            assert.equal(here.distance, 0);
+            assert.equal(
+              here.next,
+              route.stops[i + 1].name.split(' @ ')[0].replace(/ Station$/, ''),
+            );
+            assert.equal(
+              guide
+                .sides(waiting, waiting.yaw + Math.PI)
+                .find((g) => g.number === number).arrow,
+              '↓',
+            );
+          }
+        }
+      } finally {
+        guide.dispose();
+        assert(!o.group.getObjectByName('skytrain-passenger-wayfinding'));
+        o.dispose();
+      }
+    }
+  } finally {
+    if (original === undefined) delete globalThis.document;
+    else globalThis.document = original;
   }
 });

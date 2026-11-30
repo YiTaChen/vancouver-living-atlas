@@ -400,6 +400,78 @@ test('first-person view eases the height of an actual Howe step in either direct
   }
 });
 
+// Adjacent 40 ms walking samples at the affected public door/stairs. Main's
+// tread pair follows the same rise after rotating its east flights off the tracks.
+for (const [id, samples] of [
+  [
+    'granville',
+    [
+      ['granville-dunsmuir-lower-hub', [85.13954, -26, 51.06]],
+      ['granville-dunsmuir-lower-hub', [85.03954, -26, 51.06]],
+    ],
+  ],
+  [
+    'main-street-science-world',
+    [
+      [
+        'main-street-science-world-east-public-stairs-flight-2:step:1',
+        [0.85, 5.99503, 48.19],
+      ],
+      [
+        'main-street-science-world-east-public-stairs-flight-2:step:0',
+        [0.85, 5.8408, 48.29],
+      ],
+    ],
+  ],
+  [
+    'vancouver-city-centre',
+    [
+      ['vcc-canada-public-descent-flight-1:step:0', [8.937, -6.40278, -37.2]],
+      ['vcc-canada-public-descent-flight-1:step:1', [8.8385, -6.55556, -37.2]],
+    ],
+  ],
+]) {
+  test(`first-person eye remains at walking height through the recorded ${id} transition`, () => {
+    const owner = new SkyTrainStationOwner(
+      station(id),
+      cityElevation,
+      'balanced',
+      true,
+      // The east stationhouse attaches to a paved street above bare terrain.
+      id === 'main-street-science-world' ? () => 6.05 : cityElevation,
+    );
+    try {
+      const feet = samples.map(([surface, point]) =>
+        owner.floorAt(point, surface),
+      );
+      assert(feet.every((foot) => foot && owner.isClearFoot(foot)));
+      for (const sequence of [feet, [...feet].reverse()]) {
+        const h = controller(null, null, { distance: 0 });
+        Object.assign(h.view, { occupied: null, phase: 'station', owner });
+        let previous;
+        for (const foot of sequence) {
+          h.view.foot = foot;
+          h.view.updateCamera(0.04);
+          const eye = h.city.camera.position.clone();
+          const height = eye.y - h.view.interactionOrigin[1];
+          assert(
+            Math.abs(height - 1.65) <= 0.12 + 1e-6,
+            `eye height ${height} m`,
+          );
+          if (previous)
+            assert(
+              eye.distanceTo(previous) < 0.19,
+              'a single tread cannot collapse the eye to the torso',
+            );
+          previous = eye;
+        }
+      }
+    } finally {
+      owner.dispose();
+    }
+  });
+}
+
 test('real station camera modes raise only the active floor-footprint opening and clear it immediately on first person, city exit and placement', () => {
   const owner = new SkyTrainStationOwner(
       station('waterfront'),

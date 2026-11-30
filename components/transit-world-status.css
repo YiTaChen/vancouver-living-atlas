@@ -39,3 +39,34 @@
     font-size: 12px;
   }
 }
+.transit-platform-guide {
+  display: grid;
+  gap: 5px;
+}
+.transit-platform-side {
+  display: grid;
+  grid-template-columns: 1.2em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+  border-top: 1px solid #ffffff2b;
+  padding-top: 4px;
+  line-height: 1.2;
+}
+.transit-platform-side b,
+.transit-platform-side span span {
+  display: block;
+}
+.transit-platform-bearing {
+  color: #a9e8ff;
+  font-size: 1.35em;
+}
+.transit-platform-distance {
+  max-width: 5em;
+  text-align: right;
+}
+.transit-world-status:has(.transit-platform-guide) {
+  gap: 2px;
+}
+.transit-world-status.collapsible-panel:has(.transit-platform-guide) > strong {
+  min-height: 25px;
+}

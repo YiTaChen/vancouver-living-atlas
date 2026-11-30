@@ -131319,7 +131319,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster--33",
@@ -131351,7 +131351,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster--27",
@@ -131383,7 +131383,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster--21",
@@ -131415,7 +131415,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster--15",
@@ -131447,7 +131447,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster--9",
@@ -131479,7 +131479,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster--3",
@@ -131511,7 +131511,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster-3",
@@ -131543,7 +131543,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster-9",
@@ -131575,7 +131575,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster-15",
@@ -131607,7 +131607,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster-21",
@@ -131639,7 +131639,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster-27",
@@ -131671,7 +131671,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-upper-poster-33",
@@ -138329,7 +138329,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster--33",
@@ -138361,7 +138361,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster--27",
@@ -138393,7 +138393,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster--21",
@@ -138425,7 +138425,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster--15",
@@ -138457,7 +138457,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster--9",
@@ -138489,7 +138489,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster--3",
@@ -138521,7 +138521,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster-3",
@@ -138553,7 +138553,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster-9",
@@ -138585,7 +138585,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster-15",
@@ -138617,7 +138617,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster-21",
@@ -138649,7 +138649,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster-27",
@@ -138681,7 +138681,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "burrard-lower-poster-33",
@@ -216626,7 +216626,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster--33",
@@ -216642,22 +216642,6 @@
           ],
           "yawDegrees": 0,
           "material": "cream",
-          "role": "detail"
-        },
-        {
-          "id": "granville-upper-wall-joint--27",
-          "centerM": [
-            80.14954320999999,
-            -18.9,
-            -65.6735285
-          ],
-          "sizeM": [
-            0.025,
-            2.2,
-            0.025
-          ],
-          "yawDegrees": 0,
-          "material": "steel",
           "role": "detail"
         },
         {
@@ -216690,7 +216674,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster--21",
@@ -216706,22 +216690,6 @@
           ],
           "yawDegrees": 0,
           "material": "cream",
-          "role": "detail"
-        },
-        {
-          "id": "granville-upper-wall-joint--15",
-          "centerM": [
-            80.14954320999999,
-            -18.9,
-            -53.6735285
-          ],
-          "sizeM": [
-            0.025,
-            2.2,
-            0.025
-          ],
-          "yawDegrees": 0,
-          "material": "steel",
           "role": "detail"
         },
         {
@@ -216754,7 +216722,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster--9",
@@ -216786,7 +216754,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster--3",
@@ -216818,7 +216786,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster-3",
@@ -216850,7 +216818,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster-9",
@@ -216882,7 +216850,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster-15",
@@ -216914,7 +216882,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster-21",
@@ -216946,7 +216914,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster-27",
@@ -216978,7 +216946,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-upper-poster-33",
@@ -223690,7 +223658,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster--33",
@@ -223706,22 +223674,6 @@
           ],
           "yawDegrees": 0,
           "material": "cream",
-          "role": "detail"
-        },
-        {
-          "id": "granville-lower-wall-joint--27",
-          "centerM": [
-            80.14954320999999,
-            -24.9,
-            -65.6735285
-          ],
-          "sizeM": [
-            0.025,
-            2.2,
-            0.025
-          ],
-          "yawDegrees": 0,
-          "material": "steel",
           "role": "detail"
         },
         {
@@ -223754,7 +223706,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster--21",
@@ -223770,22 +223722,6 @@
           ],
           "yawDegrees": 0,
           "material": "cream",
-          "role": "detail"
-        },
-        {
-          "id": "granville-lower-wall-joint--15",
-          "centerM": [
-            80.14954320999999,
-            -24.9,
-            -53.6735285
-          ],
-          "sizeM": [
-            0.025,
-            2.2,
-            0.025
-          ],
-          "yawDegrees": 0,
-          "material": "steel",
           "role": "detail"
         },
         {
@@ -223818,7 +223754,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster--9",
@@ -223850,7 +223786,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster--3",
@@ -223882,7 +223818,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster-3",
@@ -223914,7 +223850,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster-9",
@@ -223946,7 +223882,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster-15",
@@ -223978,7 +223914,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster-21",
@@ -224010,7 +223946,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster-27",
@@ -224042,7 +223978,7 @@
           ],
           "yawDegrees": 0,
           "material": "steel",
-          "role": "detail"
+          "role": "finish"
         },
         {
           "id": "granville-lower-poster-33",
@@ -270568,6 +270504,30 @@
           "yaw": 3.141592653589793,
           "width": 4,
           "height": 0.4,
+          "background": "#152c3b"
+        },
+        {
+          "text": "← Platform 1 · Waterfront",
+          "position": [
+            61.46,
+            -18.66,
+            -48.94
+          ],
+          "yaw": 3.141592653589793,
+          "width": 5,
+          "height": 0.55,
+          "background": "#152c3b"
+        },
+        {
+          "text": "Platform 2 · King George · Stairs down →",
+          "position": [
+            61.46,
+            -19.22,
+            -48.94
+          ],
+          "yaw": 3.141592653589793,
+          "width": 5,
+          "height": 0.55,
           "background": "#152c3b"
         },
         {

@@ -1,4 +1,5 @@
 'use client';
+import type { Ref } from 'react';
 import { Armchair, Eye, Hand, MessageCircle } from 'lucide-react';
 import type { Locale } from '@/lib/i18n';
 import type { InteractionPromptSnapshot } from '@/lib/city/proximity-interactions';
@@ -23,6 +24,7 @@ export function interactionActionText(locale: Locale, action: string) {
   return messages[locale][key];
 }
 export interface ProximityInteractionPromptProps {
+  anchorRef?: Ref<HTMLDivElement>;
   snapshot: InteractionPromptSnapshot | null;
   /** Normalized viewport position. null means occluded or outside the view. */
   screen: { x: number; y: number } | null;
@@ -35,6 +37,7 @@ export interface ProximityInteractionPromptProps {
 /** A single world-anchored affordance. Touch and F dispatch the same validated
  * controller action; translation remains a view concern, never a world ID. */
 export function ProximityInteractionPrompt({
+  anchorRef,
   snapshot,
   screen,
   locale,
@@ -68,6 +71,7 @@ export function ProximityInteractionPrompt({
           : Hand;
   return (
     <div
+      ref={anchorRef}
       className="proximity-interaction-anchor ui-chrome"
       data-interaction-id={snapshot.id}
       data-interaction-action={snapshot.action}

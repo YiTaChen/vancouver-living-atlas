@@ -49,6 +49,10 @@ import {
   stationConstructionPortals,
   type StationConstructionPortal,
 } from './skytrain-construction-access';
+import {
+  SkyTrainPlatformGuidance,
+  relativeBearingArrow,
+} from './skytrain-platform-guidance';
 import { SkyTrainConstructionVisuals } from './skytrain-construction-visuals';
 
 interface ServiceTrain {
@@ -94,6 +98,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   private readonly worldPaths = new Map<string, SkyTrainMotionPath>();
   private readonly terminalPaths = new Map<string, SkyTrainMotionPath>();
   private loadingWorld: Promise<void> | null = null;
+  private platformGuide: SkyTrainPlatformGuidance | null = null;
   private worldTime = 0;
   private nextPublish = 0;
   private distanceView = 4;
@@ -1272,6 +1277,10 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     const v = this.occupied ?? this.nearestBoardingTrain(),
       state = v?.state,
       id = state?.route.stops[state.stopIndex].stationId ?? null;
+    const exitDoor =
+      this.aboard && state?.doorsOpen && !this.passengerSeated
+        ? this.alightingDoor()
+        : null;
     return {
       phase: this.phase,
       stationId: this.station,
@@ -1301,6 +1310,28 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       nextStopName: state?.route.stops[state.nextStopIndex].name,
       atStop:
         state?.phase !== 'moving' && state?.phase !== 'turnback' ? id : null,
+      atStopName:
+        state && state.phase !== 'moving' && state.phase !== 'turnback'
+          ? state.route.stops[state.stopIndex].name
+              .split(' @ ')[0]
+              .replace(/ Station$/, '')
+          : undefined,
+      alightingArrow:
+        exitDoor && this.cabinFoot
+          ? relativeBearingArrow(
+              this.yaw + this.lookYaw,
+              Math.atan2(
+                exitDoor.carDoor[0] - this.cabinFoot[0],
+                exitDoor.carDoor[2] - this.cabinFoot[2],
+              ),
+            )
+          : undefined,
+      platformSides:
+        this.phase === 'station' &&
+        this.foot &&
+        this.platformGuide?.owner === this.owner
+          ? this.platformGuide?.sides(this.foot, this.yaw + this.lookYaw)
+          : undefined,
     };
   }
   serviceSnapshot() {
@@ -1497,8 +1528,37 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         );
       }
     }
+    const walkingOwner =
+      this.phase === 'station' && this.city.settings.mode === 'walk'
+        ? this.owner
+        : null;
+    if (this.platformGuide && this.platformGuide.owner !== walkingOwner) {
+      this.platformGuide.dispose();
+      this.platformGuide = null;
+    }
+    if (
+      !this.platformGuide &&
+      walkingOwner &&
+      this.foot &&
+      this.worldData &&
+      walkingOwner.geometryData.platforms.some(
+        (p) => Math.abs(p.floorHeight - this.foot!.position[1]) < 4,
+      )
+    ) {
+      this.platformGuide = new SkyTrainPlatformGuidance(
+        walkingOwner,
+        this.worldData.routes,
+      );
+    }
     this.updateTransitLights();
     for (const owner of this.stations.owners) {
+      const streetApproach = !this.active && this.city.settings.mode === 'walk' && nav;
+      owner.showPassengerSigns(
+        Boolean((this.active && owner === this.owner) || (streetApproach &&
+          owner.streetEntrances().some(({ threshold }) =>
+            Math.hypot(nav.position.x - threshold[0], nav.position.z - threshold[2]) < 32,
+          ))),
+      );
       owner.group.visible =
         this.city.settings.buildings || (this.active && owner === this.owner);
       if (!this.active || owner !== this.owner || this.aboard)
@@ -1906,6 +1966,8 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     );
     this.openings?.setViewCutaway(null);
     for (const entry of this.groundOpeningMaterials.values()) entry.disposed();
+    this.platformGuide?.dispose();
+    this.platformGuide = null;
     this.openings?.dispose();
     for (const visuals of this.constructionVisuals.values()) visuals.dispose();
     this.constructionVisuals.clear();

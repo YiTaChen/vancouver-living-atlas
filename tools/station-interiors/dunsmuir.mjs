@@ -618,13 +618,15 @@ function platformShell(
     start = Math.max(start, q);
   }
   for (let z = -33; z <= 33; z += 6) {
-    b.box(
-      `${id}-wall-joint-${z}`,
-      [-2.34, y + 1.1, z],
-      [0.025, 2.2, 0.025],
-      'steel',
-      'detail',
-    );
+    // Wall seams stop at an opening just like the wall they decorate.
+    if (!westDoors.some(([from, to]) => z >= from && z <= to))
+      b.box(
+        `${id}-wall-joint-${z}`,
+        [-2.34, y + 1.1, z],
+        [0.025, 2.2, 0.025],
+        'steel',
+        'finish',
+      );
     b.box(
       `${id}-poster-${z}`,
       [5.45, y + 1.15, z],
@@ -2127,6 +2129,14 @@ export function rebuildGranville(source) {
     [45, lowerY, dHubZ - 1.6],
     2.4,
   );
+  // Face the arriving escalator lanes at the fork. The level exit (+X)
+  // reaches Platform 1, while the stairs on the right (-X) reach Platform 2.
+  for (const [text, height] of [
+    ['← Platform 1 · Waterfront', 1.34],
+    ['Platform 2 · King George · Stairs down →', 0.78],
+  ]) {
+    b.sign(text, [dBankX, upperY + height, dEndZ + 9.8], Math.PI, 5, 0.55);
+  }
   b.box(
     'granville-dunsmuir-lower-hub-ceiling',
     [(57 + westX) / 2, lowerY + 2.8, dHubZ],

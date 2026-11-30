@@ -222,8 +222,8 @@ export class TravelCameraCollision {
     const inverse = new THREE.Matrix4(),
       origin = new THREE.Vector3(),
       end = new THREE.Vector3(),
-      delta = new THREE.Vector3(),
-      scale = new THREE.Vector3(),
+      worldDelta = desired.clone().sub(pivot),
+      padding = new THREE.Vector3(),
       region = new THREE.Box3(),
       triangle = new THREE.Triangle();
     const inspect = (mesh: THREE.Mesh, matrix: THREE.Matrix4) => {
@@ -248,15 +248,20 @@ export class TravelCameraCollision {
         activeClip =
           stationPlane && stationPlane.constant !== 1e7
             ? stationPlane
-            : undefined,
-        contactOrigin = stationPlane ? pivot : origin,
-        contactDelta = stationPlane ? desired.clone().sub(pivot) : delta;
+            : undefined;
       origin.copy(pivot).applyMatrix4(inverse);
       end.copy(desired).applyMatrix4(inverse);
-      delta.copy(end).sub(origin);
-      scale.setFromMatrixScale(inverse);
-      const localRadius = radius * Math.max(scale.x, scale.y, scale.z);
-      region.setFromPoints([origin, end]).expandByScalar(localRadius);
+      // The inverse transform maps a world sphere to an ellipsoid. Each row
+      // length gives its exact axis extent in the geometry's local space.
+      const m = inverse.elements;
+      padding
+        .set(
+          Math.hypot(m[0], m[4], m[8]),
+          Math.hypot(m[1], m[5], m[9]),
+          Math.hypot(m[2], m[6], m[10]),
+        )
+        .multiplyScalar(radius);
+      region.setFromPoints([origin, end]).expandByVector(padding);
       if (!geometry.boundingBox?.intersectsBox(region)) return;
       const data = geometryIndex(geometry);
       if (!data) return;
@@ -296,16 +301,11 @@ export class TravelCameraCollision {
         const minY = Math.min(triangle.a.y, triangle.b.y, triangle.c.y),
           maxY = Math.max(triangle.a.y, triangle.b.y, triangle.c.y);
         if (minY > region.max.y || maxY < region.min.y) continue;
-        // Authored station boxes use nonuniform instance scales. A sphere
-        // expanded by the largest inverse scale is useful for broad phase, but
-        // using it for contact would turn a thin wall into a huge camera block.
-        // Test the few nearby station triangles in world metres instead.
-        if (stationPlane) {
-          triangle.a.applyMatrix4(matrix);
-          triangle.b.applyMatrix4(matrix);
-          triangle.c.applyMatrix4(matrix);
-        }
-        const contactRadius = stationPlane ? radius : localRadius;
+        // Contact must use the camera's world-metre sphere, even for station
+        // parts with no clipping plane (long trackbeds, roofs and stair rails).
+        triangle.a.applyMatrix4(matrix);
+        triangle.b.applyMatrix4(matrix);
+        triangle.c.applyMatrix4(matrix);
         if (activeClip) {
           const vertices = [triangle.a, triangle.b, triangle.c],
             polygon: THREE.Vector3[] = [];
@@ -329,23 +329,13 @@ export class TravelCameraCollision {
             triangle.set(polygon[0], polygon[i], polygon[i + 1]);
             fraction = Math.min(
               fraction,
-              sphereTriangleFraction(
-                contactOrigin,
-                contactDelta,
-                contactRadius,
-                triangle,
-              ),
+              sphereTriangleFraction(pivot, worldDelta, radius, triangle),
             );
           }
         } else
           fraction = Math.min(
             fraction,
-            sphereTriangleFraction(
-              contactOrigin,
-              contactDelta,
-              contactRadius,
-              triangle,
-            ),
+            sphereTriangleFraction(pivot, worldDelta, radius, triangle),
           );
       }
     };
@@ -370,9 +360,11 @@ export class TravelCameraCollision {
         if (object instanceof THREE.InstancedMesh) {
           // Station batches share a fixed geometry but can contain hundreds of
           // boxes. Reject distant instances before transforming the sweep.
-          const bounds = object.userData.stationCutawayPlane
-            ? this.stationBounds(object)
-            : null;
+          const bounds =
+            object.userData.stationPartIds ||
+            object.userData.stationCutawayPlane
+              ? this.stationBounds(object)
+              : null;
           const visualOnly = object.userData.stationVisualOnlyPartIds as
               | ReadonlySet<string>
               | undefined,

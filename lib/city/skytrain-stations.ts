@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBB } from 'three/addons/math/OBB.js';
 import { project } from './geo';
+import { triangleHeight } from './skytrain-station-floor';
+import { buildConcourseSigns } from './skytrain-concourse-signs';
+import { buildStationWalkingSigns } from './skytrain-walking-signs';
 import {
   drawHoweSign,
   howeFinish,
@@ -541,26 +544,6 @@ function inside(point: StationVector, polygon: StationVector[]) {
   }
   return result;
 }
-function triangleHeight(
-  x: number,
-  z: number,
-  floor: StationFloor,
-): number | null {
-  for (let i = 0; i < floor.indices.length; i += 3) {
-    const a = floor.vertices[floor.indices[i]],
-      b = floor.vertices[floor.indices[i + 1]],
-      c = floor.vertices[floor.indices[i + 2]];
-    const den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
-    if (Math.abs(den) < 1e-9) continue;
-    const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / den;
-    const v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / den;
-    // Authored decimal stair exports can separate consecutive tread edges by
-    // one micrometre. This triangle-local tolerance closes only that seam.
-    if (u >= -1e-5 && v >= -1e-5 && u + v <= 1 + 1e-5)
-      return u * a[1] + v * b[1] + (1 - u - v) * c[1];
-  }
-  return null;
-}
 const copyPoint = (p: StationPoint): StationPoint => ({
   ...p,
   position: [...p.position],
@@ -821,6 +804,7 @@ export class SkyTrainStationOwner {
     new THREE.BoxGeometry(1, 1, 1),
     new THREE.MeshBasicMaterial({ color: 0xb8c5cb }),
   );
+  private passengerSigns: NonNullable<ReturnType<typeof buildStationWalkingSigns>>[] | null = null;
   private readonly boardingMarker = new THREE.Group();
   private disposed = false;
   private benchSeatCache: readonly StationSeat[] | null = null;
@@ -925,6 +909,25 @@ export class SkyTrainStationOwner {
     this.group.add(this.bridge);
     this.buildBoardingMarker();
     this.group.updateMatrixWorld(true);
+  }
+  /** Generate passenger-scale signs on approach; distant city stations keep no extra atlas textures. */
+  showPassengerSigns(visible: boolean) {
+    if (!this.streetAccess || visible === (this.passengerSigns !== null)) return;
+    if (visible) {
+      const banks = this.geometryData.authoredInterior
+        ? buildConcourseSigns(this.geometryData, this.cutawayPlane)
+        : [buildStationWalkingSigns(this.streetAccess, this.cutawayPlane)];
+      this.passengerSigns = banks.filter((bank) => bank !== null);
+      for (const bank of this.passengerSigns) this.group.add(bank.mesh);
+    } else {
+      for (const bank of this.passengerSigns ?? []) {
+        bank.mesh.removeFromParent();
+        bank.geometry.dispose();
+        bank.material.dispose();
+        bank.texture.dispose();
+      }
+      this.passengerSigns = null;
+    }
   }
   /** Reveal the occupied level from above while retaining every wall below
    * head height. Null restores the complete architecture for walking views. */
@@ -1077,7 +1080,8 @@ export class SkyTrainStationOwner {
         along = dx * d[0] + dz * d[2],
         across = dx * d[2] - dz * d[0];
       const entryLimit = this.hasRenderedStreetApron(e.surfaceId) ? 2.85 : 2.3;
-      if (along < -entryLimit || along > 1.8 || Math.abs(across) > 1.45)
+      const entryHalfWidth = (e.apronWidth ?? 3.8) / 2 - 0.45;
+      if (along < -entryLimit || along > 1.8 || Math.abs(across) > entryHalfWidth)
         continue;
       const foot = this.floorAt(local, e.surfaceId);
       if (
@@ -2474,7 +2478,14 @@ export class SkyTrainStationOwner {
             0.035,
           );
         for (const side of [-1, 1]) {
-          const offset = bank + side * 0.58;
+          // These two street adapters generate fixed concrete stairs. Place their rails
+          // at the edges of the actual treads so a rider following the
+          // visible steps cannot be caught outside a narrow escalator lane.
+          const halfLane = this.openWorld &&
+            ['main-street-science-world', 'vancouver-city-centre'].includes(this.geometryData.id)
+            ? flight.width / 2 - 0.06
+            : 0.58;
+          const offset = bank + side * halfLane;
           beam(
             'escalator',
             a
@@ -2565,13 +2576,20 @@ export class SkyTrainStationOwner {
         0.6,
         line === 'expo' ? '#004b7d' : '#007d9f',
       );
-      this.sign(
-        `${label}   •   EXIT / SORTIE ↑`,
-        [center.x, y + 2.7, center.z - (alongX ? 0 : length / 2 - 4)],
-        heading,
-        5,
-        0.42,
-      );
+      if (
+        !this.streetAccess ||
+        !['main-street-science-world', 'vancouver-city-centre'].includes(
+          this.data.id,
+        )
+      ) {
+        this.sign(
+          `${label}   •   EXIT / SORTIE ↑`,
+          [center.x, y + 2.7, center.z - (alongX ? 0 : length / 2 - 4)],
+          heading,
+          5,
+          0.42,
+        );
+      }
       for (
         let offset = -length / 2 + 3;
         offset < length / 2;
@@ -2750,12 +2768,16 @@ export class SkyTrainStationOwner {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     this.resources.add(geometry);
     for (const [name, items] of groups) {
-      const color = palette[name] ?? palette.concrete;
+      const glazing = name === 'lobbyGlazing';
+      const color = (glazing ? palette.glass : palette[name]) ?? palette.concrete;
       const material =
         name === 'light'
           ? new THREE.MeshBasicMaterial({ color })
           : new THREE.MeshStandardMaterial({
               color,
+              transparent: glazing,
+              depthWrite: !glazing,
+              opacity: glazing ? 0.22 : 1,
               roughness: name === 'steel' ? 0.45 : 0.88,
               metalness: name === 'steel' ? 0.45 : 0.02,
               emissive: color,
@@ -2848,6 +2870,7 @@ export class SkyTrainStationOwner {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.showPassengerSigns(false);
     this.boardingDoorCache.clear();
     this.group.removeFromParent();
     this.group.traverse((o) => {
