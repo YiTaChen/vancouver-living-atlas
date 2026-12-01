@@ -310,6 +310,7 @@ export class CityEngine {
     element: HTMLButtonElement;
     position: THREE.Vector3;
     id: string;
+    range: number;
   }[] = [];
   minimap: LocalMinimap | null = null;
   discoveryTarget: DiscoveryTarget | null = null;
@@ -2337,6 +2338,9 @@ export class CityEngine {
       bcplace: 70,
       lookout: 180,
       marine: 106,
+      'central-library': 43,
+      'sun-tower': 84,
+      'hotel-europe': 26,
       convention: 38,
       harbour: 30,
       canada: 70,
@@ -2365,6 +2369,7 @@ export class CityEngine {
         element: el,
         position: new THREE.Vector3(x, this.elevation(x, z) + heights[v.id], z),
         id: v.id,
+        range: v.labelRange ?? 10500,
       });
     }
   }
@@ -2382,7 +2387,7 @@ export class CityEngine {
           p.x < 0.94 &&
           p.y > -0.85 &&
           p.y < 0.77 &&
-          distance < 10500 &&
+          distance < l.range &&
           this.settings.mode === 'orbit';
       l.element.style.display = visible ? 'flex' : 'none';
       if (visible)

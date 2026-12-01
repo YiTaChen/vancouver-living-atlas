@@ -42,8 +42,8 @@ Recorded September 6–7, 2026. The film's **“FLIGHT PREVIEW”** captions des
 
 | Experience | In the live demo |
 | --- | --- |
-| **A city with real relief** | Downtown slopes, Stanley Park's higher ground, the Seawall, lakes, beaches and four major bridges. **15 viewpoints**, map labels and an automatic city tour help you find your way. |
-| **Landmarks, outside and inside** | Science World, Canada Place, Waterfront Station, BC Place, Harbour Centre, Marine Building, Convention Centre West and Vancouver House. Walk into three modeled public interiors, follow Waterfront's SeaBus connection, or inspect a close overhead cutaway. |
+| **A city with real relief** | Downtown slopes, Stanley Park's higher ground, the Seawall, lakes, beaches and four major bridges. **18 viewpoints**, map labels and an automatic city tour help you find your way. |
+| **Landmarks, outside and inside** | Science World, Canada Place, Waterfront Station, BC Place, Harbour Centre, Marine Building, Convention Centre West and Vancouver House. Find Central Library’s curved colonnade at Library Square, the restored copper dome of Sun Tower at Beatty and West Pender, and Hotel Europe’s rounded corner at Maple Tree Square. Walk into three modeled public interiors, follow Waterfront's SeaBus connection, or inspect a close overhead cutaway. |
 | **Walk, drive and boat** | Choose your own starting point. Zoom between first-person, character, chase and cabin views, with a local minimap that follows position and heading. Boats have momentum, shoreline contact and a calmer feel on lakes than in the bay. |
 | **Floatplane and helicopter** | Two different flight models, original cockpits, water/road launches, landing feedback and a sightseeing cruise around Downtown and Stanley Park. Leave the aircraft cruising while exploring the map, then return to it. |
 | **Streets and beaches** | Improved road surfaces, markings, building façades and Stanley Park paths; continuous Lions Gate railings; beach logs, volleyball nets and Kitsilano basketball courts. |

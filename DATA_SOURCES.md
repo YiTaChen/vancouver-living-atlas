@@ -2,6 +2,16 @@
 
 Prepared 2026-09-04 for the Vancouver browser reconstruction. No third-party city model, finished visualization, Google map tile or imagery is embedded. Assets derive from open vector records. Original project code is now offered under the noncommercial research and attribution terms in [LICENSE](LICENSE); prior MIT grants remain valid. Source geographic records retain the licenses below.
 
+## Library Square, Sun Tower and Hotel Europe
+
+The following original exterior models occupy the reconciled structures in `public/data/buildings.geojson`. Their source polygons still serve street placement and navigation. Window spacing, small ornaments and colours are approximate.
+
+| Site | Geometry and photographic references |
+|---|---|
+| Central Library, Library Square (`osm-structure-193`) | The rectangular reading block, concentric colonnade, glazed promenade, planted roof and adjoining northeast Federal Office Tower share a city block. [Architect’s photographs and description](https://www.safdiearchitects.com/projects/vancouver-library-square) · [Plans and street views in the Safdie Archive](https://cac.mcgill.ca/moshesafdie/fullrecord.php?ID=10844&d=1) · [Library architectural guide](https://www.vpl.ca/guides/vancouver-library-square-architectural-guide) |
+| Sun Tower, Beatty and West Pender (`osm-structure-195`) | The brick base, paired windows, tower and open lantern follow the heritage elevations. The dome uses the brown copper finish shown after the roof restoration. [Canadian Register of Historic Places](https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=5971) · [Restoration contractor’s photographs](https://heatherandlittle.com/project/the-sun-tower-tile-restoration/) |
+| Hotel Europe, 43 Powell Street (`osm-structure-23`) | The six-storey flatiron has a rounded prow facing Maple Tree Square, a projecting metal cornice, tall shop windows and granite piers. Its older annex occupies a separate structure to the east. [Heritage record](https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=7960) · [City photographs of both elevations and the Powell entrance](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7960) |
+
 ## Coordinate system and extent
 
 All GeoJSON coordinates are longitude, latitude in EPSG:4326 (WGS84). Detailed core study bounds are `[-123.165,49.267,-123.095,49.315]`. Retain rings/holes in polygons and multi-geometries. This encloses Stanley Park, the entire downtown peninsula, Science World, False Creek, Granville Island and adjoining south-shore sections. The separate bridge route extends beyond the core to include the full Lions Gate crossing. Regional context bounds are `[-123.26,49.22,-122.97,49.44]`. The western/southern study edges clip Kitsilano and south Vancouver.

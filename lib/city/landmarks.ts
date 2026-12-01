@@ -19,6 +19,7 @@ import { SCIENCE_ENTRY_CONTRACT } from './assets/science-entry';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { project, hash } from './geo';
 import type { CityEngine } from './engine';
+import { CIVIC_LANDMARK_IDS, CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
 
 // All landmark meshes below are original parametric geometry. Dimensions and
 // coordinates come from primary architectural references and public map data.
@@ -222,9 +223,13 @@ export function createLandmarks(engine: CityEngine) {
         },
       ),
     );
+  for (const kind of CIVIC_LANDMARK_IDS) {
+    plans.push({ schema: 1, sourceRevision: 'vancouver-civic-sites-v1',
+      kind, placement: CIVIC_LANDMARK_SITES[kind].placement });
+  }
   engine.data.landmarkGroundPlans = plans;
   // One immutable sample snapshot for initial medium and later Ultra. The pure
-  // seven-factory registry can be used synchronously now or by Stage 9 Worker.
+  // registry can be used synchronously now or by the landmark worker.
   const order = [
     'science',
     'canada',
@@ -233,6 +238,7 @@ export function createLandmarks(engine: CityEngine) {
     'marine',
     'convention',
     'vancouver-house',
+    ...CIVIC_LANDMARK_IDS,
   ] as const;
   for (const kind of order) {
     const plan = plans.find((plan) => plan.kind === kind)!;

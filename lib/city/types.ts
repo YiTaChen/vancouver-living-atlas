@@ -63,6 +63,8 @@ export interface Viewpoint {
   coord: Coord;
   distance: number;
   targetHeight?: number;
+  /** Smaller sites show their map label once the user zooms into the neighbourhood. */
+  labelRange?: number;
   azimuth: number;
   elevation: number;
   description: string;
@@ -171,6 +173,45 @@ export const VIEWS: Viewpoint[] = [
     elevation: 0.476,
     tag: '地標',
     description: '裝飾藝術風格的退台、垂直線條與雕飾塔冠。',
+  },
+  {
+    id: 'central-library',
+    name: 'Central Library',
+    zh: '溫哥華中央圖書館',
+    coord: [-123.11563, 49.27967],
+    distance: 224,
+    targetHeight: 20,
+    labelRange: 1300,
+    azimuth: -0.84,
+    elevation: 0.51,
+    tag: '地標',
+    description: '從 Robson Street 廣場望向環抱閱覽空間的弧形柱廊。',
+  },
+  {
+    id: 'sun-tower',
+    name: 'Sun Tower',
+    zh: '太陽大樓',
+    coord: [-123.108442, 49.281042],
+    distance: 150,
+    targetHeight: 37,
+    labelRange: 1500,
+    azimuth: -2.44,
+    elevation: 0.30,
+    tag: '地標',
+    description: '在 Beatty 與 West Pender 的街角，磚造塔身托起銅穹頂。',
+  },
+  {
+    id: 'hotel-europe',
+    name: 'Hotel Europe',
+    zh: '歐洲旅館',
+    coord: [-123.10345, 49.283405],
+    distance: 85,
+    targetHeight: 10,
+    labelRange: 800,
+    azimuth: -1.13,
+    elevation: 0.40,
+    tag: '地標',
+    description: '在 Maple Tree Square 看六層磚造旅館的窄圓角，以及沿兩條街展開的立面。',
   },
   {
     id: 'harbour',
