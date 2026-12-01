@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inputFingerprint": "9ededcc2f4ddb0b7bc37780c694cd263eb26434ed778f34ff4378a29a1264346",
+  "inputFingerprint": "f81abe96cd1e7af394c1cac4bdf621938678c63869ca997704615e5138402ac5",
   "files": [
     {
       "file": "AI_AGENT_POLICY.md",
@@ -9,8 +9,8 @@
     },
     {
       "file": "DATA_SOURCES.md",
-      "bytes": 29036,
-      "sha256": "24b737636dead33b019263a8db3f0dfdcef6e1e637c2efc9e3e0abc31d480869"
+      "bytes": 31055,
+      "sha256": "7f83e3cf5efa7fbebb54cb8cc3e4eb1e0a15c50f84790c00e75c44b3c22f9587"
     },
     {
       "file": "LICENSE",
@@ -244,13 +244,13 @@
     },
     {
       "file": "tools/assets/city-scale-audit/audit.mjs",
-      "bytes": 41579,
-      "sha256": "164e368551b56f1ade5e037742e003a8d56b6785ef5c7e24cdc1fa689d789785"
+      "bytes": 41916,
+      "sha256": "24dd40711dd3febc5b908a89dd1f5d977f21db478e172aab21a1af87a9970c44"
     },
     {
       "file": "tools/assets/city-scale-audit/cpu-modules.mjs",
-      "bytes": 2653,
-      "sha256": "c2bf4effb883e643fe649ef5236f9fdae4e00f08d47d16ecdf80373533db4569"
+      "bytes": 2736,
+      "sha256": "12891f052639d6f9621884c17144a31b86b955265966e5978a6ad91358bd796f"
     },
     {
       "file": "tools/assets/city-scale-audit/source-rules.json",

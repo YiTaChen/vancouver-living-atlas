@@ -17,16 +17,16 @@ export const textFile = (name) => {
   return fs.readFileSync(path.join(ROOT, name), 'utf8');
 };
 export const jsonFile = (name) => JSON.parse(textFile(name));
-export function load(name) {
+export function load(name, readSource = textFile, modules = cache) {
   name = path.posix.normalize(name);
-  if (cache.has(name)) return cache.get(name).exports;
+  if (modules.has(name)) return modules.get(name).exports;
   const loaded = { exports: {} };
-  cache.set(name, loaded);
+  modules.set(name, loaded);
   if (name.endsWith('.json')) {
-    loaded.exports = jsonFile(name);
+    loaded.exports = JSON.parse(readSource(name));
     return loaded.exports;
   }
-  const output = ts.transpileModule(textFile(name), {
+  const output = ts.transpileModule(readSource(name), {
     fileName: name,
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
@@ -38,7 +38,7 @@ export function load(name) {
     if (!id.startsWith('.')) return require(id);
     let p = path.posix.join(path.posix.dirname(name), id);
     if (!/\.(ts|js|json)$/.test(p)) p += '.ts';
-    return load(p);
+    return load(p, readSource, modules);
   };
   compileFunction(output, ['require', 'module', 'exports'])(
     localRequire,

@@ -5,6 +5,7 @@ import {
   data,
   fingerprints,
   prepareParts,
+  replacedBuilding,
   streetfrontCandidates,
   sorted,
   inventory,
@@ -25,6 +26,42 @@ const baseline = JSON.parse(
     new URL('./fixtures/region-rule-baseline.json', import.meta.url),
     'utf8',
   ),
+);
+// Feature IDs excluded when the fingerprinted historical inventory was recorded.
+const historicalReplacements = new Set([
+  '165024',
+  '162990',
+  '160876',
+  '162524',
+  '162308',
+  '160690',
+  '162309',
+  'osm-structure-14-0',
+  'osm-structure-19-0',
+  'osm-structure-19-1',
+  'osm-structure-19-2',
+  'osm-structure-67-0',
+]);
+const civicReplacements = [
+  '157726',
+  '161758',
+  '161759',
+  '161760',
+  ...[
+    [23, 4],
+    [193, 8],
+    [195, 3],
+  ].flatMap(([id, parts]) =>
+    Array.from(
+      { length: parts },
+      (_, part) => 'osm-structure-' + id + '-' + part,
+    ),
+  ),
+];
+// Of the four source structures now rendered by civic models, Hotel Europe
+// alone was eligible for the heritage facade. No streetfront/paving IDs changed.
+const currentHeritageIds = baseline.facade.structureIds.filter(
+  (key) => key !== 'osm-structure-23',
 );
 const legacy = {
   heritageFacade: legacyFacade,
@@ -63,9 +100,26 @@ const framesByGeometry = (frames, digits) =>
     })
     .sort();
 
-test('source fingerprints, stable identities and exact legacy match counts are pinned', () => {
+test('source fingerprints and the exact civic exceptions to the legacy inventory are pinned', () => {
   assert.deepEqual(fingerprints, baseline.fingerprints);
-  assert.deepEqual(inventory(), baseline);
+  assert.deepEqual(
+    sorted(
+      data.buildings.features
+        .filter((f) => replacedBuilding(f.properties))
+        .map((f) => String(f.properties.id)),
+    ),
+    sorted([...historicalReplacements, ...civicReplacements]),
+  );
+  assert.deepEqual(inventory(), {
+    ...baseline,
+    facade: {
+      ...baseline.facade,
+      evaluatedStructures: baseline.facade.evaluatedStructures - 4,
+      matchedStructures: baseline.facade.matchedStructures - 1,
+      matchedPolygonParts: baseline.facade.matchedPolygonParts - 4,
+      structureIds: currentHeritageIds,
+    },
+  });
 });
 
 test('every source structure and candidate polygon retains its legacy selection without source mutation', () => {
@@ -95,7 +149,7 @@ test('every source structure and candidate polygon retains its legacy selection 
         .filter(CITY_REGION_SELECTORS.heritageFacade)
         .map((s) => s.key),
     ),
-    baseline.facade.structureIds,
+    currentHeritageIds,
   );
   assert.deepEqual(
     selected.map((s) => s.partId),
