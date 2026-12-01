@@ -1631,25 +1631,46 @@ export class CityEngine {
       this.skyTrainTravel.setOverview(true);
     this.travelReturn?.invalidate(true);
     this.completeLocalMapTransition();
+    const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
     const minimumWidthDistance = v.framingWidth
-      ? v.framingWidth /
-        (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect)
+      ? v.framingWidth / (2 * Math.tan(halfFov) * this.camera.aspect)
       : 0;
-    const overviewScale = v.distance >= 7800
-      ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
-      : 1;
-    const distance = Math.max(minimumWidthDistance, v.distance * overviewScale),
-      [x, z] = project(v.coord),
+    const overviewScale =
+      v.distance >= 7800
+        ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
+        : 1;
+    // A short landscape phone reserves the top of the canvas for its travel controls.
+    // Fit the landmark into the remaining height when the user chooses it from Explore.
+    let topFraction = 0;
+    if (
+      v.framingWidth &&
+      this.camera.aspect > 1 &&
+      this.container.clientHeight <= 500
+    ) {
+      const toolbar = this.container
+        .closest('.atlas.touch-ui:not(.hud-hidden)')
+        ?.querySelector('.mode-switch');
+      if (toolbar) {
+        const top =
+          toolbar.getBoundingClientRect().bottom -
+          this.container.getBoundingClientRect().top;
+        topFraction = THREE.MathUtils.clamp(top / this.container.clientHeight, 0, 0.4);
+      }
+    }
+    const distance =
+      Math.max(minimumWidthDistance, v.distance * overviewScale) / (1 - topFraction);
+    const aimLift = topFraction
+      ? (topFraction * distance * Math.tan(halfFov)) / Math.cos(v.elevation)
+      : 0;
+    const [x, z] = project(v.coord),
       target = new THREE.Vector3(
         x,
-        this.elevation(x, z) + (v.targetHeight || 0),
+        this.elevation(x, z) + (v.targetHeight || 0) + aimLift,
         z,
       ),
       pos = new THREE.Vector3(
         x + Math.sin(v.azimuth) * Math.cos(v.elevation) * distance,
-        this.elevation(x, z) +
-          (v.targetHeight || 0) +
-          Math.sin(v.elevation) * distance,
+        target.y + Math.sin(v.elevation) * distance,
         z + Math.cos(v.azimuth) * Math.cos(v.elevation) * distance,
       );
     if (animate)
