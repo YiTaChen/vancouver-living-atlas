@@ -1639,29 +1639,43 @@ export class CityEngine {
       v.distance >= 7800
         ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
         : 1;
-    // A short landscape phone reserves the top of the canvas for its travel controls.
-    // Fit the landmark into the remaining height when the user chooses it from Explore.
+    // Orbit still pivots at the site; the initial view fits between the touch controls.
     let topFraction = 0;
-    if (
-      v.framingWidth &&
-      this.camera.aspect > 1 &&
-      this.container.clientHeight <= 500
-    ) {
-      const toolbar = this.container
-        .closest('.atlas.touch-ui:not(.hud-hidden)')
-        ?.querySelector('.mode-switch');
-      if (toolbar) {
-        const top =
-          toolbar.getBoundingClientRect().bottom -
-          this.container.getBoundingClientRect().top;
-        topFraction = THREE.MathUtils.clamp(top / this.container.clientHeight, 0, 0.4);
+    let bottomFraction = 0;
+    const portrait = this.camera.aspect < 1;
+    if (v.framingWidth && (portrait || this.container.clientHeight <= 500)) {
+      const hud = this.container.closest('.atlas.touch-ui:not(.hud-hidden)');
+      const toolbar = hud?.querySelector('.mode-switch');
+      if (hud && toolbar) {
+        const canvas = this.container.getBoundingClientRect();
+        let top = toolbar.getBoundingClientRect().bottom;
+        if (portrait) {
+          const notes = hud.querySelector('.discovery-launch');
+          if (notes) top = Math.max(top, notes.getBoundingClientRect().bottom);
+          const places = hud.querySelector('.explore-panel');
+          const list = places?.getBoundingClientRect();
+          if (list && list.height > 0) {
+            bottomFraction = THREE.MathUtils.clamp(
+              (canvas.bottom - list.top + 8) / canvas.height,
+              0, 0.35,
+            );
+          }
+        }
+        topFraction = THREE.MathUtils.clamp(
+          (top - canvas.top + (portrait ? 8 : 0)) / canvas.height,
+          0, 0.4,
+        );
       }
     }
-    const distance =
-      Math.max(minimumWidthDistance, v.distance * overviewScale) / (1 - topFraction);
-    const aimLift = topFraction
-      ? (topFraction * distance * Math.tan(halfFov)) / Math.cos(v.elevation)
-      : 0;
+    const distance = Math.max(
+      minimumWidthDistance,
+      (v.distance * overviewScale) / (1 - topFraction - bottomFraction),
+    );
+    const aimLift =
+      topFraction || bottomFraction
+        ? ((topFraction - bottomFraction) * distance * Math.tan(halfFov)) /
+          Math.cos(v.elevation)
+        : 0;
     const [x, z] = project(v.coord),
       target = new THREE.Vector3(
         x,
