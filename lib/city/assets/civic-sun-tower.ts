@@ -229,17 +229,29 @@ function windows(
 function podiumStreet(
   s: Surfaces,
   face: Wall,
-  count: number,
+  bayGrades: readonly number[],
   detailed: boolean,
 ) {
-  const pitch = face.span / count;
+  const count = bayGrades.length,
+    pitch = face.span / count;
   for (let bay = 0; bay < count; bay++) {
     const u = pitch * (bay + 0.5),
       w = pitch * 0.77;
-    arch(s, face, u, 0.18, w + 0.45, 4.9, terraCotta, 0.09);
-    arch(s, face, u, 0.22, w, 4.53, frame, 0.15);
-    arch(s, face, u, 0.59, w - 0.27, 4.03, glazing[bay % 4], 0.18);
-    s.panel(face, frame, u, 0.13, 0.6, 3.89, 0.205);
+    // Sills step with the grade. Keep the masonry arch heads and cornice level.
+    const grade = bayGrades[bay];
+    arch(s, face, u, grade + 0.18, w + 0.45, 4.9 - grade, terraCotta, 0.09);
+    arch(s, face, u, grade + 0.22, w, 4.53 - grade, frame, 0.15);
+    arch(
+      s,
+      face,
+      u,
+      grade + 0.59,
+      w - 0.27,
+      4.03 - grade,
+      glazing[bay % 4],
+      0.18,
+    );
+    s.panel(face, frame, u, 0.13, grade + 0.6, 3.89 - grade, 0.205);
     s.panel(face, frame, u, w, 3.0, 0.14, 0.205);
     for (let floor = 0; floor < 4; floor++) {
       windows(
@@ -269,8 +281,8 @@ function podiumStreet(
       detailed,
     );
     const pilaster = bay * pitch + 0.28;
-    s.pier(face, stoneShadow, pilaster, 0.45, 0.02, 0.64, 0.32);
-    s.pier(face, terraCotta, pilaster, 0.32, 0.64, 3.38, 0.24);
+    s.pier(face, stoneShadow, pilaster, 0.45, grade - 0.12, 0.78, 0.32);
+    s.pier(face, terraCotta, pilaster, 0.32, grade + 0.64, 3.38 - grade, 0.24);
     s.pier(face, terraCotta, pilaster, 0.6, 3.95, 0.26, 0.36);
     s.pier(face, stoneShadow, pilaster, 0.42, 20.56, 8.65, 0.24);
     s.pier(face, terraCotta, pilaster, 0.65, 29.12, 1.45, 0.37);
@@ -313,8 +325,8 @@ function createPodium(s: Surfaces, detailed: boolean) {
     rearB,
     SOUTH,
   ];
-  s.course(low, -3.5, low, 0.0, shadedBrick);
-  s.course(low, 0, low, 5.6, terraCotta);
+  s.course(low, -5.5, low, -2.7, shadedBrick);
+  s.course(low, -2.7, low, 5.6, terraCotta);
   s.roof(low, 5.6, 0x5b5550);
   s.course(upper, 5.6, upper, 32, buffBrick);
   s.roof(upper, 32, 0x615b53);
@@ -322,8 +334,20 @@ function createPodium(s: Surfaces, detailed: boolean) {
   band(s, upper, 19.9, 0.34, 1.015, terraCotta);
   band(s, upper, 30.5, 1.34, 1.021, terraCotta);
 
-  podiumStreet(s, wall(BEATTY, westDoor), 6, detailed);
-  podiumStreet(s, wall(eastDoor, PENDER), 5, detailed);
+  // Relative to the corner entry, sampled on the playable sidewalk 0.65 m
+  // outside each face. Pender drops onto the lower apron beyond its first bay.
+  podiumStreet(
+    s,
+    wall(BEATTY, westDoor),
+    [0.78, 0.64, 0.48, 0.34, 0.19, 0.06],
+    detailed,
+  );
+  podiumStreet(
+    s,
+    wall(eastDoor, PENDER),
+    [-0.11, -1.51, -1.88, -2.24, -2.45],
+    detailed,
+  );
   const door = wall(westDoor, eastDoor);
   arch(s, door, door.span / 2, 0.05, door.span * 0.93, 4.85, frame, 0.1);
   s.panel(door, 0x7b6853, door.span / 2, door.span * 0.84, 0.04, 3.13, 0.13);

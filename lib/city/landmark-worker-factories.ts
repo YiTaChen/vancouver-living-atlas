@@ -25,6 +25,7 @@ import { assertResolvedPlan } from './landmark-worker-protocol';
 import type { ResolvedGroundPlanBase } from './landmark-worker-protocol';
 import {
   CIVIC_LANDMARK_SITES,
+  isCivicLandmarkId,
   type CivicLandmarkId,
 } from './civic-landmark-sites';
 import { createCentralLibrary } from './assets/civic-central-library';
@@ -168,7 +169,7 @@ export function createWorkerLandmark(
   } else if (plan.kind === 'vancouver-house') {
     placement(plan.placement, VANCOUVER_HOUSE_CONTRACT.placement);
     group = createVancouverHouse(detail);
-  } else if (Object.hasOwn(civicFactories, plan.kind)) {
+  } else if (isCivicLandmarkId(plan.kind)) {
     const id = plan.kind;
     placement(plan.placement, CIVIC_LANDMARK_SITES[id].placement);
     group = civicFactories[id](detail);

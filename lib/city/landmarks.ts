@@ -19,7 +19,11 @@ import { SCIENCE_ENTRY_CONTRACT } from './assets/science-entry';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { project, hash } from './geo';
 import type { CityEngine } from './engine';
-import { CIVIC_LANDMARK_IDS, CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
+import {
+  CIVIC_LANDMARK_IDS,
+  CIVIC_LANDMARK_SITES,
+  isCivicLandmarkId,
+} from './civic-landmark-sites';
 
 // All landmark meshes below are original parametric geometry. Dimensions and
 // coordinates come from primary architectural references and public map data.
@@ -224,8 +228,12 @@ export function createLandmarks(engine: CityEngine) {
       ),
     );
   for (const kind of CIVIC_LANDMARK_IDS) {
-    plans.push({ schema: 1, sourceRevision: 'vancouver-civic-sites-v1',
-      kind, placement: CIVIC_LANDMARK_SITES[kind].placement });
+    plans.push({
+      schema: 1,
+      sourceRevision: 'vancouver-civic-sites-v1',
+      kind,
+      placement: CIVIC_LANDMARK_SITES[kind].placement,
+    });
   }
   engine.data.landmarkGroundPlans = plans;
   // One immutable sample snapshot for initial medium and later Ultra. The pure
@@ -247,6 +255,9 @@ export function createLandmarks(engine: CityEngine) {
         engine,
         (detail) => createWorkerLandmark(detail, plan),
         plan,
+        isCivicLandmarkId(kind)
+          ? CIVIC_LANDMARK_SITES[kind].detailDistance
+          : undefined,
       ),
     );
   }

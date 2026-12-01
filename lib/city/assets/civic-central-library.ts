@@ -286,6 +286,109 @@ function promenade(mesh: CivicMeshBuilder, detail: boolean) {
   band(mesh, PROMENADE, inside, -2, 0.45, DARK_STONE);
 }
 
+// Four adjoining measured Vancouver roof parts (building 144133) make the
+// terraced retail wing at Robson and Hamilton. Their radial shop bays end
+// beside the taller curved screen; the Robson entrance plaza stays open.
+function robsonRetailWing(mesh: CivicMeshBuilder) {
+  const back: Point[] = [
+    [-61.7, 4.6],
+    [-58.1, 10],
+    [-53.5, 15.4],
+    [-48.3, 20.3],
+    [-42.7, 24.5],
+    [-36.5, 28.1],
+    [-30, 30.9],
+    [-26.3, 32.2],
+  ];
+  const highFront: Point[] = [
+    [-66.2, 8.5],
+    [-61.7, 13.7],
+    [-55.4, 20.3],
+    [-49, 25.8],
+    [-42.1, 30.7],
+    [-34.9, 34.8],
+    [-30.3, 38.0],
+  ];
+  const midFront: Point[] = [
+    [-65.1, 16.7],
+    [-61.9, 20.4],
+    [-56.9, 25],
+    [-52.1, 28.9],
+    [-42.3, 35.6],
+    [-37.6, 38.9],
+  ];
+  const shops = [
+    { back, front: highFront, top: 15.23 },
+    { back: highFront.slice(1, -1), front: midFront, top: 11.63 },
+    {
+      back: [midFront[1], midFront[2]],
+      front: [
+        [-66.8, 24.7],
+        [-62.1, 29.6],
+      ] as Point[],
+      top: 5.85,
+    },
+    {
+      back: [midFront[3], midFront[4]],
+      front: [
+        [-55.5, 33.7],
+        [-45.7, 40.5],
+      ] as Point[],
+      top: 6.19,
+    },
+  ];
+  for (const { back: rear, front, top } of shops) {
+    const footprint = [...rear, ...front.slice().reverse()];
+    prism(mesh, footprint, -2.7, top, STONE);
+    prism(mesh, footprint, top, top + 0.08, 0x858b83);
+    for (let i = 0; i < front.length - 1; i++) {
+      const a = front[i],
+        b = front[i + 1],
+        start = arcPoint(a, b, 0.09),
+        end = arcPoint(a, b, 0.91);
+      // Tall transom glazing just under each projecting roof. Full-height
+      // glazing on the two lowest storefronts faces the plaza.
+      const sill = top < 8 ? -0.65 : top - 3.2;
+      span(mesh, start, end, sill, top - 0.9 - sill, 0.28, GLASS);
+      span(mesh, a, b, top - 0.46, 0.48, 0.65, EDGE);
+      const pier = arcPoint(a, b, 0.48);
+      mesh.box(
+        0.3,
+        top - 0.8 - sill,
+        0.3,
+        METAL,
+        pier[0],
+        (top - 0.8 + sill) / 2,
+        pier[1],
+        -Math.atan2(b[1] - a[1], b[0] - a[0]),
+      );
+    }
+  }
+  // Tapered side walls at the shop partitions slope down from the upper
+  // walkway to the lower roof, visible in the southeast aerial view.
+  for (let i = 1; i < highFront.length - 1; i++) {
+    const inner = highFront[i],
+      outer = midFront[i - 1];
+    const dx = outer[0] - inner[0],
+      dz = outer[1] - inner[1],
+      depth = Math.hypot(dx, dz);
+    const cheek = new THREE.Shape();
+    cheek.moveTo(0, 11.6);
+    cheek.lineTo(depth, 11.6);
+    cheek.lineTo(depth, 12.25);
+    cheek.lineTo(0, 15.85);
+    cheek.closePath();
+    mesh.add(
+      new THREE.ExtrudeGeometry(cheek, { depth: 0.35, bevelEnabled: false }),
+      STONE,
+      inner[0],
+      0,
+      inner[1],
+      -Math.atan2(dz, dx),
+    );
+  }
+}
+
 const OFFICE_EDGE: Point[] = [
   [38.4, 37.4],
   [38.4, 26.7],
@@ -406,6 +509,7 @@ export function createCentralLibrary(detail: boolean): THREE.Group {
   arcade(mesh, 230.0, 309.5, 12, detail);
   arcade(mesh, -42.0, 44.0, 12, detail);
   promenade(mesh, detail);
+  robsonRetailWing(mesh);
   office(mesh);
   return mesh.finish('Vancouver Public Library · Central Branch');
 }
