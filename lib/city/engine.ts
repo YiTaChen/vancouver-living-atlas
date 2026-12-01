@@ -1631,11 +1631,14 @@ export class CityEngine {
       this.skyTrainTravel.setOverview(true);
     this.travelReturn?.invalidate(true);
     this.completeLocalMapTransition();
-    const distance =
-        v.distance *
-        (v.distance >= 7800
-          ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
-          : 1),
+    const minimumWidthDistance = v.framingWidth
+      ? v.framingWidth /
+        (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect)
+      : 0;
+    const overviewScale = v.distance >= 7800
+      ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
+      : 1;
+    const distance = Math.max(minimumWidthDistance, v.distance * overviewScale),
       [x, z] = project(v.coord),
       target = new THREE.Vector3(
         x,
@@ -2341,6 +2344,11 @@ export class CityEngine {
       'central-library': 43,
       'sun-tower': 84,
       'hotel-europe': 26,
+      'fairmont-hotel': 115,
+      'art-gallery': 36,
+      'holy-rosary': 69,
+      'butterfly': 182,
+      'qube': 73,
       convention: 38,
       harbour: 30,
       canada: 70,

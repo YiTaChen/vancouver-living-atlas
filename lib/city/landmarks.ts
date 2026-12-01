@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createGalleryApproachSurface } from './assets/civic-art-gallery';
 import { SECONDARY_LANDMARK_PLACEMENTS } from './assets/secondary-landmarks';
 import { VANCOUVER_HOUSE_CONTRACT } from './assets/vancouver-house';
 import { LandmarkDetail } from './landmark-detail';
@@ -230,7 +231,7 @@ export function createLandmarks(engine: CityEngine) {
   for (const kind of CIVIC_LANDMARK_IDS) {
     plans.push({
       schema: 1,
-      sourceRevision: 'vancouver-civic-sites-v1',
+      sourceRevision: 'vancouver-civic-sites-v2',
       kind,
       placement: CIVIC_LANDMARK_SITES[kind].placement,
     });
@@ -250,16 +251,19 @@ export function createLandmarks(engine: CityEngine) {
   ] as const;
   for (const kind of order) {
     const plan = plans.find((plan) => plan.kind === kind)!;
-    engine.landmarkDetails.push(
-      new LandmarkDetail(
-        engine,
-        (detail) => createWorkerLandmark(detail, plan),
-        plan,
-        isCivicLandmarkId(kind)
-          ? CIVIC_LANDMARK_SITES[kind].detailDistance
-          : undefined,
-      ),
+    const landmark = new LandmarkDetail(
+      engine,
+      (detail) => createWorkerLandmark(detail, plan),
+      plan,
+      isCivicLandmarkId(kind)
+        ? CIVIC_LANDMARK_SITES[kind].detailDistance
+        : undefined,
     );
+    if (kind === 'art-gallery') {
+      // The exterior stairs remain under the player's feet through LOD swaps.
+      landmark.holder.add(createGalleryApproachSurface());
+    }
+    engine.landmarkDetails.push(landmark);
   }
   // Burrard, Granville, and Cambie: bridge decks follow actual endpoints.
   b.collisionScope = true;

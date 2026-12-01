@@ -40,18 +40,47 @@ const expected = [
   },
   { id: 'sun-tower', structure: 'osm-structure-195', count: 3, height: 82 },
   { id: 'hotel-europe', structure: 'osm-structure-23', count: 4, height: 25 },
+  {
+    id: 'fairmont-hotel',
+    structure: 'osm-structure-44',
+    count: 10,
+    height: 111,
+  },
+  {
+    id: 'art-gallery',
+    structure: 'osm-structure-215',
+    count: 6,
+    height: 30.75,
+    extraParts: [160438],
+  },
+  {
+    id: 'holy-rosary',
+    structure: 'osm-structure-527',
+    count: 2,
+    height: 66,
+    extraParts: [161020, 161019, 161575],
+  },
+  { id: 'butterfly', structure: 'osm-structure-537', count: 1, height: 178.6 },
+  { id: 'qube', structure: 'osm-structure-212', count: 1, height: 70 },
 ];
 
-test('replace the 19 mapped parts of the three sites and keep both Europe Hotel Annex parts', () => {
+test('replace the 43 dedicated landmark and City parts and retain the adjoining buildings', () => {
   assert.deepEqual(
     [...CIVIC_LANDMARK_STRUCTURES].sort(),
     expected.map((s) => s.structure).sort(),
   );
-  for (const { id, structure, count } of expected) {
+  for (const { id, structure, count, extraParts = [] } of expected) {
     const parts = buildings.filter(
       (f) => f.properties.structureId === structure,
     );
     assert.equal(parts.length, count, id);
+    for (const partId of extraParts) {
+      const feature = buildings.find((f) => f.properties.id === partId);
+      assert.ok(
+        feature && replacedBuilding(feature.properties),
+        String(partId),
+      );
+    }
     assert.equal(CIVIC_LANDMARK_SITES[id].structure, structure);
     assert.ok(
       parts.every((f) => replacedBuilding(f.properties)),
@@ -65,6 +94,16 @@ test('replace the 19 mapped parts of the three sites and keep both Europe Hotel 
     replacedBuilding({ ...retail[0].properties, id: 999999 }),
     false,
   );
+  for (const neighbor of [161865, 160439]) {
+    const f = buildings.find((feature) => feature.properties.id === neighbor);
+    assert.ok(f && !replacedBuilding(f.properties));
+  }
+  assert.ok(
+    buildings.some(
+      (f) =>
+        f.properties.buildingId === 145583 && !replacedBuilding(f.properties),
+    ),
+  );
   const annex = buildings.filter(
     (f) => f.properties.name === 'Europe Hotel Annex',
   );
@@ -74,13 +113,14 @@ test('replace the 19 mapped parts of the three sites and keep both Europe Hotel 
 
 // Undo the placed model's rotation to compare both LODs with the independent
 // footprint survey, including the library's office end and the hotel's narrow tip.
-function surveyBounds(plan, structure) {
+function surveyBounds(plan, structure, extraParts) {
   const { lon, lat, yaw } = plan.placement;
   const [originX, originZ] = project([lon, lat]);
   const result = new THREE.Box2();
   for (const feature of buildings.filter(
     (f) =>
       f.properties.structureId === structure ||
+      extraParts.includes(f.properties.id) ||
       (plan.kind === 'central-library' &&
         libraryRetailIds.includes(f.properties.id)),
   )) {
@@ -143,7 +183,39 @@ function checkSilhouette(id, group) {
       hitDistance(group, [x, 12, 50], [0, 0, -1]);
     assert.ok(thickness(-18) > 2 && thickness(-18) < 6);
     assert.ok(thickness(18) > 12);
-  } else {
+  } else if (id === 'fairmont-hotel') {
+    const canopy = hitDistance(group, [0, 4.3, -38], [0, 0, 1]);
+    const arch = hitDistance(group, [0, 5.9, -38], [0, 0, 1]);
+    assert.ok(arch > canopy + 2);
+    assert.ok(hitDistance(group, [0, 115, 0], [0, -1, 0]) < 5);
+  } else if (id === 'holy-rosary') {
+    const tall = hitDistance(group, [3.75, 75, -19.09], [0, -1, 0]);
+    const short = hitDistance(group, [-8.05, 75, -21.38], [0, -1, 0]);
+    assert.ok(tall < 10 && short > 33 && short < 38);
+  } else if (id === 'art-gallery') {
+    assert.ok(
+      hitDistance(group, [35, 9, 0], [-1, 0, 0]) >
+        hitDistance(group, [35, 9, 2.38], [-1, 0, 0]) + 4,
+    );
+  } else if (id === 'butterfly') {
+    // In the architect’s roof plan the taller pair is diagonally opposite.
+    for (const [x, z, top] of [
+      [-4.34, -12.83, 178.6],
+      [9.8, 2.09, 175.5],
+      [6.57, 12.74, 178.6],
+      [-9.51, -3.17, 175.5],
+    ]) {
+      assert.ok(
+        Math.abs(190 - hitDistance(group, [x, 190, z], [0, -1, 0]) - top) < 0.2,
+      );
+    }
+  } else if (id === 'qube') {
+    // A person can see across the plaza around the actual core; an upper
+    // floor intersects that exact vertical line of sight.
+    assert.equal(hitDistance(group, [12, 2, -45], [0, 0, 1]), Infinity);
+    assert.ok(hitDistance(group, [12, 20, -45], [0, 0, 1]) < 30);
+    assert.ok(hitDistance(group, [0, 2, -45], [0, 0, 1]) > 38);
+  } else if (id === 'central-library') {
     // From the northwest end see through the open top loggia to the book block.
     const opening = hitDistance(group, [-70, 34.8, -5], [1, 0, 0]);
     const cornice = hitDistance(group, [-70, 39.1, -5], [1, 0, 0]);
@@ -152,7 +224,7 @@ function checkSilhouette(id, group) {
   }
 }
 
-for (const { id, structure, height } of expected) {
+for (const { id, structure, height, extraParts = [] } of expected) {
   test(
     id +
       ' survives worker transport with one untextured draw and keeps its surveyed silhouette in both LODs',
@@ -163,7 +235,7 @@ for (const { id, structure, height } of expected) {
         placement: CIVIC_LANDMARK_SITES[id].placement,
         sourceRevision: 'test-civic-site',
       };
-      const bounds = surveyBounds(plan, structure);
+      const bounds = surveyBounds(plan, structure, extraParts);
       const parts = buildings.filter(
         (f) => f.properties.structureId === structure,
       );
@@ -173,6 +245,16 @@ for (const { id, structure, height } of expected) {
         // the higher Beatty sidewalk and Pender's lower apron.
         assert.equal(surveyDatum, 7.55);
         assert.ok(Math.abs(plan.placement.baseY - 11.17) < 0.15);
+      } else if (id === 'qube') {
+        // City volume base is 14.93; the exposed entry on the game's terrain meets 19.89.
+        assert.equal(surveyDatum, 14.93);
+        assert.equal(plan.placement.baseY, 19.89);
+      } else if (
+        id === 'butterfly' ||
+        id === 'holy-rosary' ||
+        id === 'art-gallery'
+      ) {
+        assert.ok(Math.abs(plan.placement.baseY - surveyDatum) < 1);
       } else assert.equal(plan.placement.baseY, surveyDatum);
       let mediumTriangles = 0;
       for (const detailed of [false, true]) {
@@ -187,17 +269,24 @@ for (const { id, structure, height } of expected) {
           assert.equal(geometryDigest(decoded), checksum);
           assertPlacement(decoded, plan.placement);
           const box = assertFiniteGroup(decoded);
-          for (const [actual, mapped] of [
-            [box.min.x, bounds.min.x],
-            [box.max.x, bounds.max.x],
-            [box.min.z, bounds.min.y],
-            [box.max.z, bounds.max.y],
-          ]) {
-            assert.ok(
-              Math.abs(actual - mapped) < 1.8,
-              `${id} footprint: ${actual} vs ${mapped}`,
-            );
-          }
+          if (id === 'qube') {
+            assert.ok(Math.abs(bounds.getSize(new THREE.Vector2()).x - 11) < 1);
+            assert.ok(Math.abs(box.max.x - 33.528 / 2) < 0.5);
+            assert.ok(Math.abs(box.min.z + 33.528 / 2) < 0.5);
+          } else
+            for (const [actual, mapped] of [
+              [box.min.x, bounds.min.x],
+              [box.max.x, bounds.max.x + (id === 'art-gallery' ? 8.9 : 0)], // public Georgia stair
+
+              [box.min.z, bounds.min.y - (id === 'fairmont-hotel' ? 3.0 : 0)], // Georgia entry canopy
+
+              [box.max.z, bounds.max.y],
+            ]) {
+              assert.ok(
+                Math.abs(actual - mapped) < 1.8,
+                `${id} footprint: ${actual} vs ${mapped}`,
+              );
+            }
           assert.ok(Math.abs(box.max.y - height) < 1, `${id} roof height`);
           const meshes = [];
           decoded.traverse((obj) => {
@@ -291,5 +380,41 @@ test('Ultra requests civic detail inside each street-scale range and retains it 
       lod.disposePending();
       disposeGroup(lod.holder);
     }
+  }
+});
+
+test('both gallery stair approaches follow their visible treads and exclude the walls and roof', async () => {
+  const { createArtGallery, createGalleryApproachSurface } = await import(
+    cityModule('assets/civic-art-gallery')
+  );
+  const { GroundSurfaceIndex, walkableGroundMeshes } = await import(
+    cityModule('ground-surface')
+  );
+  const proxy = createGalleryApproachSurface();
+  const building = createArtGallery(false);
+  const index = new GroundSurfaceIndex(walkableGroundMeshes(proxy));
+  try {
+    assert.equal(proxy.visible, false);
+    for (const [z, steps] of [
+      [0, [29.9, 26, 24, 23, 22.2]],
+      [3, [-29.0, -26, -24, -22, -21]],
+    ]) {
+      let last = -Infinity;
+      for (const x of steps) {
+        const floor = index.sample(x, z, 2);
+        assert.ok(Number.isFinite(floor) && floor > last);
+        assert.ok(
+          Math.abs(
+            hitDistance(building, [x, floor + 0.1, z], [0, -1, 0]) - 0.1,
+          ) < 0.003,
+        );
+        last = floor;
+      }
+    }
+    assert.equal(index.sample(0, 0, 2), undefined);
+  } finally {
+    disposeGroup(building);
+    proxy.geometry.dispose();
+    proxy.material.dispose();
   }
 });

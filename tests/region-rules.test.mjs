@@ -47,10 +47,19 @@ const civicReplacements = [
   '161758',
   '161759',
   '161760',
+  '161020',
+  '161019',
+  '161575',
+  '160438',
   ...[
     [23, 4],
     [193, 8],
     [195, 3],
+    [44, 10],
+    [215, 6],
+    [527, 2],
+    [537, 1],
+    [212, 1],
   ].flatMap(([id, parts]) =>
     Array.from(
       { length: parts },
@@ -58,10 +67,14 @@ const civicReplacements = [
     ),
   ),
 ];
-// Of the four source structures now rendered by civic models, Hotel Europe
-// alone was eligible for the heritage facade. No streetfront/paving IDs changed.
+// Hotel Europe was the only entire heritage-brick structure replaced. Three
+// parts of Holy Rosary shared the adjacent rectory’s generic facade and storefront.
 const currentHeritageIds = baseline.facade.structureIds.filter(
   (key) => key !== 'osm-structure-23',
+);
+const cathedralStorefrontIds = ['161019', '161020', '161575'];
+const currentFrontPartIds = baseline.streetfront.partIds.filter(
+  (id) => !cathedralStorefrontIds.includes(id.split('#')[0]),
 );
 const legacy = {
   heritageFacade: legacyFacade,
@@ -114,10 +127,23 @@ test('source fingerprints and the exact civic exceptions to the legacy inventory
     ...baseline,
     facade: {
       ...baseline.facade,
-      evaluatedStructures: baseline.facade.evaluatedStructures - 4,
+      evaluatedStructures: baseline.facade.evaluatedStructures - 9,
       matchedStructures: baseline.facade.matchedStructures - 1,
-      matchedPolygonParts: baseline.facade.matchedPolygonParts - 4,
+      matchedPolygonParts: baseline.facade.matchedPolygonParts - 7,
       structureIds: currentHeritageIds,
+      heightExcludedInsideEnvelope:
+        baseline.facade.heightExcludedInsideEnvelope.filter(
+          (id) => id !== 'osm-structure-527',
+        ),
+    },
+    streetfront: {
+      ...baseline.streetfront,
+      matchedCandidatePolygonParts:
+        baseline.streetfront.matchedCandidatePolygonParts - 3,
+      partIds: currentFrontPartIds,
+      upstreamSourceIds: baseline.streetfront.upstreamSourceIds.filter(
+        (id) => !cathedralStorefrontIds.includes(id),
+      ),
     },
   });
 });
@@ -153,7 +179,7 @@ test('every source structure and candidate polygon retains its legacy selection 
   );
   assert.deepEqual(
     selected.map((s) => s.partId),
-    baseline.streetfront.partIds,
+    currentFrontPartIds,
   );
   assert.equal(
     JSON.stringify(data),

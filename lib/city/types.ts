@@ -65,6 +65,8 @@ export interface Viewpoint {
   targetHeight?: number;
   /** Smaller sites show their map label once the user zooms into the neighbourhood. */
   labelRange?: number;
+  /** Minimum visible width in metres at the target when framing a narrow screen. */
+  framingWidth?: number;
   azimuth: number;
   elevation: number;
   description: string;
@@ -186,6 +188,78 @@ export const VIEWS: Viewpoint[] = [
     elevation: 0.51,
     tag: '地標',
     description: '從 Robson Street 廣場望向環抱閱覽空間的弧形柱廊。',
+  },
+  {
+    id: 'fairmont-hotel',
+    name: 'Fairmont Hotel Vancouver',
+    zh: '費爾蒙溫哥華飯店',
+    coord: [-123.1209972, 49.283815],
+    distance: 207,
+    framingWidth: 60,
+    targetHeight: 54,
+    labelRange: 1104,
+    azimuth: 3.043,
+    elevation: 0.7,
+    tag: '地標',
+    description: '從西喬治亞街抬頭，可以看見逐層退縮的石砌側翼和陡峭的銅屋頂。',
+  },
+  {
+    id: 'art-gallery',
+    name: 'Vancouver Art Gallery',
+    zh: '溫哥華美術館',
+    coord: [-123.1204275, 49.2829196],
+    distance: 145,
+    framingWidth: 70,
+    targetHeight: 12,
+    labelRange: 840,
+    azimuth: 1.88,
+    elevation: 0.55,
+    tag: '地標',
+    description: '站在西喬治亞街廣場，可正面看見舊省法院的大石柱與中央圓頂。',
+  },
+  {
+    id: 'holy-rosary',
+    name: 'Holy Rosary Cathedral',
+    zh: '聖玫瑰主教座堂',
+    coord: [-123.114551, 49.281919],
+    distance: 132,
+    framingWidth: 39,
+    targetHeight: 34,
+    labelRange: 696,
+    azimuth: 2.48,
+    elevation: 0.49,
+    tag: '地標',
+    description: '沿 Dunsmuir 街可看見高低不同的雙塔與尖拱石門。',
+  },
+  {
+    id: 'butterfly',
+    name: 'The Butterfly',
+    zh: 'The Butterfly 蝴蝶大樓',
+    coord: [-123.12656, 49.28185],
+    distance: 260,
+    framingWidth: 42,
+    targetHeight: 94,
+    labelRange: 1368,
+    azimuth: 0.464,
+    elevation: 0.56,
+    tag: '地標',
+    description:
+      '從 Nelson 街抬頭看，第一浸信會教堂旁的白色波浪牆板包覆著內縮的藍色玻璃。',
+  },
+  {
+    id: 'qube',
+    name: 'The Qube',
+    zh: 'The Qube 懸吊大樓',
+    coord: [-123.12750575, 49.28900415],
+    distance: 148,
+    framingWidth: 37,
+    targetHeight: 33,
+    labelRange: 738,
+    azimuth: 3.006,
+    elevation: 0.64,
+    tag: '地標',
+    description:
+      '從西喬治亞街看向廣場，可見十二層玻璃樓體懸在中央混凝土核心外側。',
   },
   {
     id: 'sun-tower',

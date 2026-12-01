@@ -32,7 +32,19 @@ import { createCentralLibrary } from './assets/civic-central-library';
 import { createSunTower } from './assets/civic-sun-tower';
 import { createHotelEurope } from './assets/civic-hotel-europe';
 
+import { createFairmontHotel } from './assets/civic-fairmont-hotel';
+import { createArtGallery } from './assets/civic-art-gallery';
+import { createHolyRosary } from './assets/civic-holy-rosary';
+import { createButterfly } from './assets/civic-butterfly';
+import { createQube } from './assets/civic-qube';
+
 const civicFactories = {
+  'fairmont-hotel': createFairmontHotel,
+  'art-gallery': createArtGallery,
+  'holy-rosary': createHolyRosary,
+  butterfly: createButterfly,
+  qube: createQube,
+
   'central-library': createCentralLibrary,
   'sun-tower': createSunTower,
   'hotel-europe': createHotelEurope,

@@ -2,6 +2,18 @@
 
 Prepared 2026-09-04 for the Vancouver browser reconstruction. No third-party city model, finished visualization, Google map tile or imagery is embedded. Assets derive from open vector records. Original project code is now offered under the noncommercial research and attribution terms in [LICENSE](LICENSE); prior MIT grants remain valid. Source geographic records retain the licenses below.
 
+## Five downtown landmark exteriors
+
+These original models use the reconciled building records for placement. Street thresholds follow the walkable game terrain where it differs from the recorded volume base. Window divisions, small carvings and colours are approximations. Photographic references are linked here.
+
+| Site | Architectural references and survey reconciliation |
+|---|---|
+| Fairmont Hotel Vancouver, 900 West Georgia (OSM structure 44) | Ten mapped parts establish the stepped massing. The central copper roof, dormers and Georgia canopy follow [the operator’s exterior photograph](https://www.fairmont-hotel-vancouver.com/content/uploads/2023/05/Fairmont-Hotel-Vancouver-Exterior-Daytime.jpg), [heritage street photograph](https://www.heritagesitefinder.ca/location/900-w-georgia-st-vancouver-bc) and [City-hosted site drawings](https://rezoning.vancouver.ca/applications/900-w-georgia-st/applicant-boards.pdf). |
+| Vancouver Art Gallery, former provincial courthouse (OSM structure 215) | The two wings and dome drum occupy six mapped parts. City part 160438 is the enclosed link to the annex. The dome rises above the mapped drum. The Georgia and Robson exterior stairs extend beyond the body outlines. [Parks Canada architectural record](https://www.pc.gc.ca/apps/dfhd/page_nhs_eng.aspx?id=85) |
+| Holy Rosary Cathedral, Dunsmuir and Richards (OSM structure 527) | The cathedral’s description specifies the principal spire and transept dimensions. City parts 161019, 161020 and 161575 cover the aisles and shorter tower. The adjacent rectory keeps its own source parts. [Cathedral architectural description](https://www.holyrosarycathedral.org/architecture-cathedral/) · [Vancouver Heritage Foundation street photograph](https://www.heritagesitefinder.ca/location/646-richards-st-vancouver-bc) |
+| The Butterfly, Nelson Street (OSM structure 537) | The scalloped precast panels, glazed recesses and diagonally opposite roof crowns follow [Revery Architecture’s project photographs](https://reveryarchitecture.com/projects/butterfly/) and [the design team’s published floor plans and elevations](https://www.archdaily.com/1036886/the-butterfly-plus-first-baptist-church-complex-revery-architecture). The neighbouring First Baptist Church is a separate building. |
+| The Qube, 1333 West Georgia (OSM structure 212) | The mapped footprint covers the concrete core only. The structural engineer specifies a 36-foot core and suspended floors 110 feet square. The plaza beneath the 12-storey glass body is open around the core. [Original structural paper](https://www.e-periodica.ch/cntmng?pid=bse-cr-001%3A1972%3A9%3A225) · [Engineering photographs of the roof and plaza, page 21](https://www.seabc.ca/wordpress/files/notable_structures/Vancouver_Notable_Structures_IABSE_SEABC_2017.pdf#page=21) |
+
 ## Library Square, Sun Tower and Hotel Europe
 
 The following original exterior models occupy the reconciled structures in `public/data/buildings.geojson`. Their source polygons still serve street placement and navigation. Window spacing, small ornaments and colours are approximate.
