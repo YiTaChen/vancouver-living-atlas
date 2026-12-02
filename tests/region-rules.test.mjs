@@ -51,6 +51,9 @@ const civicReplacements = [
   '161019',
   '161575',
   '160438',
+  // Vanier Park museum wing and the Pacific Central headhouse, excluding trackside sheds.
+  '150082',
+  '168256', '168258', '168107', '168255', '168106', '168257', '170427',
   ...[
     [23, 4],
     [193, 8],
@@ -60,6 +63,10 @@ const civicReplacements = [
     [527, 2],
     [537, 1],
     [212, 1],
+    [361, 2], // Sylvia Hotel
+    [189, 2], // historic Hotel Georgia, separate from the residential tower
+    [226, 3], // Dominion Building
+    [433, 1], [434, 2], [435, 2], // museum and space centre
   ].flatMap(([id, parts]) =>
     Array.from(
       { length: parts },
@@ -127,13 +134,13 @@ test('source fingerprints and the exact civic exceptions to the legacy inventory
     ...baseline,
     facade: {
       ...baseline.facade,
-      evaluatedStructures: baseline.facade.evaluatedStructures - 9,
+      evaluatedStructures: baseline.facade.evaluatedStructures - 16,
       matchedStructures: baseline.facade.matchedStructures - 1,
       matchedPolygonParts: baseline.facade.matchedPolygonParts - 7,
       structureIds: currentHeritageIds,
       heightExcludedInsideEnvelope:
         baseline.facade.heightExcludedInsideEnvelope.filter(
-          (id) => id !== 'osm-structure-527',
+          (id) => id !== 'osm-structure-527' && id !== 'osm-structure-226',
         ),
     },
     streetfront: {
