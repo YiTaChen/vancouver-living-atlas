@@ -83,6 +83,10 @@ test('Reviewed Waterfront split changes only exact merged-mesh metadata and reta
  assert.deepEqual(restored,baseline,'all other stored geometry, navigation and source receipts stay exact');
  const changed=structuredClone(baseline);changed.interiors.find(s=>s.id==='waterfront').geometry.triangles++;
  assert.throws(()=>reviewedWaterfrontConsumerFixture(changed,source));
+ for(const delta of ["if (typeof museum === 'number') return museum;", "return mode === 'walk' && museum !== null;"]) {
+   assert.ok(source.includes(delta));
+   assert.throws(()=>reviewedWaterfrontConsumerFixture(baseline,source.replace(delta, 'return undefined;')),/Protected pre-seating source drift/);
+ }
  assert.throws(()=>reviewedWaterfrontConsumerFixture(baseline,source+'\n// unreviewed\n'),/Protected pre-seating source drift/);
 });
 

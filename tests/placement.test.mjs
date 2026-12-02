@@ -1609,3 +1609,74 @@ test('touch throttle drives and sails through the existing vehicle physics', () 
   assert(!nav.classicCar.visible);
   nav.destroy();
 });
+
+test('screen picks on each museum footbridge use the visible deck, while the reflected pool rejects a drop', async () => {
+  const { PublicInteriors } = await import(cityModule('interiors'));
+  const { StreetNavigation } = await import(cityModule('navigation'));
+  const { CIVIC_LANDMARK_SITES } = await import(
+    cityModule('civic-landmark-sites')
+  );
+  const { MUSEUM_FORECOURT: court } = await import(
+    cityModule('museum-forecourt')
+  );
+  const { createMuseumOfVancouver } = await import(
+    cityModule('assets/civic-museum-of-vancouver')
+  );
+  const { e, placement } = fixture(),
+    site = CIVIC_LANDMARK_SITES['museum-of-vancouver'].placement;
+  const [cx, cz] = geo.project([site.lon, site.lat]);
+  e.settings.buildings = true;
+  e.terrain.position.set(cx, 8, cz);
+  e.terrain.updateMatrixWorld(true);
+  e.elevation = () => 8;
+  e.onLand = () => true;
+  e.interiors = Object.assign(Object.create(PublicInteriors.prototype), {
+    e,
+    sites: [],
+    waterfrontAuthority: null,
+  });
+  const nav = Object.assign(Object.create(StreetNavigation.prototype), {
+    e,
+    mode: 'walk',
+    collisions: new Map(),
+  });
+  e.navigation.clearGround = (x, z, mode) => nav.clearGround(x, z, mode);
+  const model = createMuseumOfVancouver(false);
+  model.position.set(cx, site.baseY, cz);
+  e.landmarks.add(model);
+  model.updateMatrixWorld(true);
+  const p = (r, a, y) =>
+    new THREE.Vector3(
+      cx + r * Math.cos(a),
+      site.baseY + y,
+      cz + r * Math.sin(a),
+    );
+  try {
+    placement.begin('walk');
+    const aim = (r, a, y) => {
+      const to = p(r, a, y);
+      e.controls.target.copy(to);
+      e.camera.up.set(0, 1, 0);
+      e.camera.position.copy(p(46, a, 13));
+      e.controls.update();
+      placement.aimCentre();
+      return { result: placement.preview.result, to };
+    };
+    for (const { angle } of court.bridges) {
+      const { result, to } = aim(22, angle, court.deckY);
+      assert.equal(result.valid, true);
+      assert.ok(
+        Math.hypot(result.point.x - to.x, result.point.z - to.z) < 0.001,
+        'selected precise deck instead of lower terrain beyond',
+      );
+      assert.ok(Math.abs(result.point.y - (to.y + 1.25)) < 0.001);
+    }
+    assert.equal(aim(22, 1.67, court.lobbyFloor - 0.03).result.valid, false);
+  } finally {
+    placement.destroy();
+    model.traverse((o) => {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    });
+  }
+});

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { museumForecourtFoot } from './museum-forecourt';
 import { SKY_WALK, SEABUS_TERMINAL, corridorQuad } from './seabus-layout';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { project, inPolygon } from './geo';
@@ -1309,6 +1310,8 @@ export class PublicInteriors {
     return null;
   }
   height(x: number, z: number) {
+    const museum = this.e.settings?.buildings !== false ? museumForecourtFoot(x, z) : undefined;
+    if (typeof museum === 'number') return museum;
     const authored = this.authoredWaterfrontFloor(x, z);
     if (authored) return authored.y;
     const hit = this.siteAt(x, z);
@@ -1317,6 +1320,8 @@ export class PublicInteriors {
       : undefined;
   }
   clear(x: number, z: number, mode: string): boolean | undefined {
+    const museum = this.e.settings?.buildings !== false ? museumForecourtFoot(x, z) : undefined;
+    if (museum !== undefined) return mode === 'walk' && museum !== null;
     const continuation = this.waterfrontAuthority?.continuation,
       owner = this.waterfrontOwner();
     if (continuation && owner) {

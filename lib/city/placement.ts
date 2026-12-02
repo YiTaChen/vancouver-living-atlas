@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { lines, project, unproject } from './geo';
 import { walkableGroundMeshes } from './ground-surface';
+import { museumForecourtPickPositions } from './museum-forecourt';
 import { firstVisibleObstacleHit } from './visible-obstacles';
 import {
   resolvePlacement,
@@ -28,6 +29,7 @@ export class MapPlacement {
   onCancel: () => void = () => {};
   raycaster = new THREE.Raycaster();
   bridgeMesh: THREE.Mesh;
+  museumForecourt: THREE.Mesh;
   bridgeOwners: RoadSegment[] = [];
   groundMeshes: THREE.Mesh[];
   ring: THREE.Mesh;
@@ -47,6 +49,10 @@ export class MapPlacement {
   savedDamping = true;
   constructor(public e: CityEngine) {
     this.groundMeshes = walkableGroundMeshes(e.scene);
+    const deck = new THREE.BufferGeometry();
+    deck.setAttribute('position', new THREE.Float32BufferAttribute(museumForecourtPickPositions(), 3));
+    this.museumForecourt = new THREE.Mesh(deck);
+    this.museumForecourt.updateMatrixWorld(true);
     // The city terrain is excavated under the library. Keep its original small
     // plaza patch available for map picking, including when the building is shown.
     if (e.libraryGroundCover) this.groundMeshes.push(e.libraryGroundCover);
@@ -263,6 +269,7 @@ export class MapPlacement {
     const hits = this.raycaster.intersectObjects(
       [
         ...this.groundMeshes,
+        ...(this.mode === 'walk' && this.e.settings.buildings !== false ? [this.museumForecourt] : []),
         this.bridgeMesh,
         this.e.water,
         ...(this.e.data.waterMeshes || []),
@@ -413,6 +420,8 @@ export class MapPlacement {
     window.removeEventListener('pointercancel', this.pointerCancel);
     window.removeEventListener('blur', this.pointerCancel);
     this.e.controls.removeEventListener('change', this.queue);
+    this.museumForecourt.geometry.dispose();
+    (this.museumForecourt.material as THREE.Material).dispose();
     this.bridgeMesh.geometry.dispose();
     (this.bridgeMesh.material as THREE.Material).dispose();
     this.ring.removeFromParent();

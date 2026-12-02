@@ -20,6 +20,18 @@ The street-level promenade opens onto Level 2. The separate lower-level meeting 
 
 The visit uses original geometry. Storey spacing, furniture counts, room partitions and circulation lengths are approximations for the browser. The lower-level children's wing is shown closed as in the cited directory, with children's materials on Level 2 during the [Children's Library renewal](https://www.vpl.ca/kids/renewal).
 
+## West End hotels, Victory Square, Vanier Park and Pacific Central
+
+| Exterior | Survey and photographic references |
+|---|---|
+| The Sylvia Hotel, 1154 Gilford Street | The two parts of OSM structure 361 define the brick block and rooftop service room. The Gilford façade follows the vine growth, contrasting window surrounds and blue arched entrance canopy in the [hotel’s photographs](https://sylviahotel.com/gallery/) and [history](https://sylviahotel.com/history/). |
+| Rosewood Hotel Georgia, 801 West Georgia Street | The L-shaped historic hotel and its upper setback use OSM structure 189. The neighbouring glass residential tower is separate structure 201. The tall ballroom bays, beige brick, stone courses, balustrade and street marquees follow the [Canadian Register of Historic Places](https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=11158) and [Vancouver Heritage Foundation street photography](https://www.heritagesitefinder.ca/location/801-w-georgia-st-vancouver-bc). |
+| Dominion Building, 207 West Hastings Street | The three parts of OSM structure 226 define the lower footprint, upper floors and roof structure. The splayed corner, terra-cotta trim, red brick and mansard facing Victory Square follow the [City’s heritage statement](https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=8684) and [the owner’s then-and-now photographs](https://alliedreit.com/block-article/back-to-the-future/). |
+| Museum of Vancouver and H.R. MacMillan Space Centre, 1100 Chestnut Street | Structures 433–435 and City part 150082 define the public building and low wings. Its flared dome, derived from a woven basket hat, follows [the museum’s architectural history](https://museumofvancouver.ca/history). The two footbridges meet graded paths on the south forecourt, beyond the building polygons; the pool and George Norris’s *The Crab* are referenced to the [City’s public art registry](https://covapp.vancouver.ca/PublicArtRegistry/ArtworkDetail.aspx?ArtworkId=108). |
+| Pacific Central Station, 1150 Station Street | Seven City parts of building 134523 define the passenger headhouse. The trackside structures 166989, 168112 and 168262 retain their survey geometry. The west pediment, monumental arched window, entrance canopy and roof sign follow the [national heritage railway station record](https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=4527) and [the restoration architects’ photographs](https://www.gotad.ca/en/projects/via-rail-pacific-central-station/). |
+
+Landmark meshes and façade details are original geometry. Photographs inform the design and are not shipped as textures. Small ornaments, vegetation and letterforms are simplified for street-scale rendering.
+
 ## Library Square, Sun Tower and Hotel Europe
 
 The following original exterior models occupy the reconciled structures in `public/data/buildings.geojson`. Their source polygons still serve street placement and navigation. Window spacing, small ornaments and colours are approximate.

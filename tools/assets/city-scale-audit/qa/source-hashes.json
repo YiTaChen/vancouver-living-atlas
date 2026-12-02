@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inputFingerprint": "12e8825215c2a937347b6bc23d7b552ed1bf51d60c2001be00891a6a0b2c2cb7",
+  "inputFingerprint": "e09d2c10a3fc2e98031f7238b793f33581fca16f787b2b3f8d99673626267fb9",
   "files": [
     {
       "file": "AI_AGENT_POLICY.md",
@@ -9,8 +9,8 @@
     },
     {
       "file": "DATA_SOURCES.md",
-      "bytes": 35147,
-      "sha256": "8db65bfff20b9309f37192ab3ab6b3436591e1ea2c7302beded4fefeeec31ac6"
+      "bytes": 37881,
+      "sha256": "7bc94c679d90f3dd0b1cb2856c6bf0505a896589cfeda631686aecdc2126a393"
     },
     {
       "file": "LICENSE",

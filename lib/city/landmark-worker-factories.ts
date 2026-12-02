@@ -38,7 +38,18 @@ import { createHolyRosary } from './assets/civic-holy-rosary';
 import { createButterfly } from './assets/civic-butterfly';
 import { createQube } from './assets/civic-qube';
 
+import { createSylviaHotel } from './assets/civic-sylvia-hotel';
+import { createHotelGeorgia } from './assets/civic-hotel-georgia';
+import { createDominionBuilding } from './assets/civic-dominion-building';
+import { createMuseumOfVancouver } from './assets/civic-museum-of-vancouver';
+import { createPacificCentral } from './assets/civic-pacific-central';
+
 const civicFactories = {
+  'sylvia-hotel': createSylviaHotel,
+  'hotel-georgia': createHotelGeorgia,
+  'dominion-building': createDominionBuilding,
+  'museum-of-vancouver': createMuseumOfVancouver,
+  'pacific-central': createPacificCentral,
   'fairmont-hotel': createFairmontHotel,
   'art-gallery': createArtGallery,
   'holy-rosary': createHolyRosary,

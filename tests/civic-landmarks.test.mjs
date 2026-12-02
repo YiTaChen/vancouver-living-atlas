@@ -34,44 +34,97 @@ const libraryRetailIds = [157726, 161758, 161759, 161760];
 const expected = [
   {
     id: 'central-library',
-    structure: 'osm-structure-193',
+    structures: ['osm-structure-193'],
     count: 8,
     height: 86,
   },
-  { id: 'sun-tower', structure: 'osm-structure-195', count: 3, height: 82 },
-  { id: 'hotel-europe', structure: 'osm-structure-23', count: 4, height: 25 },
+  { id: 'sun-tower', structures: ['osm-structure-195'], count: 3, height: 82 },
+  {
+    id: 'hotel-europe',
+    structures: ['osm-structure-23'],
+    count: 4,
+    height: 25,
+  },
   {
     id: 'fairmont-hotel',
-    structure: 'osm-structure-44',
+    structures: ['osm-structure-44'],
     count: 10,
     height: 111,
+    projections: { minZ: -3.0 }, // entry canopy
   },
   {
     id: 'art-gallery',
-    structure: 'osm-structure-215',
+    structures: ['osm-structure-215'],
     count: 6,
     height: 30.75,
+    projections: { maxX: 8.9 }, // West Georgia public steps
     extraParts: [160438],
   },
   {
     id: 'holy-rosary',
-    structure: 'osm-structure-527',
+    structures: ['osm-structure-527'],
     count: 2,
     height: 66,
     extraParts: [161020, 161019, 161575],
   },
-  { id: 'butterfly', structure: 'osm-structure-537', count: 1, height: 178.6 },
-  { id: 'qube', structure: 'osm-structure-212', count: 1, height: 70 },
+  {
+    id: 'butterfly',
+    structures: ['osm-structure-537'],
+    count: 1,
+    height: 178.6,
+  },
+  { id: 'qube', structures: ['osm-structure-212'], count: 1, height: 70 },
+  {
+    id: 'sylvia-hotel',
+    structures: ['osm-structure-361'],
+    count: 2,
+    height: 31,
+    streetDatum: 6.9,
+    projections: { minZ: -2.38 },
+  },
+  {
+    id: 'hotel-georgia',
+    structures: ['osm-structure-189'],
+    count: 2,
+    height: 52,
+    streetDatum: 29.3,
+    projections: { minX: -3.1, maxZ: 2.75 },
+  },
+  {
+    id: 'dominion-building',
+    structures: ['osm-structure-226'],
+    count: 3,
+    height: 48,
+    streetDatum: 13.9,
+  },
+  {
+    id: 'museum-of-vancouver',
+    structures: ['osm-structure-435', 'osm-structure-434', 'osm-structure-433'],
+    count: 5,
+    height: 25.16,
+    streetDatum: 8.5,
+    extraParts: [150082],
+    projections: { maxZ: 5.9 }, // graded public apron beyond the building walls
+  },
+  {
+    id: 'pacific-central',
+    structures: [],
+    count: 0,
+    height: 23.51,
+    streetDatum: 4.8,
+    projections: { minX: -5.2 },
+    extraParts: [168256, 168258, 168107, 168255, 168106, 168257, 170427],
+  },
 ];
 
-test('replace the 43 dedicated landmark and City parts and retain the adjoining buildings', () => {
+test('replace only the surveyed landmark parts and retain adjoining buildings and station sheds', () => {
   assert.deepEqual(
     [...CIVIC_LANDMARK_STRUCTURES].sort(),
-    expected.map((s) => s.structure).sort(),
+    expected.flatMap((s) => s.structures).sort(),
   );
-  for (const { id, structure, count, extraParts = [] } of expected) {
-    const parts = buildings.filter(
-      (f) => f.properties.structureId === structure,
+  for (const { id, structures, count, extraParts = [] } of expected) {
+    const parts = buildings.filter((f) =>
+      structures.includes(f.properties.structureId),
     );
     assert.equal(parts.length, count, id);
     for (const partId of extraParts) {
@@ -81,7 +134,7 @@ test('replace the 43 dedicated landmark and City parts and retain the adjoining 
         String(partId),
       );
     }
-    assert.equal(CIVIC_LANDMARK_SITES[id].structure, structure);
+    assert.deepEqual(CIVIC_LANDMARK_SITES[id].structures, structures);
     assert.ok(
       parts.every((f) => replacedBuilding(f.properties)),
       id,
@@ -94,7 +147,14 @@ test('replace the 43 dedicated landmark and City parts and retain the adjoining 
     replacedBuilding({ ...retail[0].properties, id: 999999 }),
     false,
   );
-  for (const neighbor of [161865, 160439]) {
+  for (const neighbor of [
+    161865,
+    160439,
+    166989,
+    168112,
+    168262,
+    'osm-structure-201-0',
+  ]) {
     const f = buildings.find((feature) => feature.properties.id === neighbor);
     assert.ok(f && !replacedBuilding(f.properties));
   }
@@ -113,13 +173,13 @@ test('replace the 43 dedicated landmark and City parts and retain the adjoining 
 
 // Undo the placed model's rotation to compare both LODs with the independent
 // footprint survey, including the library's office end and the hotel's narrow tip.
-function surveyBounds(plan, structure, extraParts) {
+function surveyBounds(plan, structures, extraParts) {
   const { lon, lat, yaw } = plan.placement;
   const [originX, originZ] = project([lon, lat]);
   const result = new THREE.Box2();
   for (const feature of buildings.filter(
     (f) =>
-      f.properties.structureId === structure ||
+      structures.includes(f.properties.structureId) ||
       extraParts.includes(f.properties.id) ||
       (plan.kind === 'central-library' &&
         libraryRetailIds.includes(f.properties.id)),
@@ -215,6 +275,37 @@ function checkSilhouette(id, group) {
     assert.equal(hitDistance(group, [12, 2, -45], [0, 0, 1]), Infinity);
     assert.ok(hitDistance(group, [12, 20, -45], [0, 0, 1]) < 30);
     assert.ok(hitDistance(group, [0, 2, -45], [0, 0, 1]) > 38);
+  } else if (id === 'sylvia-hotel') {
+    const canopy = (x) => hitDistance(group, [x, 8, -10.8], [0, -1, 0]);
+    assert.ok(
+      canopy(0.74) < 5 && canopy(4.8) > 6,
+      'curved canopy over the Gilford Street door',
+    );
+  } else if (id === 'hotel-georgia') {
+    const roof = (z) => hitDistance(group, [12, 60, z], [0, -1, 0]);
+    assert.ok(
+      roof(3) < 10 && roof(-15) > 55,
+      'L-shaped historic wing leaves the courtyard open',
+    );
+  } else if (id === 'museum-of-vancouver') {
+    const top = (radius) =>
+      40 - hitDistance(group, [radius, 40, 0], [0, -1, 0]);
+    assert.ok(
+      top(0) > 24 && top(18) < 18 && top(18) > 14,
+      'flared planetarium roof',
+    );
+  } else if (id === 'pacific-central') {
+    const front = (y) => hitDistance(group, [-35, y, 0], [1, 0, 0]);
+    assert.ok(
+      front(12) - front(3.83) > 5,
+      'recessed arch behind a projecting entrance canopy',
+    );
+  } else if (id === 'dominion-building') {
+    const streetFace = (y) => hitDistance(group, [5.4, y, 50], [0, 0, -1]);
+    assert.ok(
+      streetFace(44.3) - streetFace(25) > 2.5,
+      'receding mansard at the splayed corner',
+    );
   } else if (id === 'central-library') {
     // From the northwest end see through the open top loggia to the book block.
     const opening = hitDistance(group, [-70, 34.8, -5], [1, 0, 0]);
@@ -224,7 +315,14 @@ function checkSilhouette(id, group) {
   }
 }
 
-for (const { id, structure, height, extraParts = [] } of expected) {
+for (const {
+  id,
+  structures,
+  height,
+  streetDatum,
+  projections = {},
+  extraParts = [],
+} of expected) {
   test(
     id +
       ' survives worker transport with one untextured draw and keeps its surveyed silhouette in both LODs',
@@ -235,12 +333,18 @@ for (const { id, structure, height, extraParts = [] } of expected) {
         placement: CIVIC_LANDMARK_SITES[id].placement,
         sourceRevision: 'test-civic-site',
       };
-      const bounds = surveyBounds(plan, structure, extraParts);
-      const parts = buildings.filter(
-        (f) => f.properties.structureId === structure,
+      const bounds = surveyBounds(plan, structures, extraParts);
+      const parts = buildings.filter((f) =>
+        structures.includes(f.properties.structureId),
       );
       const surveyDatum = Math.min(...parts.map((f) => f.properties.base));
-      if (id === 'sun-tower') {
+      if (streetDatum !== undefined) {
+        assert.equal(
+          plan.placement.baseY,
+          streetDatum,
+          'exterior placement in the shipped city',
+        );
+      } else if (id === 'sun-tower') {
         // Height at the corner threshold in the shipped Walk surface, between
         // the higher Beatty sidewalk and Pender's lower apron.
         assert.equal(surveyDatum, 7.55);
@@ -275,12 +379,11 @@ for (const { id, structure, height, extraParts = [] } of expected) {
             assert.ok(Math.abs(box.min.z + 33.528 / 2) < 0.5);
           } else
             for (const [actual, mapped] of [
-              [box.min.x, bounds.min.x],
-              [box.max.x, bounds.max.x + (id === 'art-gallery' ? 8.9 : 0)], // public Georgia stair
-
-              [box.min.z, bounds.min.y - (id === 'fairmont-hotel' ? 3.0 : 0)], // Georgia entry canopy
-
-              [box.max.z, bounds.max.y],
+              // Public entry canopies and stairs project beyond surveyed wall lines.
+              [box.min.x, bounds.min.x + (projections.minX ?? 0)],
+              [box.max.x, bounds.max.x + (projections.maxX ?? 0)],
+              [box.min.z, bounds.min.y + (projections.minZ ?? 0)],
+              [box.max.z, bounds.max.y + (projections.maxZ ?? 0)],
             ]) {
               assert.ok(
                 Math.abs(actual - mapped) < 1.8,
