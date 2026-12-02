@@ -12,6 +12,8 @@ import { paintStartupProgress } from './startup-progress';
 import { GraphicsUnavailableError } from './startup-error';
 import { ScenePreparationQueue } from './scene-preparation';
 import { PublicInteriors } from './interiors';
+import { LibraryVisit } from './library-visit';
+import { trimLibraryTerrainTriangle } from './library-excavation';
 import { isMobileGraphics, supportsHDRTarget } from './graphics-profile';
 import { SkyEffects } from './sky-effects';
 import {
@@ -218,6 +220,8 @@ export class CityEngine {
   landmarkDetails: LandmarkDetail[] = [];
   siwashRock: SiwashRockDetail | null = null;
   interiors: PublicInteriors | null = null;
+  libraryVisit: LibraryVisit | null = null;
+  libraryGroundCover: THREE.Mesh | null = null;
   landmarkWorker: LandmarkWorkerClient<THREE.Group> | null = null;
   landmarkWarmup: LandmarkGpuWarmup | null = null;
   prepareLandmark?: (
@@ -699,8 +703,9 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.landmarks-medium-and-ground-plan');
     }
-    createLandmarks(this);
+    const libraryExterior = createLandmarks(this);
     this.interiors = new PublicInteriors(this);
+    this.libraryVisit = new LibraryVisit(this, libraryExterior);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('collision.waterworld-and-footprints');
     }
@@ -1214,6 +1219,7 @@ export class CityEngine {
       );
     else this.landmarkDetails.forEach((l) => l.update());
     this.interiors?.update();
+    this.libraryVisit?.update();
     this.updateShadowFrustum();
     if (this.settings.traffic)
       this.traffic?.vehicleAssets.prepareRender(this.camera);
@@ -1407,6 +1413,7 @@ export class CityEngine {
   makeLand() {
     // Shared triangle vertices need the same elevation/park classification.
     // Keep exact coordinates (no quantization) and release caches after build.
+    const libraryCover = { positions: [] as number[], colors: [] as number[] };
     const samples = new Map<string, { height: number; color: number }>();
     const sample = (x: number, z: number) => {
       const key = `${x}:${z}`;
@@ -1464,6 +1471,7 @@ export class CityEngine {
           );
           colors.push(c.r, c.g, c.b);
         }
+        trimLibraryTerrainTriangle(positions, colors, libraryCover);
       }
     }
     // One physical terrain mesh remains first in terrain.children, including
@@ -1505,6 +1513,16 @@ export class CityEngine {
     mesh.receiveShadow = true;
     mesh.userData.walkSurface = true;
     this.terrain.add(mesh);
+    if (libraryCover.positions.length) {
+      this.libraryGroundCover = new THREE.Mesh(
+        this.geometry(libraryCover.positions, undefined, libraryCover.colors),
+        mesh.material,
+      );
+      this.libraryGroundCover.name = 'Library Square ground when city buildings are hidden';
+      this.libraryGroundCover.receiveShadow = true;
+      this.libraryGroundCover.visible = !this.settings.buildings;
+      this.scene.add(this.libraryGroundCover);
+    }
   }
   polygonMesh(poly: number[][][], color: number, offset = 0.5) {
     const positions: number[] = [],
@@ -1623,6 +1641,7 @@ export class CityEngine {
     if (this.flight?.attached) this.flight.detach();
     this.placement?.cancel();
     const v = VIEWS.find((p) => p.id === id) || VIEWS[0];
+    if (v.id === 'central-library') void this.libraryVisit?.prepare();
     this.fly(v, animate);
   }
   fly(v: Viewpoint, animate = true) {
@@ -1994,6 +2013,7 @@ export class CityEngine {
     if (this.railway) this.railway.group.visible = settings.trains;
     if (this.harbour) this.harbour.group.visible = settings.harbour;
     this.landmarks.visible = settings.buildings;
+    if (this.libraryGroundCover) this.libraryGroundCover.visible = !settings.buildings;
     this.detailedTrees?.update(true);
     this.updateLighting(true);
     this.updateShadowFrustum?.();
@@ -2537,6 +2557,7 @@ export class CityEngine {
     this.controls?.dispose();
     this.landmarkDetails.forEach((l) => l.disposePending());
     this.siwashRock?.dispose();
+    this.libraryVisit?.dispose();
     this.siwashRock = null;
     this.sceneryPreparation.dispose();
     this.landmarkWarmup?.dispose();

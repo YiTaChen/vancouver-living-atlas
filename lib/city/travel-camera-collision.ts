@@ -20,7 +20,8 @@ export function travelLookDirection(
   return target.set(Math.sin(yaw) * c, Math.sin(angle), Math.cos(yaw) * c);
 }
 
-const CELL = 16;
+type CameraGrid = 'streets' | 'interior';
+const cellSize = (grid: CameraGrid) => (grid === 'interior' ? 5 : 16);
 interface GeometryIndex {
   position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
   index: THREE.BufferAttribute | null;
@@ -31,8 +32,13 @@ interface GeometryIndex {
   version: number;
   indexVersion: number;
 }
-const geometryIndices = new WeakMap<THREE.BufferGeometry, GeometryIndex>();
-function geometryIndex(geometry: THREE.BufferGeometry) {
+const geometryIndices = {
+  streets: new WeakMap<THREE.BufferGeometry, GeometryIndex>(),
+  interior: new WeakMap<THREE.BufferGeometry, GeometryIndex>(),
+};
+function geometryIndex(geometry: THREE.BufferGeometry, grid: CameraGrid) {
+  const cache = geometryIndices[grid],
+    span = cellSize(grid);
   const position = geometry.getAttribute('position'),
     index = geometry.index;
   if (!position) return undefined;
@@ -43,7 +49,7 @@ function geometryIndex(geometry: THREE.BufferGeometry) {
     position instanceof THREE.InterleavedBufferAttribute
       ? position.data.version
       : position.version;
-  let cached = geometryIndices.get(geometry);
+  let cached = cache.get(geometry);
   if (
     cached &&
     cached.position === position &&
@@ -77,25 +83,28 @@ function geometryIndex(geometry: THREE.BufferGeometry) {
       position,
       index ? index.getX(offset + 2) : offset + 2,
     );
-    const x0 = Math.floor(Math.min(a.x, b.x, c.x) / CELL),
-      x1 = Math.floor(Math.max(a.x, b.x, c.x) / CELL),
-      z0 = Math.floor(Math.min(a.z, b.z, c.z) / CELL),
-      z1 = Math.floor(Math.max(a.z, b.z, c.z) / CELL);
-    if (![x0, x1, z0, z1].every(Number.isSafeInteger)) continue;
+    const x0 = Math.floor(Math.min(a.x, b.x, c.x) / span),
+      x1 = Math.floor(Math.max(a.x, b.x, c.x) / span),
+      z0 = Math.floor(Math.min(a.z, b.z, c.z) / span),
+      z1 = Math.floor(Math.max(a.z, b.z, c.z) / span),
+      y0 = grid === 'interior' ? Math.floor(Math.min(a.y, b.y, c.y) / span) : 0,
+      y1 = grid === 'interior' ? Math.floor(Math.max(a.y, b.y, c.y) / span) : 0;
+    if (![x0, x1, z0, z1, y0, y1].every(Number.isSafeInteger)) continue;
     // A regional plane must not allocate millions of cells.
-    if ((x1 - x0 + 1) * (z1 - z0 + 1) > 256) {
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 256) {
       cached.large.push(offset);
       continue;
     }
-    for (let x = x0; x <= x1; x++)
-      for (let z = z0; z <= z1; z++) {
-        const key = `${x},${z}`,
-          cell = cached.cells.get(key);
-        if (cell) cell.push(offset);
-        else cached.cells.set(key, [offset]);
-      }
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++)
+        for (let z = z0; z <= z1; z++) {
+          const key = `${x},${y},${z}`,
+            cell = cached.cells.get(key);
+          if (cell) cell.push(offset);
+          else cached.cells.set(key, [offset]);
+        }
   }
-  geometryIndices.set(geometry, cached);
+  cache.set(geometry, cached);
   return cached;
 }
 
@@ -164,6 +173,10 @@ function sphereTriangleFraction(
  * tests only triangles in the local boom's cells, rather than all city faces.
  */
 export class TravelCameraCollision {
+  // Multistorey interiors have thousands of furnishings above/below the
+  // camera. Height cells keep a moving boom from scanning unrelated floors.
+  constructor(private readonly grid: CameraGrid = 'streets') {}
+
   private readonly stationInstances = new WeakMap<
     THREE.InstancedMesh,
     {
@@ -225,6 +238,9 @@ export class TravelCameraCollision {
       worldDelta = desired.clone().sub(pivot),
       padding = new THREE.Vector3(),
       region = new THREE.Box3(),
+      triangleBounds = new THREE.Box3(),
+      ray = new THREE.Ray(),
+      entry = new THREE.Vector3(),
       triangle = new THREE.Triangle();
     const inspect = (mesh: THREE.Mesh, matrix: THREE.Matrix4) => {
       const materials = Array.isArray(mesh.material)
@@ -232,7 +248,11 @@ export class TravelCameraCollision {
         : [mesh.material];
       if (
         !materials.some(
-          (m) => m.visible && (!m.transparent || m.opacity >= 0.65),
+          (m) =>
+            m.visible &&
+            (mesh.userData.cameraCollision === true ||
+              !m.transparent ||
+              m.opacity >= 0.65),
         )
       )
         return;
@@ -263,7 +283,12 @@ export class TravelCameraCollision {
         .multiplyScalar(radius);
       region.setFromPoints([origin, end]).expandByVector(padding);
       if (!geometry.boundingBox?.intersectsBox(region)) return;
-      const data = geometryIndex(geometry);
+      ray.origin.copy(origin);
+      const localLengthSquared = ray.direction
+        .subVectors(end, origin)
+        .lengthSq();
+      ray.direction.normalize();
+      const data = geometryIndex(geometry, this.grid);
       if (!data) return;
       const visualOnly = mesh.userData.stationVisualOnlyPartIds as
           | ReadonlySet<string>
@@ -272,17 +297,22 @@ export class TravelCameraCollision {
           | readonly string[]
           | undefined;
       const candidates = new Set(data.large),
-        x0 = Math.floor(region.min.x / CELL),
-        x1 = Math.floor(region.max.x / CELL),
-        z0 = Math.floor(region.min.z / CELL),
-        z1 = Math.floor(region.max.z / CELL);
-      if ((x1 - x0 + 1) * (z1 - z0 + 1) > 4096) {
+        span = cellSize(this.grid),
+        x0 = Math.floor(region.min.x / span),
+        x1 = Math.floor(region.max.x / span),
+        z0 = Math.floor(region.min.z / span),
+        z1 = Math.floor(region.max.z / span),
+        y0 = this.grid === 'interior' ? Math.floor(region.min.y / span) : 0,
+        y1 = this.grid === 'interior' ? Math.floor(region.max.y / span) : 0;
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096) {
         for (let i = data.start; i + 2 < data.end; i += 3) candidates.add(i);
       } else
-        for (let x = x0; x <= x1; x++)
-          for (let z = z0; z <= z1; z++)
-            for (const offset of data.cells.get(`${x},${z}`) ?? [])
-              candidates.add(offset);
+        for (let y = y0; y <= y1; y++)
+          for (let x = x0; x <= x1; x++)
+            for (let z = z0; z <= z1; z++) {
+              for (const offset of data.cells.get(`${x},${y},${z}`) ?? [])
+                candidates.add(offset);
+            }
       for (const offset of candidates) {
         if (triangleParts && visualOnly?.has(triangleParts[offset / 3]))
           continue;
@@ -301,6 +331,27 @@ export class TravelCameraCollision {
         const minY = Math.min(triangle.a.y, triangle.b.y, triangle.c.y),
           maxY = Math.max(triangle.a.y, triangle.b.y, triangle.c.y);
         if (minY > region.max.y || maxY < region.min.y) continue;
+        // A long diagonal boom's broad grid cells can contain thousands of
+        // desk and railing triangles. Reject their padded local boxes before
+        // the exact swept-sphere/triangle calculation. The inverse-transform
+        // padding remains conservative for rotated and nonuniformly scaled objects.
+        triangleBounds.min.set(
+          Math.min(triangle.a.x, triangle.b.x, triangle.c.x) - padding.x,
+          minY - padding.y,
+          Math.min(triangle.a.z, triangle.b.z, triangle.c.z) - padding.z,
+        );
+        triangleBounds.max.set(
+          Math.max(triangle.a.x, triangle.b.x, triangle.c.x) + padding.x,
+          maxY + padding.y,
+          Math.max(triangle.a.z, triangle.b.z, triangle.c.z) + padding.z,
+        );
+        if (
+          !triangleBounds.containsPoint(origin) &&
+          (!ray.intersectBox(triangleBounds, entry) ||
+            origin.distanceToSquared(entry) >
+              localLengthSquared * fraction * fraction + 1e-9)
+        )
+          continue;
         // Contact must use the camera's world-metre sphere, even for station
         // parts with no clipping plane (long trackbeds, roofs and stair rails).
         triangle.a.applyMatrix4(matrix);

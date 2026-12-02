@@ -1,0 +1,192 @@
+{
+  "en": {
+    "lift": "Library elevator",
+    "choose": "Choose a floor",
+    "close": "Close",
+    "current": "Current floor",
+    "arrived": "Arrived",
+    "lower": "Lower level · Meeting rooms",
+    "floor": "Level",
+    "names": [
+      "Fiction",
+      "Inspiration Lab",
+      "Science & business",
+      "Quiet reading",
+      "Music & history",
+      "Special Collections",
+      "Reading room & theatre",
+      "Roof garden"
+    ]
+  },
+  "zh-Hant": {
+    "lift": "圖書館電梯",
+    "choose": "選擇樓層",
+    "close": "關閉",
+    "current": "目前樓層",
+    "arrived": "已抵達",
+    "lower": "地下層 · 會議室",
+    "floor": "樓層",
+    "names": [
+      "小說",
+      "創意實驗室",
+      "科學與商業",
+      "安靜閱讀區",
+      "音樂與歷史",
+      "特藏部",
+      "閱覽室與劇場",
+      "屋頂花園"
+    ]
+  },
+  "zh-Hans": {
+    "lift": "图书馆电梯",
+    "choose": "选择楼层",
+    "close": "关闭",
+    "current": "当前楼层",
+    "arrived": "已到达",
+    "lower": "地下层 · 会议室",
+    "floor": "楼层",
+    "names": [
+      "小说",
+      "创意实验室",
+      "科学与商业",
+      "安静阅读区",
+      "音乐与历史",
+      "特藏部",
+      "阅览室与剧场",
+      "屋顶花园"
+    ]
+  },
+  "fr": {
+    "lift": "Ascenseur de la bibliothèque",
+    "choose": "Choisir un étage",
+    "close": "Fermer",
+    "current": "Étage actuel",
+    "arrived": "Arrivée",
+    "lower": "Sous-sol · Salles de réunion",
+    "floor": "Niveau",
+    "names": [
+      "Romans",
+      "Labo de création",
+      "Sciences et commerce",
+      "Lecture silencieuse",
+      "Musique et histoire",
+      "Collections spéciales",
+      "Salle de lecture et théâtre",
+      "Jardin sur le toit"
+    ]
+  },
+  "de": {
+    "lift": "Bibliotheksaufzug",
+    "choose": "Etage wählen",
+    "close": "Schließen",
+    "current": "Aktuelle Etage",
+    "arrived": "Ankunft",
+    "lower": "Untergeschoss · Tagungsräume",
+    "floor": "Ebene",
+    "names": [
+      "Belletristik",
+      "Kreativlabor",
+      "Wissenschaft und Wirtschaft",
+      "Stilles Lesen",
+      "Musik und Geschichte",
+      "Sondersammlungen",
+      "Lesesaal und Theater",
+      "Dachgarten"
+    ]
+  },
+  "es": {
+    "lift": "Ascensor de la biblioteca",
+    "choose": "Elegir planta",
+    "close": "Cerrar",
+    "current": "Planta actual",
+    "arrived": "Llegada",
+    "lower": "Nivel inferior · Salas de reuniones",
+    "floor": "Nivel",
+    "names": [
+      "Ficción",
+      "Laboratorio creativo",
+      "Ciencia y negocios",
+      "Lectura silenciosa",
+      "Música e historia",
+      "Colecciones especiales",
+      "Sala de lectura y teatro",
+      "Jardín en la azotea"
+    ]
+  },
+  "ja": {
+    "lift": "図書館のエレベーター",
+    "choose": "行き先の階を選択",
+    "close": "閉じる",
+    "current": "現在の階",
+    "arrived": "到着",
+    "lower": "地下 · 会議室",
+    "floor": "フロア",
+    "names": [
+      "小説",
+      "創作ラボ",
+      "科学・ビジネス",
+      "静かな読書室",
+      "音楽・歴史",
+      "特別コレクション",
+      "閲覧室・劇場",
+      "屋上庭園"
+    ]
+  },
+  "ko": {
+    "lift": "도서관 엘리베이터",
+    "choose": "이동할 층 선택",
+    "close": "닫기",
+    "current": "현재 층",
+    "arrived": "도착",
+    "lower": "지하층 · 회의실",
+    "floor": "층",
+    "names": [
+      "소설",
+      "창작 실험실",
+      "과학과 비즈니스",
+      "조용한 독서실",
+      "음악과 역사",
+      "특별 소장 자료",
+      "열람실과 극장",
+      "옥상 정원"
+    ]
+  },
+  "ru": {
+    "lift": "Лифт библиотеки",
+    "choose": "Выберите этаж",
+    "close": "Закрыть",
+    "current": "Текущий этаж",
+    "arrived": "Прибытие",
+    "lower": "Нижний уровень · Переговорные",
+    "floor": "Этаж",
+    "names": [
+      "Проза",
+      "Творческая лаборатория",
+      "Наука и бизнес",
+      "Тихое чтение",
+      "Музыка и история",
+      "Особые коллекции",
+      "Читальный зал и театр",
+      "Сад на крыше"
+    ]
+  },
+  "uk": {
+    "lift": "Ліфт бібліотеки",
+    "choose": "Виберіть поверх",
+    "close": "Закрити",
+    "current": "Поточний поверх",
+    "arrived": "Прибуття",
+    "lower": "Нижній рівень · Переговорні",
+    "floor": "Поверх",
+    "names": [
+      "Художня література",
+      "Творча лабораторія",
+      "Наука й бізнес",
+      "Тихе читання",
+      "Музика й історія",
+      "Спеціальні колекції",
+      "Читальна зала й театр",
+      "Сад на даху"
+    ]
+  }
+}

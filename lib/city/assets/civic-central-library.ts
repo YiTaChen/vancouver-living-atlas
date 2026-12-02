@@ -1,66 +1,29 @@
 import * as THREE from 'three';
 import { CivicMeshBuilder } from './civic-mesh-builder';
-
-type Point = [x: number, z: number];
-type Colour = THREE.ColorRepresentation;
-
-const STONE = 0xc19983;
-const EDGE = 0xd0af99;
-const DARK_STONE = 0xaa8070;
-const GLASS = 0x405b63;
-const PALE_GLASS = 0x65818a;
-const METAL = 0x788185;
-
-// Local +X follows the block from Robson toward W Georgia and +Z toward Hamilton.
-// The library, concourse and office are parts of the same OSM structure (193).
-function prism(
-  mesh: CivicMeshBuilder,
-  ring: Point[],
-  bottom: number,
-  top: number,
-  colour: Colour,
-) {
-  const shape = new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, -z)));
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: top - bottom,
-    bevelEnabled: false,
-  });
-  mesh.add(geometry.rotateX(-Math.PI / 2), colour, 0, bottom, 0);
-}
-
-function band(
-  mesh: CivicMeshBuilder,
-  outside: Point[],
-  inside: Point[],
-  bottom: number,
-  top: number,
-  colour: Colour,
-) {
-  prism(mesh, [...outside, ...inside.slice().reverse()], bottom, top, colour);
-}
-
-function span(
-  mesh: CivicMeshBuilder,
-  a: Point,
-  b: Point,
-  base: number,
-  height: number,
-  depth: number,
-  colour: Colour,
-) {
-  const dx = b[0] - a[0],
-    dz = b[1] - a[1];
-  mesh.box(
-    Math.hypot(dx, dz),
-    height,
-    depth,
-    colour,
-    (a[0] + b[0]) / 2,
-    base + height / 2,
-    (a[1] + b[1]) / 2,
-    -Math.atan2(dz, dx),
-  );
-}
+import {
+  type Vertex,
+  type Point,
+  prism,
+  band,
+  span,
+  face,
+  arcPoint,
+  STONE,
+  EDGE,
+  DARK_STONE,
+  GLASS,
+  METAL,
+} from './civic-library-geometry';
+import {
+  buildPublicConcourse,
+  buildStackShell,
+} from './civic-library-public-shell';
+import {
+  libraryFloorY,
+  LIBRARY_GALLERY_SECTIONS,
+} from './library-interior-layout';
+import { libraryConcourseY } from '../library-concourse';
+import { PROMENADE } from './civic-library-glass';
 
 function ellipse(angle: number, inset: number): Point {
   return [
@@ -68,6 +31,13 @@ function ellipse(angle: number, inset: number): Point {
     -6.85 + (34 - inset) * Math.sin(angle),
   ];
 }
+
+// The arcades close over the walking line at the two plaza ends. Beyond
+// these bays the upper gallery projects over the sloping public approaches.
+const groundBays = (from: number, bays: number): [number, number] => [
+  from === 136 ? 2 : 0,
+  from === -42 ? bays - 2 : bays,
+];
 
 function arcade(
   mesh: CivicMeshBuilder,
@@ -84,29 +54,101 @@ function arcade(
     back = arc(3.6);
   // The crown is open to daylight. Three dark glazed levels below sit behind
   // the granite-coloured piers, generating actual shadows above the sidewalk.
-  band(mesh, arc(3.0), arc(3.5), 0.6, 28.65, GLASS);
-  band(mesh, rim, back, -2, 0.75, DARK_STONE);
+  const [firstGroundBay, lastGroundBay] = groundBays(from, bays);
+  if (from === 230) {
+    // Clear sightlines through the Homer reading gallery. The tinted spandrels
+    // remain below the sill and immediately above the balcony on each floor.
+    for (let i = 0; i < bays; i++) {
+      const a = back[i],
+        b = back[i + 1];
+      for (const level of [2, 3, 4, 5, 6, 7]) {
+        const y = libraryFloorY(level);
+        face(
+          mesh,
+          [a[0], y - 0.4, a[1]],
+          [a[0], y + 0.72, a[1]],
+          [b[0], y + 0.72, b[1]],
+          [b[0], y - 0.4, b[1]],
+          GLASS,
+          true,
+        );
+      }
+    }
+  } else {
+    const glassFace = arc(3),
+      glassBack = arc(3.5);
+    band(
+      mesh,
+      glassFace.slice(firstGroundBay, lastGroundBay + 1),
+      glassBack.slice(firstGroundBay, lastGroundBay + 1),
+      0.6,
+      28.65,
+      GLASS,
+    );
+    for (const [start, end] of [
+      [0, firstGroundBay],
+      [lastGroundBay, bays],
+    ]) {
+      if (start < end)
+        band(
+          mesh,
+          glassFace.slice(start, end + 1),
+          glassBack.slice(start, end + 1),
+          5.3,
+          28.65,
+          GLASS,
+        );
+    }
+  }
+  band(
+    mesh,
+    rim.slice(firstGroundBay, lastGroundBay + 1),
+    back.slice(firstGroundBay, lastGroundBay + 1),
+    -2,
+    0.75,
+    DARK_STONE,
+  );
   for (const [low, high] of [
-    [7.45, 9.45],
-    [17.6, 20.0],
+    // The Homer reading carrels look over the dressed sill from a seated
+    // position; the deeper lintels elsewhere carry no public reading decks.
+    from === 230
+      ? [libraryFloorY(3) - 1.25, libraryFloorY(3) + 0.76]
+      : [7.45, 9.45],
+    from === 230
+      ? [libraryFloorY(5) - 1.55, libraryFloorY(5) + 0.8]
+      : [17.6, 20.0],
     [27.8, 30.15],
     [37.9, 40.0],
   ]) {
     band(mesh, rim, back, low, high, STONE);
-    band(mesh, arc(-0.13), arc(0.3), high - 0.24, high, EDGE);
+    // The pale dressed edge is flush against the main belt on three sides.
+    const edge = arc(-0.045);
+    for (let i = 0; i < bays; i++) {
+      const a = edge[i],
+        b = edge[i + 1];
+      face(
+        mesh,
+        [a[0], high - 0.24, a[1]],
+        [a[0], high, a[1]],
+        [b[0], high, b[1]],
+        [b[0], high - 0.24, b[1]],
+        EDGE,
+      );
+    }
   }
   for (let i = 0; i <= bays; i++) {
     const p = rim[i],
       inside = back[i];
     const angle = ((from + ((to - from) * i) / bays) * Math.PI) / 180;
     const yaw = -Math.atan2(34 * Math.cos(angle), -46.4 * Math.sin(angle));
+    const raised = i < firstGroundBay || i > lastGroundBay ? 5.4 : 0;
     mesh.box(
       1.25,
-      38.2,
+      38.2 - raised,
       2.1,
       STONE,
       (p[0] * 2 + inside[0]) / 3,
-      19,
+      19 + raised / 2,
       (p[1] * 2 + inside[1]) / 3,
       yaw,
     );
@@ -118,18 +160,20 @@ function arcade(
       (inside[0] + nextInside[0]) / 2,
       (inside[1] + nextInside[1]) / 2,
     ];
-    mesh.box(
-      0.24,
-      28.6,
-      0.26,
-      METAL,
-      midInside[0] * 0.72 + mid[0] * 0.28,
-      14.3,
-      midInside[1] * 0.72 + mid[1] * 0.28,
-      yaw,
-    );
+    if (detail || i % 2 === 0)
+      mesh.box(
+        0.24,
+        28.6 - raised,
+        0.26,
+        METAL,
+        midInside[0] * 0.72 + mid[0] * 0.28,
+        14.3 + raised / 2,
+        midInside[1] * 0.72 + mid[1] * 0.28,
+        yaw,
+      );
     if (detail) {
       for (const height of [3.8, 12.3, 15.3, 23.0, 26.1]) {
+        if (height < raised) continue;
         span(
           mesh,
           arcPoint(p, inside, 0.72),
@@ -140,47 +184,193 @@ function arcade(
           METAL,
         );
       }
-      mesh.box(0.54, 37.8, 0.5, EDGE, p[0], 19.0, p[1], yaw);
+      mesh.box(
+        0.54,
+        37.8 - raised,
+        0.5,
+        EDGE,
+        p[0],
+        19 + raised / 2,
+        p[1],
+        yaw,
+      );
     }
   }
 }
 
-function arcPoint(a: Point, b: Point, t: number): Point {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+// Ring-shaped reading galleries frame the light wells around the rectangular
+// stacks. Leave the middle open, including the public floors and central stair.
+function readingGalleries(mesh: CivicMeshBuilder) {
+  const lowWalk = libraryFloorY(2);
+  for (const [from, to] of [
+    [136, 225.5],
+    [230, 309.5],
+    [-42, 44],
+  ]) {
+    const arc = (inset: number) =>
+      Array.from({ length: 13 }, (_, i) =>
+        ellipse(((from + ((to - from) * i) / 12) * Math.PI) / 180, inset),
+      );
+    const outer =
+      from === 230 ? LIBRARY_GALLERY_SECTIONS.map((s) => s.outer) : arc(3.55);
+    const inner =
+      from === 230 ? LIBRARY_GALLERY_SECTIONS.map((s) => s.inner) : arc(4.8);
+    const [start, end] = groundBays(from, outer.length - 1);
+    band(
+      mesh,
+      outer.slice(start, end + 1),
+      inner.slice(start, end + 1),
+      lowWalk - 0.24,
+      lowWalk,
+      DARK_STONE,
+    );
+    if (from === 230) {
+      // Book-stack bridges at x=±12 land on the inner lip beside the carrels.
+      for (const level of [3, 4, 5, 6]) {
+        const y = libraryFloorY(level) - 0.028; // bridge landings finish on top
+        for (let i = 0; i < outer.length - 1; i++) {
+          const a = outer[i],
+            b = outer[i + 1],
+            c = inner[i + 1],
+            d = inner[i];
+          face(
+            mesh,
+            [a[0], y, a[1]],
+            [d[0], y, d[1]],
+            [c[0], y, c[1]],
+            [b[0], y, b[1]],
+            0xcbb69d,
+            true,
+          );
+          face(
+            mesh,
+            [d[0], y - 0.25, d[1]],
+            [d[0], y, d[1]],
+            [c[0], y, c[1]],
+            [c[0], y - 0.25, c[1]],
+            EDGE,
+            true,
+          );
+        }
+      }
+    }
+    band(mesh, outer, inner, 27.98, 28.5, 0x8d8474);
+  }
 }
 
-// The separate, lower screen sweeps past the entry plaza and toward the
-// Federal Office Tower. Its concave inner face encloses the glass-roofed hall.
-const PROMENADE: Point[] = [
-  [-65.8, -6.1],
-  [-60.4, 3.0],
-  [-53.9, 11.5],
-  [-46.1, 18.8],
-  [-36.6, 22.9],
-  [-27.0, 27.1],
-  [-16.5, 30.8],
-  [-8.0, 32.2],
-  [2, 33.3],
-  [13.0, 32.6],
-  [23.9, 30.4],
-  [31.2, 27.9],
-  [39.1, 23.6],
-  [47.2, 18.8],
-  [54.6, 12.65],
-  [60.9, 4.1],
-  [67.2, -7.2],
-];
-
-// Rather than extend all the upper galleries across the plaza, stop the
-// closed lower volume at the main horizontal glass concourse frontage.
-function readingGalleries(mesh: CivicMeshBuilder) {
-  const start = (136 * Math.PI) / 180,
-    sweep = (268 * Math.PI) / 180;
-  const perimeter = Array.from({ length: 35 }, (_, i) =>
-    ellipse(start + (sweep * i) / 34, 3.65),
+// Each bay has an actual reveal between its glazing line and a lit shop back.
+// Keeping these separate lets the display counters, mullions and canopy return
+// shift against one another as a visitor walks along the curve.
+function shopfront(mesh: CivicMeshBuilder, a: Point, b: Point, bay: number) {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const nx = (b[1] - a[1]) / length,
+    nz = (a[0] - b[0]) / length;
+  const grade = libraryConcourseY((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  const at = (fraction: number, y: number, depth: number): Vertex => [
+    a[0] + fraction * (b[0] - a[0]) + depth * nx,
+    grade + y,
+    a[1] + fraction * (b[1] - a[1]) + depth * nz,
+  ];
+  const panel = (
+    l: number,
+    r: number,
+    bottom: number,
+    top: number,
+    depth: number,
+    colour: number,
+  ) =>
+    face(
+      mesh,
+      at(l, bottom, depth),
+      at(l, top, depth),
+      at(r, top, depth),
+      at(r, bottom, depth),
+      colour,
+    );
+  const colours = [0xcd735e, 0xd3b36d, 0x72a18a, 0x648c9c, 0xa47b94];
+  const canopy = colours[bay % colours.length],
+    dark = 0x586763,
+    limestone = 0xd0b49b;
+  const back = 0.68,
+    front = 2.42;
+  panel(0, 1, -0.55, 0.4, front, 0x9e9080);
+  panel(0, 1, 0.4, 3.05, back, 0xecdcc5);
+  // A display counter and illuminated goods or books stand behind the glazing.
+  panel(0.09, 0.48, 0.41, 1.12, 1.7, 0xb98f70);
+  face(
+    mesh,
+    at(0.09, 1.12, 1.18),
+    at(0.09, 1.12, 1.7),
+    at(0.48, 1.12, 1.7),
+    at(0.48, 1.12, 1.18),
+    0xe4d8b9,
+    true,
   );
-  prism(mesh, perimeter, -2, 0.8, DARK_STONE);
-  prism(mesh, perimeter, 27.98, 28.5, 0x8d8474);
+  for (let j = 0; j < 3; j++) {
+    const l = 0.13 + j * 0.115,
+      h = [0.38, 0.51, 0.31][(j + bay) % 3];
+    panel(
+      l,
+      l + 0.066,
+      1.13,
+      1.13 + h,
+      1.38,
+      colours[(bay + j + 1) % colours.length],
+    );
+  }
+  panel(0.08, 0.47, 1.91, 2.0, back + 0.16, 0xc0a383);
+  for (let j = 0; j < 3; j++)
+    panel(
+      0.13 + j * 0.11,
+      0.2 + j * 0.11,
+      2,
+      2.32,
+      back + 0.13,
+      colours[(bay + 3 + j) % colours.length],
+    );
+  // Set-back double entrance and flanking display window, with transom lights.
+  panel(0.53, 0.9, 0.4, 2.75, 1.07, 0x7a9692);
+  for (const fraction of [0.055, 0.502, 0.705, 0.914])
+    panel(fraction, fraction + 0.11 / length, 0.41, 3.12, front, dark);
+  panel(0.057, 0.925, 2.52, 2.65, front, 0x8a9e96);
+  panel(0.057, 0.925, 2.69, 3.04, front - 0.08, 0xb1c6bb);
+  panel(0.68, 0.696, 1.05, 1.56, 1.12, 0xe9d3a5);
+  panel(0.71, 0.726, 1.05, 1.56, 1.12, 0xe9d3a5);
+  for (const [l, r] of [
+    [0, 0.053],
+    [0.923, 1],
+  ])
+    panel(l, r, -0.5, 3.5, front + 0.03, limestone);
+  // Projecting fascia with a light underside, as in the retail line in Safdie's photos.
+  panel(0.04, 0.94, 3.12, 3.74, front + 0.46, canopy);
+  face(
+    mesh,
+    at(0.04, 3.12, front - 0.09),
+    at(0.04, 3.12, front + 0.46),
+    at(0.94, 3.12, front + 0.46),
+    at(0.94, 3.12, front - 0.09),
+    0xe1cfad,
+    true,
+  );
+  panel(0, 1, 3.75, 4.37, front, limestone);
+  panel(0, 1, 4.37, 5.85, front - 0.22, 0xa5b8b0);
+  for (const [l, r] of [
+    [0, 0.09],
+    [0.44, 0.55],
+    [0.9, 1],
+  ])
+    panel(l, r, 4.37, 5.85, front, limestone);
+  panel(0, 1, 5.85, 8.1, front, limestone);
+  // Compressed row of little square lights below the taller urban-room windows.
+  const y = (worldY: number) => worldY - grade;
+  panel(0, 1, y(8.6), y(9.12), 1.72, STONE);
+  for (const [l, r] of [
+    [0, 0.16],
+    [0.32, 0.65],
+    [0.81, 1],
+  ])
+    panel(l, r, y(9.12), y(10.7), 1.72, STONE);
+  panel(0, 1, y(10.7), y(12.45), 1.72, EDGE);
 }
 
 function promenade(mesh: CivicMeshBuilder, detail: boolean) {
@@ -203,47 +393,14 @@ function promenade(mesh: CivicMeshBuilder, detail: boolean) {
       const mid = arcPoint(p, q, 0.5);
       mesh.box(1.1, 30, 1.65, STONE, mid[0], 15, mid[1], yaw);
     }
-    if (i >= 4 && i < 12) {
-      const inA: Point = [a[0], 14.0],
-        inB: Point = [b[0], 14.0];
-      prism(
-        mesh,
-        [inA, inB, inside[i + 1], inside[i]],
-        27.45,
-        27.85,
-        PALE_GLASS,
-      );
-      span(mesh, inA, inside[i], 27.85, 0.35, 0.36, METAL);
-      if (detail)
-        span(
-          mesh,
-          arcPoint(inA, inB, 0.5),
-          arcPoint(inside[i], inside[i + 1], 0.5),
-          27.85,
-          0.16,
-          0.17,
-          METAL,
-        );
-    }
     if (i >= 2 && i <= 12) {
-      // Dark storefront glazing faces Hamilton behind the projecting colonnade.
-      span(mesh, [a[0], a[1] - 1.9], [b[0], b[1] - 1.9], 0, 8, 0.42, GLASS);
       span(mesh, a, b, 7.8, 0.9, 2.9, DARK_STONE);
     }
   }
-  // The entrance to the glazed promenade is set back behind the two projecting
-  // wings on the Robson end. The upper curtain is separated by a stone lintel.
-  const doorLeft: Point = [-32.8, 14.2],
-    doorRight: Point = [-34.4, 21.9];
-  span(mesh, doorLeft, doorRight, -0.25, 27.15, 0.35, PALE_GLASS);
-  span(mesh, doorLeft, doorRight, 4.4, 0.64, 1.1, DARK_STONE);
-  for (let row = 1; row < 6; row++)
-    span(mesh, doorLeft, doorRight, 4.6 + row * 3.6, 0.18, 0.46, METAL);
-  for (let i = 0; i <= 4; i++) {
-    const p = arcPoint(doorLeft, doorRight, i / 4);
-    mesh.box(0.5, 27, 0.25, METAL, p[0], 13.5, p[1]);
-  }
-  span(mesh, [-34.7, 14.5], [-36.0, 21.1], 4.06, 0.3, 3.3, PALE_GLASS);
+  buildPublicConcourse(mesh, detail);
+
+  for (let i = 2; i <= 13; i++)
+    shopfront(mesh, PROMENADE[i], PROMENADE[i + 1], i);
 
   // The east-side retail terraces step down toward Hamilton. The pointed
   // stone cheeks between shops support the projecting edge of the arcade.
@@ -401,7 +558,7 @@ const OFFICE_EDGE: Point[] = [
   [81.0, 37.4],
 ];
 
-function office(mesh: CivicMeshBuilder) {
+function office(mesh: CivicMeshBuilder, detail: boolean) {
   // A stone envelope with recessed-looking paired and triple-height glass
   // lights. Each pane is a single exposed quad, not a six-sided window box.
   prism(mesh, OFFICE_EDGE, -2, 80, STONE);
@@ -419,9 +576,12 @@ function office(mesh: CivicMeshBuilder) {
     for (let k = 0; k < bays; k++) {
       const start = arcPoint(a, b, (k + 0.23) / bays);
       const end = arcPoint(a, b, (k + 0.77) / bays);
-      for (let floor = 0; floor < 19; floor++) {
+      // The city LOD reads the grouped three-storey openings as one light.
+      // The close office façade adds the individual spandrels within each.
+      const groupSize = detail ? 1 : 3;
+      for (let floor = 0; floor < 19; floor += groupSize) {
         const bottom = floor * 4.05 + (floor % 3 === 0 ? 1.32 : 0.28);
-        const top = (floor + 1) * 4.05 - 0.23;
+        const top = Math.min(19, floor + groupSize) * 4.05 - 0.23;
         const n = vertices.length / 3;
         vertices.push(
           start[0] + nx,
@@ -491,17 +651,7 @@ function office(mesh: CivicMeshBuilder) {
 
 export function createCentralLibrary(detail: boolean): THREE.Group {
   const mesh = new CivicMeshBuilder();
-  // Rectilinear stacks inside the curved reading galleries. The roof garden
-  // is visible inside the open loggia from the city overview.
-  mesh.box(60.2, 37.6, 34.3, GLASS, 2.1, 17.5, -5.9);
-  mesh.box(60.5, 1.15, 34.6, EDGE, 2.1, 36.6, -5.9);
-  mesh.box(59.1, 0.42, 33.3, 0x767b68, 2.1, 37.33, -5.9);
-  mesh.box(46.5, 0.35, 11.8, 0x657650, 2.8, 37.69, -13.6);
-  mesh.box(24, 0.37, 6.4, 0x81905e, -13.9, 37.69, 0.65);
-  mesh.box(16.1, 2.35, 7.5, PALE_GLASS, 11.1, 38.55, 0.0);
-  for (const y of [4.6, 8.85, 13.0, 17.05, 21.25, 25.55, 29.8, 34.2]) {
-    mesh.box(60.5, 0.55, 34.7, STONE, 2.1, y, -5.9);
-  }
+  buildStackShell(mesh, detail);
   // Three separated curved sections follow the openings visible in the GIS
   // roof plan. The Hamilton frontage is open to the urban room below.
   readingGalleries(mesh);
@@ -510,6 +660,6 @@ export function createCentralLibrary(detail: boolean): THREE.Group {
   arcade(mesh, -42.0, 44.0, 12, detail);
   promenade(mesh, detail);
   robsonRetailWing(mesh);
-  office(mesh);
+  office(mesh, detail);
   return mesh.finish('Vancouver Public Library · Central Branch');
 }

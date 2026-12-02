@@ -249,6 +249,7 @@ export function createLandmarks(engine: CityEngine) {
     'vancouver-house',
     ...CIVIC_LANDMARK_IDS,
   ] as const;
+  let libraryExterior: LandmarkDetail | undefined;
   for (const kind of order) {
     const plan = plans.find((plan) => plan.kind === kind)!;
     const landmark = new LandmarkDetail(
@@ -259,6 +260,7 @@ export function createLandmarks(engine: CityEngine) {
         ? CIVIC_LANDMARK_SITES[kind].detailDistance
         : undefined,
     );
+    if (kind === 'central-library') libraryExterior = landmark;
     if (kind === 'art-gallery') {
       // The exterior stairs remain under the player's feet through LOD swaps.
       landmark.holder.add(createGalleryApproachSurface());
@@ -273,6 +275,7 @@ export function createLandmarks(engine: CityEngine) {
   b.finish();
   // Terrain-aligned offshore anchor, without new boat/flight solids.
   engine.siwashRock = new SiwashRockDetail(engine);
+  return libraryExterior;
 }
 function bridge(
   b: Builder,

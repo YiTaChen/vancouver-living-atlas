@@ -170,3 +170,10 @@
     padding-block: 4px;
   }
 }
+
+.atlas .explore-panel[data-panel-collapsed='false'] .library-visit-action {
+  display: flex;
+  min-height: 44px;
+  color: #edf1cf;
+  border-color: #c8d88a66;
+}

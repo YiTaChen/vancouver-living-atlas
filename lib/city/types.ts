@@ -187,7 +187,7 @@ export const VIEWS: Viewpoint[] = [
     azimuth: -0.84,
     elevation: 0.51,
     tag: '地標',
-    description: '從 Robson Street 廣場望向環抱閱覽空間的弧形柱廊。',
+    description: '從 Robson Street 廣場穿過玻璃長廊，走進閱覽室，沿樓梯登上屋頂花園。',
   },
   {
     id: 'fairmont-hotel',
