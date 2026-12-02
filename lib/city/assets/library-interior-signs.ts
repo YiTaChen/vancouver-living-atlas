@@ -43,7 +43,7 @@ for (const [x, z, side, street] of [
   exterior.push(
     sign(
       'Vancouver Public Library',
-      'Central Library  ·  Enter the promenade',
+      side < 0 ? 'Main entrance ahead on left' : 'Main entrance ahead on right',
       x + side * 2.12,
       y - 0.18,
       z,
