@@ -3,7 +3,6 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import * as THREE from 'three';
-import ts from 'typescript';
 import { ROOT, PACKAGE, loader, originalSource, patchedSource } from './adapters/harness.mjs';
 import { makeRoadsterCandidate, makeInteriorsCandidate, bindCandidateMaps } from './adapters/consumer-candidates.mjs';
 import { metricError } from './adapters/metre-uv.mjs';
@@ -89,17 +88,10 @@ const eye=Number(nav.match(/carModel === 'roadster' \? ([\d.]+) :/)[1]);
 assert.equal(eye,1.2);
 const driverSource=originalSource('driver-camera');
 const driverLeft=Number(driverSource.match(/DRIVER_LEFT_OFFSET\s*=\s*([\d.]+)/)?.[1]??0.45);
-// Execute exactly the current clearGround method with deterministic onLand,
-// water and source polygon fixtures; the geometry adapter does not own collision.
-const ast=ts.createSourceFile('navigation.ts',nav,ts.ScriptTarget.Latest,true);
-const cls=ast.statements.find(n=>ts.isClassDeclaration(n)&&n.name.text==='StreetNavigation');
-const clearMethod=cls?.members.find(n=>n.name?.getText(ast)==='clearGround');
-assert(clearMethod,'clearGround source method');
-const {inPolygon}=await load('geo');
-const compiled=ts.transpileModule(`class Fixture {${clearMethod.getText(ast)}}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-// oxlint-disable-next-line typescript/no-implied-eval -- Execute the trusted local repository's exact extracted method for source-collision regression; no external input.
-const Fixture=new Function('inPolygon',compiled+';return Fixture;')(inPolygon);
-const collision=new Fixture(); Object.assign(collision,{mode:'drive',e:{onLand:(x,_z)=>x>-10,data:{waterPolys:[[[[5,5],[8,5],[8,8],[5,8],[5,5]]]]}},collisions:new Map([['0,0',[[[[1,1],[3,1],[3,3],[1,3],[1,1]]]]]])});
+// Keep navigation's real imports and dispatch without constructing input controls or vehicles.
+const {StreetNavigation}=await load('navigation');
+const collision=Object.create(StreetNavigation.prototype);
+Object.assign(collision,{mode:'drive',e:{onLand:(x,_z)=>x>-10,data:{waterPolys:[[[[5,5],[8,5],[8,8],[5,8],[5,5]]]]}},collisions:new Map([['0,0',[[[[1,1],[3,1],[3,3],[1,3],[1,1]]]]]])});
 const collisionQueries=[[-20,0],[0,0],[2,2],[6,6]].map(p=>({xz:p,clear:collision.clearGround(...p)}));
 assert.deepEqual(collisionQueries.map(q=>q.clear),[false,true,false,false]);
 pass('E02 cabin opening, actual driver view and source collision method retained',{eyeHeightM:eye,driverLeftOffsetM:driverLeft,cockpit:digestGeometry(cockpit),collisionQueries,scope:'CPU fixtures of existing method; no gameplay acceptance'});
