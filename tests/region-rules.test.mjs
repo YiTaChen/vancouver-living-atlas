@@ -5,6 +5,7 @@ import {
   data,
   fingerprints,
   prepareParts,
+  replacedBuilding,
   streetfrontCandidates,
   sorted,
   inventory,
@@ -25,6 +26,62 @@ const baseline = JSON.parse(
     new URL('./fixtures/region-rule-baseline.json', import.meta.url),
     'utf8',
   ),
+);
+// Feature IDs excluded when the fingerprinted historical inventory was recorded.
+const historicalReplacements = new Set([
+  '165024',
+  '162990',
+  '160876',
+  '162524',
+  '162308',
+  '160690',
+  '162309',
+  'osm-structure-14-0',
+  'osm-structure-19-0',
+  'osm-structure-19-1',
+  'osm-structure-19-2',
+  'osm-structure-67-0',
+]);
+const civicReplacements = [
+  '157726',
+  '161758',
+  '161759',
+  '161760',
+  '161020',
+  '161019',
+  '161575',
+  '160438',
+  // Vanier Park museum wing and the Pacific Central headhouse, excluding trackside sheds.
+  '150082',
+  '168256', '168258', '168107', '168255', '168106', '168257', '170427',
+  ...[
+    [23, 4],
+    [193, 8],
+    [195, 3],
+    [44, 10],
+    [215, 6],
+    [527, 2],
+    [537, 1],
+    [212, 1],
+    [361, 2], // Sylvia Hotel
+    [189, 2], // historic Hotel Georgia, separate from the residential tower
+    [226, 3], // Dominion Building
+    [433, 1], [434, 2], [435, 2], // museum and space centre
+  ].flatMap(([id, parts]) =>
+    Array.from(
+      { length: parts },
+      (_, part) => 'osm-structure-' + id + '-' + part,
+    ),
+  ),
+];
+// Hotel Europe was the only entire heritage-brick structure replaced. Three
+// parts of Holy Rosary shared the adjacent rectory’s generic facade and storefront.
+const currentHeritageIds = baseline.facade.structureIds.filter(
+  (key) => key !== 'osm-structure-23',
+);
+const cathedralStorefrontIds = ['161019', '161020', '161575'];
+const currentFrontPartIds = baseline.streetfront.partIds.filter(
+  (id) => !cathedralStorefrontIds.includes(id.split('#')[0]),
 );
 const legacy = {
   heritageFacade: legacyFacade,
@@ -63,9 +120,39 @@ const framesByGeometry = (frames, digits) =>
     })
     .sort();
 
-test('source fingerprints, stable identities and exact legacy match counts are pinned', () => {
+test('source fingerprints and the exact civic exceptions to the legacy inventory are pinned', () => {
   assert.deepEqual(fingerprints, baseline.fingerprints);
-  assert.deepEqual(inventory(), baseline);
+  assert.deepEqual(
+    sorted(
+      data.buildings.features
+        .filter((f) => replacedBuilding(f.properties))
+        .map((f) => String(f.properties.id)),
+    ),
+    sorted([...historicalReplacements, ...civicReplacements]),
+  );
+  assert.deepEqual(inventory(), {
+    ...baseline,
+    facade: {
+      ...baseline.facade,
+      evaluatedStructures: baseline.facade.evaluatedStructures - 16,
+      matchedStructures: baseline.facade.matchedStructures - 1,
+      matchedPolygonParts: baseline.facade.matchedPolygonParts - 7,
+      structureIds: currentHeritageIds,
+      heightExcludedInsideEnvelope:
+        baseline.facade.heightExcludedInsideEnvelope.filter(
+          (id) => id !== 'osm-structure-527' && id !== 'osm-structure-226',
+        ),
+    },
+    streetfront: {
+      ...baseline.streetfront,
+      matchedCandidatePolygonParts:
+        baseline.streetfront.matchedCandidatePolygonParts - 3,
+      partIds: currentFrontPartIds,
+      upstreamSourceIds: baseline.streetfront.upstreamSourceIds.filter(
+        (id) => !cathedralStorefrontIds.includes(id),
+      ),
+    },
+  });
 });
 
 test('every source structure and candidate polygon retains its legacy selection without source mutation', () => {
@@ -95,11 +182,11 @@ test('every source structure and candidate polygon retains its legacy selection 
         .filter(CITY_REGION_SELECTORS.heritageFacade)
         .map((s) => s.key),
     ),
-    baseline.facade.structureIds,
+    currentHeritageIds,
   );
   assert.deepEqual(
     selected.map((s) => s.partId),
-    baseline.streetfront.partIds,
+    currentFrontPartIds,
   );
   assert.equal(
     JSON.stringify(data),

@@ -4,6 +4,8 @@
 
 2026-10-03 整合時，runtime 可合法新增已驗證的資產 consumer。因此 `lib/city/*.ts`／`*.js` 的交接 SHA 改為核對完整 `baseRevision` 的不可變 Git blob，歷史 SHA 不會被當前整合覆寫；數值稽核仍執行當前 TypeScript consumer 和當前 GIS。其餘 GIS（包括 `lib/city/` 的來源 JSON）、GLB、PNG、Blender、規則、工具、來源文件仍核對工作樹。缺少歷史 commit 時明確失敗並提示取得完整歷史，不回退到當前檔案。工具自身 SHA／總 fingerprint 隨這次明確驗證器修改更新，建築 ledger、來源幾何、A01–A04 數值及 WebGL `not_run` 狀態不變；遷移逐檔差異記錄於 `qa/hash-contract-migration.json`。
 
+A01 以 `baseRevision` 的地標替代規則及其依賴，選出當時列入對照的 7,794 個建築多邊形。新增地標後仍可逐筆重現這份清單。高度、屋頂、投影與地面計算繼續使用工作樹中的程式與 GIS 資料。
+
 **整包狀態是 `partial`。** A01 的來源規則／數值對照、A03 的 CPU 研究、A04 的來源核對已完成各自離線範圍；A02 尚缺 10×10 m 實際 coupon 與新四條件 CPU 渲染。所有 WebGL、城市畫面改善、效能與發布均 `not_run`。本包不引用歷史截圖為本輪通過證據。
 
 ## 實際結果

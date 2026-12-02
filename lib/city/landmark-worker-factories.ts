@@ -22,7 +22,48 @@ import { planHarbourPodium } from './assets/harbour-podium';
 import { planConventionEntries } from './assets/convention-entry';
 import type { ResolvedExtraPlan } from './landmark-extra-plan';
 import { assertResolvedPlan } from './landmark-worker-protocol';
-export type ResolvedLandmarkPlan = ResolvedGroundPlan | ResolvedExtraPlan;
+import type { ResolvedGroundPlanBase } from './landmark-worker-protocol';
+import {
+  CIVIC_LANDMARK_SITES,
+  isCivicLandmarkId,
+  type CivicLandmarkId,
+} from './civic-landmark-sites';
+import { createCentralLibrary } from './assets/civic-central-library';
+import { createSunTower } from './assets/civic-sun-tower';
+import { createHotelEurope } from './assets/civic-hotel-europe';
+
+import { createFairmontHotel } from './assets/civic-fairmont-hotel';
+import { createArtGallery } from './assets/civic-art-gallery';
+import { createHolyRosary } from './assets/civic-holy-rosary';
+import { createButterfly } from './assets/civic-butterfly';
+import { createQube } from './assets/civic-qube';
+
+import { createSylviaHotel } from './assets/civic-sylvia-hotel';
+import { createHotelGeorgia } from './assets/civic-hotel-georgia';
+import { createDominionBuilding } from './assets/civic-dominion-building';
+import { createMuseumOfVancouver } from './assets/civic-museum-of-vancouver';
+import { createPacificCentral } from './assets/civic-pacific-central';
+
+const civicFactories = {
+  'sylvia-hotel': createSylviaHotel,
+  'hotel-georgia': createHotelGeorgia,
+  'dominion-building': createDominionBuilding,
+  'museum-of-vancouver': createMuseumOfVancouver,
+  'pacific-central': createPacificCentral,
+  'fairmont-hotel': createFairmontHotel,
+  'art-gallery': createArtGallery,
+  'holy-rosary': createHolyRosary,
+  butterfly: createButterfly,
+  qube: createQube,
+
+  'central-library': createCentralLibrary,
+  'sun-tower': createSunTower,
+  'hotel-europe': createHotelEurope,
+};
+export type ResolvedLandmarkPlan =
+  | ResolvedGroundPlan
+  | ResolvedExtraPlan
+  | (ResolvedGroundPlanBase & { kind: CivicLandmarkId });
 
 function same(a: unknown, b: unknown): boolean {
   if (typeof a === 'number' && typeof b === 'number')
@@ -151,6 +192,10 @@ export function createWorkerLandmark(
   } else if (plan.kind === 'vancouver-house') {
     placement(plan.placement, VANCOUVER_HOUSE_CONTRACT.placement);
     group = createVancouverHouse(detail);
+  } else if (isCivicLandmarkId(plan.kind)) {
+    const id = plan.kind;
+    placement(plan.placement, CIVIC_LANDMARK_SITES[id].placement);
+    group = civicFactories[id](detail);
   } else throw new Error('Unsupported resolved landmark');
   // Harbour/Vancouver House had a main-sampled base; carry that exact snapshot.
   group.userData.placement = { ...plan.placement };

@@ -10,6 +10,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {assertProtectedSources,projectBeforeCharacter,projectBeforeSeating} from './adapters/seating-source-compatibility.mjs';
 import {reviewedWaterfrontConsumerFixture} from './adapters/waterfront-authority-source-compatibility.mjs';
+import {projectBeforeLibrary} from './adapters/library-source-compatibility.mjs';
 import {projectBeforeStreetPilot} from './adapters/street-pilot-source-compatibility.mjs';
 
 test('Exact metre triangle charts retain transformed box attributes',()=>{
@@ -82,6 +83,10 @@ test('Reviewed Waterfront split changes only exact merged-mesh metadata and reta
  assert.deepEqual(restored,baseline,'all other stored geometry, navigation and source receipts stay exact');
  const changed=structuredClone(baseline);changed.interiors.find(s=>s.id==='waterfront').geometry.triangles++;
  assert.throws(()=>reviewedWaterfrontConsumerFixture(changed,source));
+ for(const delta of ["if (typeof museum === 'number') return museum;", "return mode === 'walk' && museum !== null;"]) {
+   assert.ok(source.includes(delta));
+   assert.throws(()=>reviewedWaterfrontConsumerFixture(baseline,source.replace(delta, 'return undefined;')),/Protected pre-seating source drift/);
+ }
  assert.throws(()=>reviewedWaterfrontConsumerFixture(baseline,source+'\n// unreviewed\n'),/Protected pre-seating source drift/);
 });
 
@@ -109,7 +114,7 @@ test('Reviewed seating, character, camera and pilot finishes project to unchange
 test('The prior seating-only navigation remains acceptable without requiring character-selection additions', () => {
   const { baseline, sources } = protectedSources();
   const path = 'lib/city/navigation.ts';
-  let source = sources[path];
+  let source = projectBeforeLibrary(path, sources[path]).source;
   for (const [before, after] of [
     ["import { makeCitizen, type CitizenCharacter } from './citizen';", "import { makeCitizen } from './citizen';"],
     ["  character: CitizenCharacter = 'male';\n", ''],
@@ -142,7 +147,8 @@ test('Both seated-source fixtures and the original pre-seating navigation fixtur
   const { baseline, sources } = protectedSources();
   const path = 'lib/city/navigation.ts';
   const current = assertProtectedSources(sources, baseline).compatibility.find(row => row.path === path);
-  assert(current.reviewed.every(label => label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
+  assert(current.reviewed.includes('Central Library navigation'));
+  assert(current.reviewed.every(label => label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
     'the current seated-source fixture must preserve all seating and curb code');
   const curbDelta = `        // Only explicit, static curb chunks from the source road group. Keep
         // them out of placement raycasts and navigation height sampling.
@@ -154,7 +160,8 @@ test('Both seated-source fixtures and the original pre-seating navigation fixtur
         ),
 `;
   assert.equal(sources[path].split(curbDelta).length - 1, 1, 'upstream curb-only fixture delta exists');
-  const legacySources = { ...sources, [path]: sources[path].replace(curbDelta, '') };
+  const beforeLibrary = projectBeforeLibrary(path, sources[path]).source;
+  const legacySources = { ...sources, [path]: beforeLibrary.replace(curbDelta, '') };
   const legacyHashes = { ...baseline, [path]: '6f0f78bb67395e0892ab8fff84187161be17657403151415ca0dbe28e3bd2802' };
   for (const source of [legacySources[path], projectBeforeCharacter(path, legacySources[path]).source]) {
     const audit = assertProtectedSources({ ...legacySources, [path]: source }, legacyHashes);
@@ -172,7 +179,7 @@ test('Both seated-source fixtures and the original pre-seating navigation fixtur
 test('Character compatibility rejects mutated, incomplete, duplicated or relocated selection additions', () => {
   const { baseline, sources } = protectedSources();
   const path = 'lib/city/navigation.ts';
-  const source = sources[path];
+  const source = projectBeforeLibrary(path, sources[path]).source;
   const field = "  character: CitizenCharacter = 'male';\n";
   for (const [before, after] of [
     ['    this.walker.setCharacter(character);', "    this.walker.setCharacter('male');"],
@@ -191,7 +198,7 @@ test('Character compatibility rejects mutated, incomplete, duplicated or relocat
 
 test('Camera compatibility rejects altered, missing or duplicated camera changes without weakening movement or material hashes', () => {
   const { baseline, sources } = protectedSources();
-  const path = 'lib/city/navigation.ts', source = sources[path];
+  const path = 'lib/city/navigation.ts', source = projectBeforeLibrary(path, sources[path]).source;
   for (const [before, after] of [
     ['this.mode === \'walk\' ? clampTravelPitch(pitch)', 'this.mode === \'walk\' ? pitch'],
     ["if (this.mode !== 'walk' && !this.clearGround(x, z)", "if (!this.clearGround(x, z)"],
@@ -205,8 +212,23 @@ test('Camera compatibility rejects altered, missing or duplicated camera changes
   }
 });
 
+test('Library audit rejects changes to its floor dispatch and requested camera distance', () => {
+  const { baseline, sources } = protectedSources();
+  const path = 'lib/city/navigation.ts', source = sources[path];
+  for (const [before, after] of [
+    ["if (library !== undefined) return mode === 'walk' && library !== null;", 'if (library !== undefined) return true;'],
+    ['Math.max(0.1, requestedArm)', 'Math.max(0.1, pos.distanceTo(walkTarget))'],
+  ]) {
+    assert(source.includes(before));
+    assert.throws(() => assertProtectedSources({ ...sources, [path]: source.replace(before, after) }, baseline),
+      /reviewed Central Library navigation/);
+  }
+});
+
 test('Seating compatibility rejects changes to driving, walking, collision, camera, bench geometry or the reviewed seat implementation', () => {
   const { baseline, sources } = protectedSources();
+  const navigation = 'lib/city/navigation.ts';
+  sources[navigation] = projectBeforeLibrary(navigation, sources[navigation]).source;
   for (const [path, before, after] of [
     ['lib/city/navigation.ts', 'ROADSTER_TOP_SPEED : 21', 'ROADSTER_TOP_SPEED : 22'],
     ['lib/city/navigation.ts', "pressed('shift') ? 12 : 4", "pressed('shift') ? 12 : 5"],
@@ -234,7 +256,7 @@ test('Pilot compatibility rejects missing, duplicated or mutated hooks, finish a
   const { baseline, sources } = protectedSources();
   const review = JSON.parse(readFileSync(new URL('./adapters/reviewed-street-pilot.json', import.meta.url), 'utf8'));
   for (const row of review.files) {
-    const source = sources[row.path];
+    const source = projectBeforeLibrary(row.path, sources[row.path]).source;
     const projected = projectBeforeStreetPilot(row.path, source);
     assert(projected.reviewed.length);
     assert.equal(createHash('sha256').update(source).digest('hex'), row.reviewedSha256);

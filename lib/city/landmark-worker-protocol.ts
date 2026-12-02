@@ -1,6 +1,8 @@
 /** Shared by main and the module worker; no DOM or Engine imports. */
+import type { CivicLandmarkId } from './civic-landmark-sites';
 export const LANDMARK_WORKER_VERSION = 'vancouver-landmarks-2026-09-06-v1';
 export type LandmarkId =
+  | CivicLandmarkId
   | 'science'
   | 'canada'
   | 'marine'

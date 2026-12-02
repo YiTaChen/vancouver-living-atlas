@@ -12,6 +12,8 @@ import { paintStartupProgress } from './startup-progress';
 import { GraphicsUnavailableError } from './startup-error';
 import { ScenePreparationQueue } from './scene-preparation';
 import { PublicInteriors } from './interiors';
+import { LibraryVisit } from './library-visit';
+import { trimLibraryTerrainTriangle } from './library-excavation';
 import { isMobileGraphics, supportsHDRTarget } from './graphics-profile';
 import { SkyEffects } from './sky-effects';
 import {
@@ -218,6 +220,8 @@ export class CityEngine {
   landmarkDetails: LandmarkDetail[] = [];
   siwashRock: SiwashRockDetail | null = null;
   interiors: PublicInteriors | null = null;
+  libraryVisit: LibraryVisit | null = null;
+  libraryGroundCover: THREE.Mesh | null = null;
   landmarkWorker: LandmarkWorkerClient<THREE.Group> | null = null;
   landmarkWarmup: LandmarkGpuWarmup | null = null;
   prepareLandmark?: (
@@ -310,6 +314,7 @@ export class CityEngine {
     element: HTMLButtonElement;
     position: THREE.Vector3;
     id: string;
+    range: number;
   }[] = [];
   minimap: LocalMinimap | null = null;
   discoveryTarget: DiscoveryTarget | null = null;
@@ -698,8 +703,9 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.landmarks-medium-and-ground-plan');
     }
-    createLandmarks(this);
+    const libraryExterior = createLandmarks(this);
     this.interiors = new PublicInteriors(this);
+    this.libraryVisit = new LibraryVisit(this, libraryExterior);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('collision.waterworld-and-footprints');
     }
@@ -1213,6 +1219,7 @@ export class CityEngine {
       );
     else this.landmarkDetails.forEach((l) => l.update());
     this.interiors?.update();
+    this.libraryVisit?.update();
     this.updateShadowFrustum();
     if (this.settings.traffic)
       this.traffic?.vehicleAssets.prepareRender(this.camera);
@@ -1406,6 +1413,7 @@ export class CityEngine {
   makeLand() {
     // Shared triangle vertices need the same elevation/park classification.
     // Keep exact coordinates (no quantization) and release caches after build.
+    const libraryCover = { positions: [] as number[], colors: [] as number[] };
     const samples = new Map<string, { height: number; color: number }>();
     const sample = (x: number, z: number) => {
       const key = `${x}:${z}`;
@@ -1463,6 +1471,7 @@ export class CityEngine {
           );
           colors.push(c.r, c.g, c.b);
         }
+        trimLibraryTerrainTriangle(positions, colors, libraryCover);
       }
     }
     // One physical terrain mesh remains first in terrain.children, including
@@ -1504,6 +1513,16 @@ export class CityEngine {
     mesh.receiveShadow = true;
     mesh.userData.walkSurface = true;
     this.terrain.add(mesh);
+    if (libraryCover.positions.length) {
+      this.libraryGroundCover = new THREE.Mesh(
+        this.geometry(libraryCover.positions, undefined, libraryCover.colors),
+        mesh.material,
+      );
+      this.libraryGroundCover.name = 'Library Square ground when city buildings are hidden';
+      this.libraryGroundCover.receiveShadow = true;
+      this.libraryGroundCover.visible = !this.settings.buildings;
+      this.scene.add(this.libraryGroundCover);
+    }
   }
   polygonMesh(poly: number[][][], color: number, offset = 0.5) {
     const positions: number[] = [],
@@ -1622,6 +1641,7 @@ export class CityEngine {
     if (this.flight?.attached) this.flight.detach();
     this.placement?.cancel();
     const v = VIEWS.find((p) => p.id === id) || VIEWS[0];
+    if (v.id === 'central-library') void this.libraryVisit?.prepare();
     this.fly(v, animate);
   }
   fly(v: Viewpoint, animate = true) {
@@ -1630,22 +1650,60 @@ export class CityEngine {
       this.skyTrainTravel.setOverview(true);
     this.travelReturn?.invalidate(true);
     this.completeLocalMapTransition();
-    const distance =
-        v.distance *
-        (v.distance >= 7800
-          ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
-          : 1),
-      [x, z] = project(v.coord),
+    const halfFov = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    const minimumWidthDistance = v.framingWidth
+      ? v.framingWidth / (2 * Math.tan(halfFov) * this.camera.aspect)
+      : 0;
+    const overviewScale =
+      v.distance >= 7800
+        ? Math.max(1, Math.min(1.8, 0.85 / this.camera.aspect))
+        : 1;
+    // Orbit still pivots at the site; the initial view fits between the touch controls.
+    let topFraction = 0;
+    let bottomFraction = 0;
+    const portrait = this.camera.aspect < 1;
+    if (v.framingWidth && (portrait || this.container.clientHeight <= 500)) {
+      const hud = this.container.closest('.atlas.touch-ui:not(.hud-hidden)');
+      const toolbar = hud?.querySelector('.mode-switch');
+      if (hud && toolbar) {
+        const canvas = this.container.getBoundingClientRect();
+        let top = toolbar.getBoundingClientRect().bottom;
+        if (portrait) {
+          const notes = hud.querySelector('.discovery-launch');
+          if (notes) top = Math.max(top, notes.getBoundingClientRect().bottom);
+          const places = hud.querySelector('.explore-panel');
+          const list = places?.getBoundingClientRect();
+          if (list && list.height > 0) {
+            bottomFraction = THREE.MathUtils.clamp(
+              (canvas.bottom - list.top + 8) / canvas.height,
+              0, 0.35,
+            );
+          }
+        }
+        topFraction = THREE.MathUtils.clamp(
+          (top - canvas.top + (portrait ? 8 : 0)) / canvas.height,
+          0, 0.4,
+        );
+      }
+    }
+    const distance = Math.max(
+      minimumWidthDistance,
+      (v.distance * overviewScale) / (1 - topFraction - bottomFraction),
+    );
+    const aimLift =
+      topFraction || bottomFraction
+        ? ((topFraction - bottomFraction) * distance * Math.tan(halfFov)) /
+          Math.cos(v.elevation)
+        : 0;
+    const [x, z] = project(v.coord),
       target = new THREE.Vector3(
         x,
-        this.elevation(x, z) + (v.targetHeight || 0),
+        this.elevation(x, z) + (v.targetHeight || 0) + aimLift,
         z,
       ),
       pos = new THREE.Vector3(
         x + Math.sin(v.azimuth) * Math.cos(v.elevation) * distance,
-        this.elevation(x, z) +
-          (v.targetHeight || 0) +
-          Math.sin(v.elevation) * distance,
+        target.y + Math.sin(v.elevation) * distance,
         z + Math.cos(v.azimuth) * Math.cos(v.elevation) * distance,
       );
     if (animate)
@@ -1955,6 +2013,7 @@ export class CityEngine {
     if (this.railway) this.railway.group.visible = settings.trains;
     if (this.harbour) this.harbour.group.visible = settings.harbour;
     this.landmarks.visible = settings.buildings;
+    if (this.libraryGroundCover) this.libraryGroundCover.visible = !settings.buildings;
     this.detailedTrees?.update(true);
     this.updateLighting(true);
     this.updateShadowFrustum?.();
@@ -2337,6 +2396,19 @@ export class CityEngine {
       bcplace: 70,
       lookout: 180,
       marine: 106,
+      'central-library': 43,
+      'sun-tower': 84,
+      'hotel-europe': 26,
+      'fairmont-hotel': 115,
+      'art-gallery': 36,
+      'holy-rosary': 69,
+      'butterfly': 182,
+      'qube': 73,
+      'sylvia-hotel': 34,
+      'hotel-georgia': 55,
+      'dominion-building': 51,
+      'museum-of-vancouver': 30,
+      'pacific-central': 28,
       convention: 38,
       harbour: 30,
       canada: 70,
@@ -2365,6 +2437,7 @@ export class CityEngine {
         element: el,
         position: new THREE.Vector3(x, this.elevation(x, z) + heights[v.id], z),
         id: v.id,
+        range: v.labelRange ?? 10500,
       });
     }
   }
@@ -2382,7 +2455,7 @@ export class CityEngine {
           p.x < 0.94 &&
           p.y > -0.85 &&
           p.y < 0.77 &&
-          distance < 10500 &&
+          distance < l.range &&
           this.settings.mode === 'orbit';
       l.element.style.display = visible ? 'flex' : 'none';
       if (visible)
@@ -2489,6 +2562,7 @@ export class CityEngine {
     this.controls?.dispose();
     this.landmarkDetails.forEach((l) => l.disposePending());
     this.siwashRock?.dispose();
+    this.libraryVisit?.dispose();
     this.siwashRock = null;
     this.sceneryPreparation.dispose();
     this.landmarkWarmup?.dispose();

@@ -20,6 +20,7 @@ export class LandmarkDetail {
     private e: CityEngine,
     private create: (detail: boolean) => THREE.Group,
     private groundPlan?: ResolvedGroundPlanBase,
+    private maxDetailDistance = Infinity,
   ) {
     this.medium = create(false);
     const p = this.medium.userData.placement;
@@ -129,7 +130,10 @@ export class LandmarkDetail {
     (this.e.data.nightMaterials ||= []).push(...list);
   }
   update() {
-    const range = QUALITY[this.e.settings.quality].landmarkDistance;
+    const range = Math.min(
+      QUALITY[this.e.settings.quality].landmarkDistance,
+      this.maxDetailDistance,
+    );
     const distance = this.bounds.distanceToPoint(this.e.camera.position);
     const active =
       this.e.settings.buildings &&

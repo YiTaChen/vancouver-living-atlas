@@ -9,6 +9,15 @@ const review = JSON.parse(
 );
 const sha = (source) => createHash('sha256').update(source).digest('hex');
 
+// The museum contributes only two exterior-ground dispatches. Strip these
+// exact additions so the existing full-file Waterfront receipt still owns
+// every other byte, including the furniture, obstacles and geometry.
+const museumAdditions = [
+  "import { museumForecourtFoot } from './museum-forecourt';\n",
+  "    const museum = this.e.settings?.buildings !== false ? museumForecourtFoot(x, z) : undefined;\n    if (typeof museum === 'number') return museum;\n",
+  "    const museum = this.e.settings?.buildings !== false ? museumForecourtFoot(x, z) : undefined;\n    if (museum !== undefined) return mode === 'walk' && museum !== null;\n",
+];
+
 /** Audit-only source projection. The current constructors still run in the
  * material consumers. A complete exact-byte guard prevents the reviewed hall
  * authority/split delta from hiding any future bench, collider or material edit.
@@ -19,6 +28,11 @@ export function projectBeforeWaterfrontAuthority(path, source) {
     (!source.includes('WaterfrontAuthority') && !source.includes('legacyHall'))
   )
     return { source, reviewed: [] };
+  const museum = source.includes('museumForecourtFoot');
+  if (museum) for (const addition of museumAdditions) {
+    assert.equal(source.split(addition).length, 2, 'Protected pre-seating source drift: museum exterior-ground dispatch');
+    source = source.replace(addition, '');
+  }
   assert.equal(
     sha(source),
     review.reviewedSha256,
@@ -35,7 +49,7 @@ export function projectBeforeWaterfrontAuthority(path, source) {
   assert.equal(sha(prior), review.priorSha256);
   return {
     source: prior,
-    reviewed: ['reviewed Waterfront authority and legacy-hall separation'],
+    reviewed: ['reviewed Waterfront authority and legacy-hall separation', ...(museum ? ['museum exterior footbridges'] : [])],
   };
 }
 

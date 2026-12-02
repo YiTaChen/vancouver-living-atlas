@@ -95,7 +95,12 @@ function actualEngineMethods() {
     },
   ).outputText;
   const D = require('delaunator'),
-    context = { THREE, ...geo, Delaunator: D.default ?? D },
+    context = {
+      THREE,
+      ...geo,
+      Delaunator: D.default ?? D,
+      trimLibraryTerrainTriangle: load('lib/city/library-excavation.ts').trimLibraryTerrainTriangle,
+    },
     module = { exports: {} };
   new Function(...Object.keys(context), 'module', 'exports', code)(
     ...Object.values(context),
@@ -149,6 +154,7 @@ export function createFixture({ harmonize = true } = {}) {
   };
   const e = {
     data: {},
+    settings: { buildings: true },
     scene: new THREE.Scene(),
     roads: new THREE.Group(),
     terrain: new THREE.Group(),

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
-import ts from 'typescript';
 import { cityModule } from './helpers/city-modules.mjs';
 
 const { createRoadSurfaces } = await import(cityModule('road-surfaces'));
@@ -10,39 +9,7 @@ const { addStreetMeshes } = await import(cityModule('street-meshes'));
 const { walkableGroundMeshes } = await import(cityModule('ground-surface'));
 const { BusAccessibility } = await import(cityModule('bus-accessibility'));
 const { unproject } = await import(cityModule('geo'));
-const navigation = ts.createSourceFile(
-  'navigation.ts',
-  await readFile('lib/city/navigation.ts', 'utf8'),
-  ts.ScriptTarget.Latest,
-  true,
-);
-const cls = navigation.statements.find(
-  (node) =>
-    ts.isClassDeclaration(node) && node.name.text === 'StreetNavigation',
-);
-const groundHeight = cls.members.find(
-  (node) =>
-    ts.isMethodDeclaration(node) &&
-    node.name.getText(navigation) === 'groundHeight',
-);
-// Execute the actual cached-index adapter without constructing DOM controls,
-// walkers or vehicle models that are unrelated to the obstruction source.
-const code = ts.transpileModule(
-  `
-  import * as THREE from '${import.meta.resolve('three')}';
-  import { GroundSurfaceIndex, walkableGroundMeshes } from '${cityModule('ground-surface')}';
-  export class NavigationProbe { ${groundHeight.getText(navigation)} }
-`,
-  {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  },
-).outputText;
-const { NavigationProbe } = await import(
-  'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
-);
+const { StreetNavigation } = await import(cityModule('navigation'));
 
 function geometry(positions, normals, colors, uv) {
   const result = new THREE.BufferGeometry();
@@ -66,8 +33,9 @@ function host() {
     interiors: { height: () => undefined },
   };
 }
+// Use the production navigation methods without constructing input controls or vehicles.
 const probe = (e) =>
-  Object.assign(new NavigationProbe(), { e, groundSurface: null });
+  Object.assign(Object.create(StreetNavigation.prototype), { e, groundSurface: null });
 function release(e) {
   const resources = new Set(e.extraTextures ?? []);
   e.scene.traverse((node) => {

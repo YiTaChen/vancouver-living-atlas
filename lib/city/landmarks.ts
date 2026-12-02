@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createGalleryApproachSurface } from './assets/civic-art-gallery';
 import { SECONDARY_LANDMARK_PLACEMENTS } from './assets/secondary-landmarks';
 import { VANCOUVER_HOUSE_CONTRACT } from './assets/vancouver-house';
 import { LandmarkDetail } from './landmark-detail';
@@ -19,6 +20,11 @@ import { SCIENCE_ENTRY_CONTRACT } from './assets/science-entry';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { project, hash } from './geo';
 import type { CityEngine } from './engine';
+import {
+  CIVIC_LANDMARK_IDS,
+  CIVIC_LANDMARK_SITES,
+  isCivicLandmarkId,
+} from './civic-landmark-sites';
 
 // All landmark meshes below are original parametric geometry. Dimensions and
 // coordinates come from primary architectural references and public map data.
@@ -222,9 +228,17 @@ export function createLandmarks(engine: CityEngine) {
         },
       ),
     );
+  for (const kind of CIVIC_LANDMARK_IDS) {
+    plans.push({
+      schema: 1,
+      sourceRevision: 'vancouver-civic-sites-v2',
+      kind,
+      placement: CIVIC_LANDMARK_SITES[kind].placement,
+    });
+  }
   engine.data.landmarkGroundPlans = plans;
   // One immutable sample snapshot for initial medium and later Ultra. The pure
-  // seven-factory registry can be used synchronously now or by Stage 9 Worker.
+  // registry can be used synchronously now or by the landmark worker.
   const order = [
     'science',
     'canada',
@@ -233,16 +247,25 @@ export function createLandmarks(engine: CityEngine) {
     'marine',
     'convention',
     'vancouver-house',
+    ...CIVIC_LANDMARK_IDS,
   ] as const;
+  let libraryExterior: LandmarkDetail | undefined;
   for (const kind of order) {
     const plan = plans.find((plan) => plan.kind === kind)!;
-    engine.landmarkDetails.push(
-      new LandmarkDetail(
-        engine,
-        (detail) => createWorkerLandmark(detail, plan),
-        plan,
-      ),
+    const landmark = new LandmarkDetail(
+      engine,
+      (detail) => createWorkerLandmark(detail, plan),
+      plan,
+      isCivicLandmarkId(kind)
+        ? CIVIC_LANDMARK_SITES[kind].detailDistance
+        : undefined,
     );
+    if (kind === 'central-library') libraryExterior = landmark;
+    if (kind === 'art-gallery') {
+      // The exterior stairs remain under the player's feet through LOD swaps.
+      landmark.holder.add(createGalleryApproachSurface());
+    }
+    engine.landmarkDetails.push(landmark);
   }
   // Burrard, Granville, and Cambie: bridge decks follow actual endpoints.
   b.collisionScope = true;
@@ -252,6 +275,7 @@ export function createLandmarks(engine: CityEngine) {
   b.finish();
   // Terrain-aligned offshore anchor, without new boat/flight solids.
   engine.siwashRock = new SiwashRockDetail(engine);
+  return libraryExterior;
 }
 function bridge(
   b: Builder,
