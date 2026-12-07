@@ -16,6 +16,7 @@ export class SkyEffects {
   qaTime: number | null = null;
   atmosphereVisibility = 1;
   readonly group = new THREE.Group();
+  readonly moonWaterLight = { value: new THREE.Vector4(0, -1, 0, 0) };
   private cycle = new NightSkyCycle();
   private stars: THREE.Points;
   private dome: THREE.Mesh;
@@ -151,6 +152,18 @@ export class SkyEffects {
     const visibility = THREE.MathUtils.clamp(this.atmosphereVisibility, 0, 1);
     u.sunOn.value = s.sun ? visibility : 0;
     u.moonOn.value = s.moon ? visibility : 0;
+    const moon = u.moonDir.value;
+    const illuminated = (1 - Math.cos(u.phase.value * Math.PI * 2)) / 2;
+    this.moonWaterLight.value.set(
+      moon.x,
+      moon.y,
+      moon.z,
+      u.moonOn.value *
+        u.night.value *
+        illuminated *
+        (1 - u.eclipse.value * 0.94) *
+        THREE.MathUtils.smoothstep(moon.y, 0.015, 0.15),
+    );
     u.aurora.value =
       s.aurora && (s.auroraMode === 'always' || cycle.aurora)
         ? s.auroraIntensity * visibility

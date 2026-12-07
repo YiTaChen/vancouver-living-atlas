@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
-import { project, hash, inPolygon } from './geo';
+import { MX, MZ, project, hash, inPolygon } from './geo';
 import { projectStartupPolygons } from './startup-data-polygons';
 export function makeContext(e: CityEngine) {
   const d = e.data.contextTerrain;
@@ -47,11 +47,25 @@ export function makeContext(e: CityEngine) {
   const mask = projectStartupPolygons(e.data['context-land']);
   const pos: number[] = [],
     col: number[] = [];
-  // Keep the same linear colour arithmetic while avoiding two short-lived
-  // Color objects for every emitted vertex (six vertices per retained cell).
   const color = new THREE.Color(),
     baseColor = new THREE.Color(),
     highColor = new THREE.Color(0x89968c);
+  // Colour the existing elevation samples once at startup. Concave valleys
+  // carry darker forest, while steep upper ridges expose lighter rock.
+  const forest = new THREE.Color(0x284947),
+    upland = new THREE.Color(0x576968),
+    rock = new THREE.Color(0xa59f91),
+    slopeColor = new THREE.Color();
+  const relief = new Float32Array(xs.length * zs.length * 3);
+  const corners = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 0],
+    [1, 1],
+    [0, 1],
+  ] as const;
+  const sampleRadius = 180;
   for (let i = 0; i < xs.length - 1; i++)
     for (let j = 0; j < zs.length - 1; j++) {
       const lon = (xs[i] + xs[i + 1]) / 2,
@@ -62,15 +76,10 @@ export function makeContext(e: CityEngine) {
       if (!mask.some((p) => inPolygon(center, p))) continue;
       baseColor.setHex(lat > 49.32 ? 0x416753 : 0x8f9b86);
       const shade = 0.95 + hash(i * 421 + j) * 0.06;
-      const verts = [
-        [xs[i], zs[j]],
-        [xs[i + 1], zs[j]],
-        [xs[i + 1], zs[j + 1]],
-        [xs[i], zs[j]],
-        [xs[i + 1], zs[j + 1]],
-        [xs[i], zs[j + 1]],
-      ];
-      for (const c of verts) {
+      for (const [di, dj] of corners) {
+        const ix = i + di,
+          iz = j + dj;
+        const c = [xs[ix], zs[iz]];
         const [x, z] = project(c);
         let y = Math.max(2, sample(c[0], c[1]));
         if (
@@ -87,6 +96,39 @@ export function makeContext(e: CityEngine) {
           .copy(baseColor)
           .lerp(highColor, Math.max(0, y - 750) / 1500)
           .multiplyScalar(shade);
+        if (c[1] > 49.32 && y > 75) {
+          const key = (iz * xs.length + ix) * 3;
+          if (!relief[key]) {
+            const east = sample(c[0] + sampleRadius / MX, c[1]),
+              west = sample(c[0] - sampleRadius / MX, c[1]),
+              north = sample(c[0], c[1] + sampleRadius / MZ),
+              south = sample(c[0], c[1] - sampleRadius / MZ);
+            const slope =
+              Math.hypot(east - west, north - south) / (2 * sampleRadius);
+            const convexity = y - (east + west + north + south) / 4;
+            const crown = THREE.MathUtils.smoothstep(convexity, -15, 22);
+            const exposed =
+              THREE.MathUtils.smoothstep(slope, 0.46, 0.95) *
+              THREE.MathUtils.smoothstep(y, 430, 1100);
+            slopeColor
+              .copy(forest)
+              .lerp(
+                upland,
+                0.14 +
+                  0.42 * crown +
+                  0.36 * THREE.MathUtils.smoothstep(y, 550, 1250),
+              )
+              .lerp(rock, exposed * (0.48 + 0.52 * crown))
+              .multiplyScalar(0.76 + 0.3 * crown);
+            slopeColor.toArray(relief, key);
+          }
+          slopeColor.fromArray(relief, key);
+          color.lerp(
+            slopeColor,
+            THREE.MathUtils.smoothstep(y, 75, 245) *
+              THREE.MathUtils.smoothstep(c[1], 49.32, 49.335),
+          );
+        }
         col.push(color.r, color.g, color.b);
       }
     }

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
@@ -78,7 +80,13 @@ const e = Object.assign(new Methods(), {
   renderer: { domElement: { clientHeight: 900 }, shadowMap: { needsUpdate: false } },
   controls: { target: new THREE.Vector3(), enabled: true },
   settings: { harbour: true, mode: 'orbit', buildings: true, quality: 'balanced' },
-  uniforms: { time: { value: 0 }, night: { value: 0 } },
+  extraTextures: new Set(),
+  uniforms: {
+    time: { value: 0 },
+    night: { value: 0 },
+    skyHorizon: { value: new THREE.Color() },
+    skyZenith: { value: new THREE.Color() },
+  },
   landmarkDetails: [],
   busVisit: null,
   stats: {},
@@ -339,6 +347,20 @@ test('far overview hides harbour traffic, close views reveal it, and player boat
   assert(!boat.model.visible && !boat.wake.visible);
   e.settings.harbour = true;
 });
+test('Coal Harbour launch reflects North Shore terrain to the north and downtown roofs to the south', () => {
+  const generator = fileURLToPath(new URL('../tools/generate-coal-harbour-reflection.mjs', import.meta.url));
+  execFileSync(process.execPath, [generator, '--check']);
+  const { anchor, terrainRoofs } = json('lib/city/coal-harbour-horizon.json');
+  assert.deepEqual(anchor, [-123.1225, 49.293]);
+  const at = (degrees, channel) => terrainRoofs[2 * Math.floor(degrees * 512 / 360) + channel];
+  for (const degrees of [11.25, 22.5, 337.5]) {
+    assert(at(degrees, 0) > at(degrees, 1), 'North Shore terrain rises above local roofs');
+  }
+  for (const degrees of [157.5, 180, 202.5]) {
+    assert(at(degrees, 1) > 3 * at(degrees, 0), 'downtown towers stand high above the ground');
+  }
+});
+
 test('sailing wave shaders attach all uniforms, preserve shader chunks and share the boat clock', () => {
   e.water = new THREE.Mesh(
     new THREE.PlaneGeometry(80000, 80000),
@@ -352,9 +374,18 @@ test('sailing wave shaders attach all uniforms, preserve shader chunks and share
   boat.state.x = 30;
   boat.time = 12;
   waves.update();
-  for (const mesh of [e.water, e.scene.children.at(-1)]) {
-    // The patch was added before the subsequent player model/wake; inspect by geometry below instead.
-    if (mesh !== e.water) continue;
+  const patch = e.scene.getObjectByName('Sailing wave patch');
+  assert(patch.visible);
+  assert.equal(patch.position.x, 30);
+  assert(patch.geometry.index.count / 3 <= 11000);
+  assert.equal(e.extraTextures.size, 2);
+  const [chop, coastline] = e.extraTextures;
+  assert.equal(coastline.image.data.byteLength, 1024);
+  assert.equal(chop.image.data.byteLength, 8192);
+  assert.equal(chop.minFilter, THREE.LinearMipmapLinearFilter);
+  assert(chop.generateMipmaps);
+  assert.equal(chop.wrapS, THREE.RepeatWrapping);
+  for (const mesh of [e.water, patch]) {
     const shader = {
       uniforms: {},
       vertexShader: THREE.ShaderLib.standard.vertexShader,
@@ -363,20 +394,14 @@ test('sailing wave shaders attach all uniforms, preserve shader chunks and share
     mesh.material.onBeforeCompile(shader);
     assert.equal(shader.uniforms.uWaveActive.value, 1);
     assert.equal(shader.uniforms.uWaveTime.value, 12);
-    assert(shader.fragmentShader.includes('seaWave'));
+    assert.equal(shader.uniforms.uSeaChop.value, chop);
+    assert.equal(shader.uniforms.uCoalHarbourHorizon.value, coastline);
+    assert.equal(shader.uniforms.uSeaHorizon, e.uniforms.skyHorizon);
+    assert.equal(shader.uniforms.uSeaZenith, e.uniforms.skyZenith);
+    assert(shader.fragmentShader.includes('seaPhases(seaPoint, uWaveTime)'));
+    assert(shader.fragmentShader.includes('#include <opaque_fragment>'));
+    assert.equal(shader.vertexShader.includes('transformed.y+=seaWave'), mesh === patch);
   }
-  const patch = e.scene.children.find(
-    (o) => o.geometry?.parameters?.widthSegments === 120,
-  );
-  assert(patch.visible);
-  assert.equal(patch.position.x, 30);
-  const shader = {
-    uniforms: {},
-    vertexShader: THREE.ShaderLib.standard.vertexShader,
-    fragmentShader: THREE.ShaderLib.standard.fragmentShader,
-  };
-  patch.material.onBeforeCompile(shader);
-  assert(shader.vertexShader.includes('transformed.y+=seaWave'));
   e.navigation.mode = 'orbit';
   waves.update();
   assert(!patch.visible);

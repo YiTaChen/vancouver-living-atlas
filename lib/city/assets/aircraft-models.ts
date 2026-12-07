@@ -7,6 +7,11 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  finishFloatplaneGlass,
+  floatplanePontoon,
+  floatplaneWing,
+} from './floatplane-surfaces';
 import { installVehicleSurface } from './vehicle-surface';
 
 export type AircraftKind = 'helicopter' | 'seaplane';
@@ -90,13 +95,16 @@ class SolidBatch {
     const g = source.index ? source.toNonIndexed() : source;
     if (source !== g) source.dispose();
     for (const key of Object.keys(g.attributes))
-      if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
+      if (key !== 'position' && key !== 'normal' && key !== 'color')
+        g.deleteAttribute(key);
     if (!g.hasAttribute('normal')) g.computeVertexNormals();
     const col = new THREE.Color(colour),
       count = g.getAttribute('position').count;
-    const colours = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) colours.set([col.r, col.g, col.b], i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    if (!g.hasAttribute('color')) {
+      const colours = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) col.toArray(colours, i * 3);
+      g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    }
     const finish = surfaceForColour(colour);
     const surfaces = new Uint8Array(count * 2);
     const packed = finish.map((value) => Math.round(value * 255));
@@ -263,16 +271,18 @@ function shellPatch(
   a0: number,
   a1: number,
   offset = 0.012,
+  fitBodySections = false,
 ): THREE.BufferGeometry {
   const positions: number[] = [],
     indices: number[] = [],
-    rows = 8,
     columns = 8;
-  for (let r = 0; r <= rows; r++) {
-    const [z, rx, ry, cy] = stationAt(
-      stations,
-      THREE.MathUtils.lerp(z0, z1, r / rows),
-    );
+  // The loft is linear along Z between section rings. Sampling their exact
+  // breaks keeps narrow window frames flush with far fewer hidden triangles.
+  const depths = fitBodySections
+    ? [z0, ...stations.map(([z]) => z).filter((z) => z > z0 && z < z1), z1]
+    : Array.from({ length: 9 }, (_, i) => THREE.MathUtils.lerp(z0, z1, i / 8));
+  for (const depth of depths) {
+    const [z, rx, ry, cy] = stationAt(stations, depth);
     for (let c = 0; c <= columns; c++) {
       const a = THREE.MathUtils.lerp(a0, a1, c / columns);
       positions.push(
@@ -282,7 +292,7 @@ function shellPatch(
       );
     }
   }
-  for (let r = 0; r < rows; r++)
+  for (let r = 0; r < depths.length - 1; r++)
     for (let c = 0; c < columns; c++) {
       const a = r * (columns + 1) + c,
         b = a + 1,
@@ -366,45 +376,6 @@ function addDecal(
   parent.add(mesh);
 }
 
-/** Airfoil cross sections laid across the span. Each wing is a single geometry. */
-function wing(side: number): THREE.BufferGeometry {
-  const sections = [
-    [0.72, 2.72, -0.67, 3.06],
-    [2.6, 2.55, -0.58, 3.08],
-    [5.8, 2.1, -0.36, 3.18],
-    [7.5, 1.22, -0.06, 3.28],
-  ];
-  const ring = [
-    [-0.5, 0],
-    [-0.42, 0.072],
-    [-0.12, 0.105],
-    [0.25, 0.07],
-    [0.5, 0],
-    [0.23, -0.022],
-    [-0.16, -0.028],
-    [-0.43, -0.022],
-  ];
-  const positions: number[] = [],
-    indices: number[] = [];
-  for (const [span, chord, zc, y] of sections)
-    for (const [z, h] of ring)
-      positions.push(span * side, y + h * chord, zc + z * chord);
-  for (let s = 0; s < sections.length - 1; s++)
-    for (let r = 0; r < ring.length; r++) {
-      const a = s * ring.length + r,
-        b = s * ring.length + ((r + 1) % ring.length);
-      indices.push(a, b, b + ring.length, a, b + ring.length, a + ring.length);
-    }
-  const end = (sections.length - 1) * ring.length;
-  for (let i = 1; i < ring.length - 1; i++)
-    indices.push(end, end + i, end + i + 1);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
-}
-
 function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
   const group = new THREE.Group();
   group.name = 'Pacific floatplane';
@@ -412,10 +383,10 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
     glass = new SolidBatch(),
     lights = new SolidBatch();
   const body: Station[] = [
-    [-4.3, 0.22, 0.28, 2.17],
-    [-4.05, 0.62, 0.6, 2.16],
-    [-3.35, 0.71, 0.73, 2.17],
-    [-2.48, 0.84, 0.96, 2.2],
+    [-4.25, 0.52, 0.52, 2.16],
+    [-4.04, 0.61, 0.61, 2.16],
+    [-3.19, 0.72, 0.56, 2.1],
+    [-2.6, 0.84, 1.0, 2.2],
     [-1.55, 0.91, 1.02, 2.2],
     [0.65, 0.87, 0.9, 2.25],
     [1.65, 0.68, 0.71, 2.33],
@@ -424,7 +395,10 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
     [4.7, 0.025, 0.075, 2.72],
   ];
   paint.add(loft(body), C.cream);
-  paint.add(shellPatch(body, -3.9, 4.4, Math.PI, Math.PI * 2), C.teal);
+  paint.add(
+    shellPatch(body, -3.9, 4.4, Math.PI, Math.PI * 2, 0.018, true),
+    C.teal,
+  );
   for (const side of [-1, 1]) {
     const angles = side === 1 ? [0.06, 0.74] : [Math.PI - 0.74, Math.PI - 0.06];
     for (const [z0, z1] of [
@@ -433,7 +407,10 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
       [-0.39, 0.53],
       [0.72, 1.39],
     ]) {
-      glass.add(shellPatch(body, z0, z1, angles[0], angles[1], 0.026), C.glass);
+      glass.add(
+        shellPatch(body, z0, z1, angles[0], angles[1], 0.026, true),
+        C.glass,
+      );
       paint.add(
         shellPatch(
           body,
@@ -442,6 +419,7 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
           angles[0] - 0.025,
           angles[1] + 0.035,
           0.035,
+          true,
         ),
         C.metal,
       );
@@ -450,11 +428,12 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
     glass.add(
       shellPatch(
         body,
-        -3.17,
-        -2.69,
+        -3.18,
+        -2.61,
         side === 1 ? 0.37 : 1.67,
         side === 1 ? 1.47 : 2.77,
         0.026,
+        true,
       ),
       C.glass,
     );
@@ -466,6 +445,7 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
         side === 1 ? -0.014 : Math.PI - 0.038,
         side === 1 ? 0.038 : Math.PI + 0.014,
         0.036,
+        true,
       ),
       C.gold,
     );
@@ -491,18 +471,24 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
       C.metal,
     );
     // Two long stepped floats. Bottom is exactly Y=0.
-    const float: Station[] = [
-      [-4.09, 0.015, 0.02, 0.4],
-      [-3.72, 0.29, 0.22, 0.33],
-      [-2.92, 0.43, 0.3, 0.3],
-      [-0.55, 0.43, 0.3, 0.3],
-      [-0.35, 0.4, 0.19, 0.4],
-      [1.8, 0.32, 0.2, 0.39],
-      [2.52, 0.11, 0.16, 0.41],
-      [2.66, 0.01, 0.05, 0.43],
-    ];
-    paint.add(loft(float, 16).translate(side * 1.48, 0, 0), C.metal);
-    paint.box([0.72, 0.035, 3.43], [side * 1.48, 0.613, -1.18], C.cream);
+    paint.add(floatplanePontoon().translate(side * 1.48, 0, 0), C.metal);
+    paint.box([0.46, 0.028, 2.95], [side * 1.48, 0.637, -1.28], C.rubber);
+    // Stern water rudders and their cropped trailing corners read from chase view.
+    paint.add(
+      plate(
+        [
+          [2.46, 0.52],
+          [2.74, 0.51],
+          [2.87, 0.26],
+          [2.78, 0.11],
+          [2.54, 0.16],
+        ],
+        0.055,
+      )
+        .rotateY(-Math.PI / 2)
+        .translate(side * 1.48, 0, 0),
+      C.dark,
+    );
     for (const z of [-2.34, -0.73, 1.08]) {
       paint.box([0.41, 0.018, 0.47], [side * 1.48, 0.643, z], C.dark);
       paint.box([0.29, 0.022, 0.33], [side * 1.48, 0.656, z], C.metal);
@@ -526,7 +512,7 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
       C.dark,
     );
     // High wing, lift struts, separate flap/aileron lines, tip paint and lights.
-    paint.add(wing(side), C.cream);
+    paint.add(floatplaneWing(side, C.teal, C.gold), C.cream);
     paint.tube(
       [side * 0.75, 1.73, -0.2],
       [side * 4.4, 3.11, -0.82],
@@ -539,20 +525,9 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
       0.041,
       C.metal,
     );
-    paint.tube(
-      [side * 1.82, 3.062, 0.58],
-      [side * 6.9, 3.248, 0.57],
-      0.013,
-      C.dark,
-    );
-    paint.box([0.23, 0.04, 1.25], [side * 7.22, 3.35, -0.08], C.teal, [
-      0,
-      0,
-      side * 0.05,
-    ]);
     lights.ball(
       [0.105, 0.065, 0.15],
-      [side * 7.49, 3.33, -0.36],
+      [side * 7.61, 3.31, -0.34],
       side === -1 ? C.red : C.green,
       12,
     );
@@ -616,12 +591,31 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
   );
   paint.tube([0, 3.15, 0.94], [0, 3.72, 1.33], 0.017, C.dark);
   paint.tube([-0.34, 1.79, -3.72], [-0.65, 1.51, -3.5], 0.072, C.dark);
-  paint.cylinder(0.37, 0.39, 0.2, [0, 2.16, -4.23], C.dark, [
-    Math.PI / 2,
-    0,
-    0,
-  ]);
-  paint.ball([0.3, 0.3, 0.46], [0, 2.16, -4.45], C.cream);
+  // Rolled cowling rim around a recessed engine face. The space between
+  // the cylinder heads stays dark around the spinning hub at a front quarter.
+  paint.cylinder(
+    0.49,
+    0.49,
+    0.075,
+    [0, 2.16, -4.265],
+    C.black,
+    [Math.PI / 2, 0, 0],
+    24,
+  );
+  paint.add(
+    new THREE.TorusGeometry(0.476, 0.065, 6, 24).translate(0, 2.16, -4.3),
+    C.metal,
+  );
+  for (let n = 0; n < 9; n++) {
+    const a = (n / 9) * Math.PI * 2;
+    paint.box(
+      [0.105, 0.17, 0.067],
+      [Math.sin(a) * 0.32, 2.16 + Math.cos(a) * 0.32, -4.325],
+      C.dark,
+      [0, 0, -a],
+    );
+  }
+  paint.ball([0.17, 0.17, 0.23], [0, 2.16, -4.43], C.metal, 12);
   lights.ball([0.075, 0.075, 0.07], [0, 4.55, 3.54], C.white, 10);
   const prop = new THREE.Group();
   prop.name = 'Seaplane propeller';
@@ -654,9 +648,11 @@ function buildSeaplane(): { group: THREE.Group; propellers: THREE.Object3D[] } {
   }
   propBatch.ball([0.14, 0.14, 0.18], [0, 0, -0.11], C.metal);
   prop.add(propBatch.finish('Three-blade propeller'));
+  const cabinGlass = glass.finish('Floatplane curved glazing', 'glass');
+  finishFloatplaneGlass(cabinGlass.material as THREE.MeshStandardMaterial);
   group.add(
     paint.finish('Floatplane painted structure'),
-    glass.finish('Floatplane curved glazing', 'glass'),
+    cabinGlass,
     lights.finish('Floatplane navigation lights', 'light'),
     prop,
   );

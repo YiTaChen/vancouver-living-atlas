@@ -1370,33 +1370,10 @@ export class CityEngine {
   }
   makeWater() {
     const mat = new THREE.MeshStandardMaterial({
-      color: 0x1c7587,
-      roughness: 0.59,
-      metalness: 0.16,
-      envMapIntensity: 0.15,
+      color: 0x174452,
+      roughness: 0.27,
+      metalness: 0,
     });
-    mat.onBeforeCompile = (s) => {
-      s.uniforms.uTime = this.uniforms.time;
-      s.vertexShader = 'varying vec3 vWorld;\n' + s.vertexShader;
-      s.vertexShader = s.vertexShader.replace(
-        '#include <worldpos_vertex>',
-        '#include <worldpos_vertex>\nvWorld=(modelMatrix*vec4(position,1.0)).xyz;',
-      );
-      s.fragmentShader =
-        'uniform float uTime;\nvarying vec3 vWorld;\n' + s.fragmentShader;
-      s.fragmentShader = s.fragmentShader.replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-   float w1=sin(vWorld.x*.035+vWorld.z*.023+uTime*.7);float w2=cos(vWorld.z*.045-vWorld.x*.017+uTime*.9);
-   normal=normalize(normal+vec3(w1*.025,w2*.025,0.0));`,
-      );
-      s.fragmentShader = s.fragmentShader.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-   float wave=sin(vWorld.x*.055+vWorld.z*.08+uTime*.6)*sin(vWorld.z*.036-vWorld.x*.071+uTime*.4);
-   diffuseColor.rgb*=.98+wave*.025;`,
-      );
-    };
     this.water = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000), mat);
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = 0.1;

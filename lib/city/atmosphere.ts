@@ -19,14 +19,14 @@ export function sampleAtmosphere(hour: number, mode: AtmosphereMode = 'clear') {
     night = 1 - THREE.MathUtils.smoothstep(day, 0, 0.38),
     cloud = normalizeAtmosphere(mode) === 'overcast' ? 1 : 0,
     warmth =
-      (1 - THREE.MathUtils.smoothstep(altitude, 0.04, 0.5)) *
+      (1 - THREE.MathUtils.smoothstep(altitude, 0.04, 0.65)) *
       THREE.MathUtils.smoothstep(altitude, -0.2, 0.05),
     daylight = Math.sqrt(day),
-    horizon = new THREE.Color(0x122838)
+    horizon = new THREE.Color(0x203448)
       .lerp(new THREE.Color(cloud ? 0xb7c5ca : 0xbad5e2), daylight)
-      .lerp(new THREE.Color(0xd2a18c), warmth * (cloud ? 0.15 : 0.54)),
-    zenith = new THREE.Color(0x080f22)
-      .lerp(new THREE.Color(cloud ? 0x919fa9 : 0x7fb0d3), daylight)
+      .lerp(new THREE.Color(0xefab78), warmth * (cloud ? 0.15 : 0.78)),
+    zenith = new THREE.Color(0x0e1729)
+      .lerp(new THREE.Color(cloud ? 0x919fa9 : 0x6596bf), daylight)
       .lerp(new THREE.Color(0x646a8c), warmth * (cloud ? 0.12 : 0.32)),
     // Urban night fill represents aggregate building/street bounce; the dark
     // visible sky itself is too dim to use as the hemisphere light source.
@@ -85,14 +85,23 @@ export function installAtmosphereSky(sky: Sky) {
   material.uniforms.atlasHorizon = { value: new THREE.Color() };
   material.uniforms.atlasZenith = { value: new THREE.Color() };
   material.uniforms.atlasSkyMix = { value: 0 };
+  material.uniforms.atlasSunset = { value: 0 };
   material.fragmentShader =
     `uniform vec3 atlasHorizon, atlasZenith;
-uniform float atlasSkyMix;\n` +
+uniform float atlasSkyMix, atlasSunset;\n` +
     material.fragmentShader.replace(
       'gl_FragColor = vec4( texColor, 1.0 );',
       `float atlasElevation = smoothstep(0.0, 0.55, max(0.0, direction.y));
     vec3 atlasVault = mix(atlasHorizon, atlasZenith, atlasElevation);
-    texColor = mix(texColor, atlasVault, atlasSkyMix);
+    // Limit the broad atmospheric glare before blending. The separate sun
+    // disc remains bright, while its neighbouring sky keeps colour and detail.
+    float scatteringLuma = dot(texColor, vec3(0.2126, 0.7152, 0.0722));
+    texColor /= 1.0 + 0.48 * scatteringLuma;
+    float sunward = smoothstep(-0.20, 0.96, cosTheta);
+    float lowSky = 1.0 - smoothstep(0.06, 0.65, direction.y);
+    atlasVault = mix(atlasVault, vec3(1.35, 0.62, 0.28),
+                     atlasSunset * lowSky * sunward * 0.80);
+    texColor = mix(texColor, atlasVault, max(atlasSkyMix, atlasSunset * 0.76));
     gl_FragColor = vec4( texColor, 1.0 );`,
     );
   material.needsUpdate = true;
@@ -118,6 +127,7 @@ export function applyAtmosphereSky(sky: Sky, state: AtmosphereSample) {
   u.atlasHorizon.value.copy(state.horizon);
   u.atlasZenith.value.copy(state.zenith);
   u.atlasSkyMix.value = state.skyMix;
+  u.atlasSunset.value = state.warmth * (1 - state.cloud * 0.88);
 }
 
 export const ATMOSPHERE_ENV_SIZE = 128;

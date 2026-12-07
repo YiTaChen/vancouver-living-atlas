@@ -6,6 +6,7 @@
  * Each model uses at most four draw calls, including independently moving parts.
  */
 import * as THREE from 'three';
+import { finishFloatplaneGlass, floatplanePontoon, floatplaneWing } from './assets/floatplane-surfaces';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 type Vec3 = readonly [number, number, number];
@@ -166,11 +167,12 @@ function fuselage(profiles: Profile[], sides = 20): THREE.BufferGeometry {
 
 /** A curved glass inset following the fuselage rather than intersecting it. */
 function loftWindow(profiles: Profile[], fromZ: number, toZ: number,
-  fromAngle: number, toAngle: number): THREE.BufferGeometry {
+  fromAngle: number, toAngle: number, stepsZ: number | null = 8, stepsAngle = 7): THREE.BufferGeometry {
   const positions: number[] = [], indices: number[] = [];
-  const stepsZ = 8, stepsAngle = 7;
-  for (let row = 0; row <= stepsZ; row++) {
-    const z = THREE.MathUtils.lerp(fromZ, toZ, row / stepsZ);
+  const depths = stepsZ === null
+    ? [fromZ, ...profiles.map(({ z }) => z).filter((z) => z > fromZ && z < toZ), toZ]
+    : Array.from({ length: stepsZ + 1 }, (_, row) => THREE.MathUtils.lerp(fromZ, toZ, row / stepsZ));
+  for (const z of depths) {
     let index = 0;
     while (index < profiles.length - 2 && profiles[index + 1].z < z) index++;
     const a = profiles[index], b = profiles[index + 1];
@@ -183,7 +185,7 @@ function loftWindow(profiles: Profile[], fromZ: number, toZ: number,
       positions.push(rx * Math.cos(angle), y + ry * Math.sin(angle), z);
     }
   }
-  for (let row = 0; row < stepsZ; row++) {
+  for (let row = 0; row < depths.length - 1; row++) {
     for (let column = 0; column < stepsAngle; column++) {
       const a = row * (stepsAngle + 1) + column, b = a + 1;
       const d = (row + 1) * (stepsAngle + 1) + column, c = d + 1;
@@ -414,58 +416,61 @@ export function makeSeaplane(): THREE.Group {
     { z: 6.9, rx: 0.60, ry: 0.60, y: 2.58 },
   ];
   body.add(fuselage(cabinProfiles), CREAM);
-  body.cylinder(0.69, 0.69, 1.20, [0, 2.58, 6.10], RED, 18, [Math.PI / 2, 0, 0]);
-  body.cylinder(0.60, 0.60, 0.12, [0, 2.58, 6.78], DARK, 18, [Math.PI / 2, 0, 0]);
-  const wing = polygonDeck([
-    [-9.5, 0.62], [-9.24, 1.58], [-2.0, 2.12], [2.0, 2.12], [9.24, 1.58],
-    [9.5, 0.62], [9.36, -0.70], [2, -1.03], [-2, -1.03], [-9.36, -0.70],
-  ], 0.17, 3.78, 0.035);
-  const wingPositions = wing.getAttribute('position');
-  for (let i = 0; i < wingPositions.count; i++) {
-    wingPositions.setY(i, wingPositions.getY(i) + Math.abs(wingPositions.getX(i)) * 0.028);
-  }
-  wing.computeVertexNormals();
-  body.add(wing, CREAM);
+  // Paint follows the changing fuselage section, all the way to the tail.
+  body.add(loftWindow(cabinProfiles, -7.04, 6.86, Math.PI + 0.08, Math.PI * 2 - 0.08, null, 12), NAVY);
+  body.cylinder(0.62, 0.65, 0.80, [0, 2.58, 6.49], NAVY, 20, [Math.PI / 2, 0, 0]);
+  body.cylinder(0.57, 0.57, 0.07, [0, 2.58, 6.89], DARK, 20, [Math.PI / 2, 0, 0]);
+  body.add(new THREE.TorusGeometry(0.52, 0.055, 5, 24).translate(0, 2.58, 6.93), METAL);
   for (const side of [-1, 1]) {
-    body.box([0.62, 0.05, 2.14], [side * 8.32, 4.07, 0.32], RED);
+    body.add(floatplaneWing(side, RED, 0xd8a350)
+      .scale(1.25, 1.16, 1.16).rotateY(Math.PI).translate(0, 0.23, -0.2));
     body.strut([side * 0.72, 2.12, 1.0], [side * 5.83, 3.98, 0.74], 0.062, METAL);
     body.strut([side * 0.75, 2.03, -0.35], [side * 5.83, 3.98, 0.21], 0.050, METAL);
-    body.add(hull(8.5, 1.12, 0.50, 0.48, METAL, 0x48626d, 0.50)
-      .translate(side * 2.12, 0, 0.70));
-    body.box([0.80, 0.05, 5.3], [side * 2.12, 0.51, 0.48], DARK);
+    body.add(floatplanePontoon().scale(1.26, 1.55, 1.26).rotateY(Math.PI)
+      .translate(side * 2.12, -0.43, -0.20));
+    body.box([0.56, 0.035, 4.05], [side * 2.12, 0.56, 1.15], DARK);
+    body.add(fin([[-3.38, 0.43], [-3.70, 0.42], [-3.83, -0.06], [-3.56, -0.18]],
+      0.075, side * 2.12), NAVY);
+    // Port/starboard boarding steps terminate at the cabin sill.
+    body.strut([side * 1.80, 0.57, 1.60], [side * 0.84, 1.94, 1.60], 0.036, METAL);
+    body.box([0.42, 0.065, 0.54], [side * 1.47, 1.04, 1.63], METAL);
     for (const z of [-1.1, 2.5]) {
       body.strut([side * 0.70, 1.98, z], [side * 2.12, 0.57, z], 0.069, METAL);
       body.strut([side * 0.67, 2.03, z + 0.68], [side * 2.12, 0.57, z - 0.38], 0.05, METAL);
     }
-    body.box([0.05, 0.22, 5.85], [side * 0.96, 2.44, 0.52], RED);
-    for (const z of [-1.60, -0.37, 0.86, 2.09]) {
-      glass.window(0.81, 0.62, [side * 0.972, 3.0, z], side * Math.PI / 2);
-      body.strut([side * 0.986, 2.19, z - 0.52], [side * 0.986, 3.35, z - 0.52], 0.015, METAL);
+    const belt = side > 0 ? [-0.06, 0.025] : [Math.PI - 0.025, Math.PI + 0.06];
+    body.add(loftWindow(cabinProfiles, -6.3, 5.55, belt[0], belt[1], null, 1), 0xd5a35e);
+    const cabin = side > 0 ? [0.12, 0.85] : [Math.PI - 0.85, Math.PI - 0.12];
+    for (const z of [-2.28, -1.10, 0.08, 1.26]) {
+      glass.add(loftWindow(cabinProfiles, z, z + 0.94, cabin[0], cabin[1], 2, 4), GLASS);
     }
-    glass.quad([
-      [side * 0.96, 2.76, 2.79], [side * 0.81, 3.39, 2.73],
-      [side * 0.66, 3.27, 4.29], [side * 0.89, 2.68, 4.31],
-    ], GLASS);
-    const angles = side > 0 ? [0.40, 1.49] : [1.65, Math.PI - 0.40];
-    glass.add(loftWindow(cabinProfiles, 3.90, 5.03, angles[0], angles[1]), 0x2c505e);
+    glass.add(loftWindow(cabinProfiles, 2.46, 3.65, cabin[0], cabin[1], 3, 4), 0x365969);
+    const angles = side > 0 ? [0.14, 1.49] : [1.65, Math.PI - 0.14];
+    glass.add(loftWindow(cabinProfiles, 3.81, 5.07, angles[0], angles[1], 5, 7), 0x416476);
     body.ellipsoid([0.06, 0.07, 0.09], [side * 9.43, 4.11, 0.9], side < 0 ? 0xe24a3c : 0x6ba980, 8);
   }
   body.add(polygonDeck([[-2.8, -5.0], [-0.85, -4.7], [0.85, -4.7], [2.8, -5.0],
     [2.70, -6.55], [-2.70, -6.55]], 0.12, 2.91), CREAM);
   body.add(fin([[-7.15, 2.8], [-6.93, 5.52], [-5.96, 5.88], [-4.6, 2.95]], 0.16), RED);
   body.add(fin([[-6.98, 3.42], [-6.87, 5.4], [-6.58, 5.52], [-6.22, 3.43]], 0.17), CREAM);
-  body.box([0.055, 0.11, 0.88], [0.94, 2.48, 2.63], METAL);
+  body.strut([-2.12, 0.59, -1.1], [2.12, 0.59, -1.1], 0.06, METAL);
+  body.strut([-2.12, 0.59, 2.5], [2.12, 0.59, 2.5], 0.06, METAL);
   body.strut([0, 3.73, -0.2], [0, 4.57, -0.6], 0.020, DARK);
   body.cylinder(0.12, 0.12, 0.58, [0.50, 2.04, 5.52], DARK, 8, [0.23, 0, -0.2]);
-  group.add(body.finish('seaplane-airframe-and-floats'), glass.finish('seaplane-glazing', true));
+  const cabinGlass = glass.finish('seaplane-glazing', true);
+  finishFloatplaneGlass(cabinGlass.material as THREE.MeshStandardMaterial);
+  group.add(body.finish('seaplane-airframe-and-floats'), cabinGlass);
   const propeller = new THREE.Group(), blades = new Batch();
   propeller.name = 'propeller';
   propeller.position.set(0, 2.58, 7.08);
   blades.cylinder(0.025, 0.24, 0.53, [0, 0, 0.16], METAL, 14, [Math.PI / 2, 0, 0]);
   for (let i = 0; i < 3; i++) {
     const angle = i * Math.PI * 2 / 3;
-    blades.box([0.22, 1.55, 0.07], [-Math.sin(angle) * 1.0, Math.cos(angle) * 1.0, 0], DARK, [0, 0, angle]);
-    blades.box([0.225, 0.20, 0.074], [-Math.sin(angle) * 1.68, Math.cos(angle) * 1.68, 0], 0xe0ac43, [0, 0, angle]);
+    blades.add(polygonDeck([[-0.07, 0.17], [-0.16, 0.61], [-0.19, 1.30],
+      [-0.12, 1.76], [0.04, 1.79], [0.13, 1.47], [0.06, 0.58]], 0.052, 0)
+      .rotateX(-Math.PI / 2).rotateZ(angle), DARK);
+    blades.add(polygonDeck([[-0.14, 1.63], [-0.12, 1.76], [0.04, 1.79],
+      [0.09, 1.63]], 0.056, -0.002).rotateX(-Math.PI / 2).rotateZ(angle), 0xe0ac43);
   }
   propeller.add(blades.finish('seaplane-propeller'));
   group.add(propeller);

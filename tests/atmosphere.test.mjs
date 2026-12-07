@@ -65,7 +65,15 @@ test('the installed Three sky and facade uniforms share the palette through day,
   const source = sky.material.fragmentShader;
   installAtmosphereSky(sky);
   assert.equal(sky.material.fragmentShader, source, 'installation is idempotent');
-  assert(source.includes('texColor = mix(texColor, atlasVault, atlasSkyMix)'));
+  assert(source.includes('texColor = mix(texColor, atlasVault, max(atlasSkyMix, atlasSunset'));
+  assert(source.includes('atlasSunset * lowSky * sunward'));
+  const dusk = sampleAtmosphere(19.8);
+  applyAtmosphereSky(sky, dusk);
+  const clearSunset = sky.material.uniforms.atlasSunset.value;
+  applyAtmosphereSky(sky, sampleAtmosphere(19.8, 'overcast'));
+  assert(sky.material.uniforms.atlasSunset.value < clearSunset * 0.2);
+  applyAtmosphereSky(sky, sampleAtmosphere(12));
+  assert.equal(sky.material.uniforms.atlasSunset.value, 0);
   const atmosphere = {
     skyHorizon: { value: new THREE.Color() },
     skyZenith: { value: new THREE.Color() },
@@ -92,6 +100,30 @@ test('the installed Three sky and facade uniforms share the palette through day,
   }
   sky.geometry.dispose();
   sky.material.dispose();
+});
+
+test('moon reflection follows the visible moon, phase, sky switch and weather', () => {
+  const effects = new SkyEffects(new THREE.Scene());
+  const camera = new THREE.PerspectiveCamera();
+  try {
+    const strength = (phase, enabled = true) => {
+      effects.configure({moon: enabled, moonPhase: phase});
+      effects.update(23, 0, 0, camera);
+      return effects.moonWaterLight.value.w;
+    };
+    const full = strength('full');
+    assert(full > 0.9 && effects.moonWaterLight.value.y > 0);
+    assert(Math.abs(strength('firstQuarter') - full / 2) < 1e-5);
+    assert.equal(strength('new'), 0);
+    assert.equal(strength('full', false), 0);
+    effects.atmosphereVisibility = 0.12;
+    assert(strength('full') < full * 0.2);
+  } finally {
+    for (const object of effects.group.children) {
+      object.geometry.dispose();
+      object.material.dispose();
+    }
+  }
 });
 
 test('clear night retains moon, stars and aurora; weather attenuates effects while user toggles retain authority', () => {

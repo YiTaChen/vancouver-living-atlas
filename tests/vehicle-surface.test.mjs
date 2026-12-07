@@ -232,11 +232,11 @@ test('roadster surface finishing adds no geometry, meshes, textures or wheel con
   );
 });
 
-test('aircraft retain geometry and instruments while encoding surface roles in two normalized bytes', () => {
+test('aircraft respect their geometry budgets and encode surface roles in two normalized bytes', () => {
   for (const [kind, exterior, cockpit] of [
     [
       'seaplane',
-      { meshes: 4, triangles: 6720 },
+      { meshes: 4, triangles: 4968 },
       { meshes: 11, triangles: 5298 },
     ],
     [
@@ -252,6 +252,15 @@ test('aircraft retain geometry and instruments while encoding surface roles in t
     try {
       assert.deepEqual(stats(asset.group), exterior);
       assert.deepEqual(stats(asset.cockpit), cockpit);
+      if (kind === 'seaplane') {
+        const glazing = asset.group.getObjectByName(
+          'Floatplane curved glazing',
+        ).material;
+        const compiled = shader(glazing);
+        assert.match(compiled.fragmentShader, /vec3 paneReflection = reflect/);
+        assert.match(compiled.fragmentShader, /atlasStreetShowcaseWeight/);
+        assert.equal(glazing.transparent, false);
+      }
       const finishes = new Set();
       for (const root of [asset.group, asset.cockpit])
         root.traverse((part) => {

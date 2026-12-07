@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
+import { FloatplaneWake } from './floatplane-wake';
 import { FlightWorld } from './flight-world';
 import { AIRFRAME_PROBES, AIRFRAME_RADIUS } from './flight-geometry';
 import {
@@ -42,6 +43,7 @@ export class FlightController {
   state: FlightState | null = null;
   world: FlightWorld | null = null;
   model: ReturnType<typeof makeAircraft> | null = null;
+  private floatWake: FloatplaneWake | null = null;
   placing = false;
   warning = '';
   distance = 28;
@@ -297,6 +299,10 @@ export class FlightController {
     this.state = createFlight(kind, x, y, z, yaw);
     this.model = makeAircraft(kind);
     this.e.scene.add(this.model.group);
+    if (kind === 'seaplane') {
+      this.floatWake = new FloatplaneWake();
+      this.e.scene.add(this.floatWake.mesh);
+    }
     this.e.camera.add(this.model.cockpit);
     this.placing = false;
     this.ring.visible = false;
@@ -362,6 +368,10 @@ export class FlightController {
       dispose(this.model.group);
       dispose(this.model.cockpit);
       this.model = null;
+    }
+    if (this.floatWake) {
+      dispose(this.floatWake.mesh);
+      this.floatWake = null;
     }
     this.state = null;
     this.placing = false;
@@ -768,9 +778,22 @@ export class FlightController {
       }
     }
     const model = this.model!;
-    const waterRest =
-      s.phase === 'grounded' && this.world!.surface(s.x, s.z).kind === 'water';
-    const bob = waterRest ? Math.sin(this.clock * 1.9 + s.x * 0.03) * 0.12 : 0;
+    const surface =
+      s.phase === 'grounded' ? this.world!.surface(s.x, s.z) : null;
+    const waterRest = surface?.kind === 'water';
+    this.floatWake?.update(
+      s,
+      waterRest ? surface.height : null,
+      this.clock,
+      this.e.uniforms.night.value,
+    );
+    // The model origin is its keel. Keep the pontoons partly immersed at rest
+    // and let them plane higher as speed builds, independently of the camera.
+    const bob = waterRest
+      ? -0.14 +
+        0.08 * THREE.MathUtils.smoothstep(s.speed, 2, 23) +
+        Math.sin(this.clock * 1.9 + s.x * 0.03) * 0.025
+      : 0;
     model.group.position.set(s.x, s.y + bob, s.z);
     model.group.rotation.set(
       s.pitch + (waterRest ? Math.sin(this.clock * 1.3) * 0.012 : 0),
