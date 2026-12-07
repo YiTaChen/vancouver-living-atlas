@@ -97,6 +97,9 @@ function actualEngineMethods() {
   const D = require('delaunator'),
     context = { THREE, ...geo, Delaunator: D.default ?? D },
     module = { exports: {} };
+  // A historical --root can predate the island cover overlay.
+  if (code.includes('deadmanGroundColour('))
+    context.deadmanGroundColour = load('lib/city/deadman-cover.ts').deadmanGroundColour;
   new Function(...Object.keys(context), 'module', 'exports', code)(
     ...Object.values(context),
     module,
