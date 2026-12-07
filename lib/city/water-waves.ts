@@ -9,6 +9,38 @@ import {
   updateFloatplaneReflection,
 } from './floatplane-reflection';
 
+/** The sea keeps its original 80 km extent. Two horizon-sized triangles cross
+ * the flight camera's 6–20 cm near plane and lose world-position interpolation
+ * precision on Metal. Bound the faces under the playable harbour, then use
+ * wider rings offshore. All cells stay in a single static, pickable mesh.
+ */
+export function makeSeaGeometry() {
+  const coast = Array.from({ length: 33 }, (_, i) => (i - 16) * 500);
+  const axis = [
+    -40000,
+    -24000,
+    -16000,
+    -12000,
+    ...coast,
+    12000,
+    16000,
+    24000,
+    40000,
+  ];
+  const segments = axis.length - 1;
+  const geometry = new THREE.PlaneGeometry(80000, 80000, segments, segments);
+  const positions = geometry.getAttribute('position');
+  const uv = geometry.getAttribute('uv');
+  for (let row = 0; row <= segments; row++) {
+    for (let col = 0; col <= segments; col++) {
+      const vertex = row * axis.length + col;
+      positions.setXY(vertex, axis[col], -axis[row]);
+      uv.setXY(vertex, 0.5 + axis[col] / 80000, 0.5 - axis[row] / 80000);
+    }
+  }
+  return geometry;
+}
+
 /** A short wind chop, tiled continuously across the harbour. Hardware mipmaps
  * average opposing slopes at the horizon and when viewing the entire city. */
 function makeChopTexture() {

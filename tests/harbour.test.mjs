@@ -24,7 +24,7 @@ const { finishLocalMapTransition } = await import(
   cityModule('local-map-camera')
 );
 const { BoatController } = await import(cityModule('boat-controller'));
-const { addSailingWaves } = await import(cityModule('water-waves'));
+const { addSailingWaves, makeSeaGeometry } = await import(cityModule('water-waves'));
 const source = read('lib/city/engine.ts'),
   ast = ts.createSourceFile('engine.ts', source, ts.ScriptTarget.Latest, true);
 const cls = ast.statements.find(
@@ -361,9 +361,25 @@ test('Coal Harbour launch reflects North Shore terrain to the north and downtown
   }
 });
 
+test('low flight views and ray picking share bounded water faces over the full navigable harbour', () => {
+  const geometry = makeSeaGeometry();
+  const pos = geometry.getAttribute('position'), axes = [...new Set(Array.from(pos.array).filter((_, i) => i % 3 === 0))].sort((a, b) => a - b);
+  assert.equal(axes[0], -40000);
+  assert.equal(axes.at(-1), 40000);
+  assert(geometry.index.count / 3 <= 3200);
+  for (let i = 1; i < axes.length; i++) {
+    if (axes[i] > -8000 && axes[i - 1] < 8000) assert(axes[i] - axes[i - 1] <= 500);
+  }
+  for (const i of [0, 135, pos.count - 1]) {
+    const uv = geometry.getAttribute('uv');
+    assert(Math.abs(uv.getX(i) - (.5 + pos.getX(i) / 80000)) < 1e-6);
+    assert(Math.abs(uv.getY(i) - (.5 + pos.getY(i) / 80000)) < 1e-6);
+  }
+});
+
 test('sailing wave shaders attach all uniforms, preserve shader chunks and share the boat clock', () => {
   e.water = new THREE.Mesh(
-    new THREE.PlaneGeometry(80000, 80000),
+    makeSeaGeometry(),
     new THREE.MeshStandardMaterial(),
   );
   e.scene.add(e.water);

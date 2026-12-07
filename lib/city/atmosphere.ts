@@ -80,6 +80,9 @@ export type AtmosphereSample = ReturnType<typeof sampleAtmosphere>;
  * the mesh at a threshold. Sun, moon and aurora remain separate existing draws.
  */
 export function installAtmosphereSky(sky: Sky) {
+  // The visible shader places all six cube faces at infinity. SSAO overrides
+  // it with a normal material, turning those faces into a false occluder.
+  sky.userData.excludeFromSSAO = true;
   const material = sky.material;
   if (material.uniforms.atlasHorizon) return;
   material.uniforms.atlasHorizon = { value: new THREE.Color() };

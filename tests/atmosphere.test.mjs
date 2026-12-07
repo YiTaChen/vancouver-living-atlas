@@ -12,6 +12,7 @@ const {
 } = await import(cityModule('atmosphere'));
 const { installArchitectureSurface } = await import(cityModule('architecture-material'));
 const { SkyEffects } = await import(cityModule('sky-effects'));
+const { SSAOExclusions } = await import(cityModule('ssao-exclusions'));
 const colorKeys = ['horizon', 'zenith', 'hemisphereSky', 'hemisphereGround', 'sunColor'];
 
 function sameColor(a, b, tolerance = 1e-9) {
@@ -57,6 +58,23 @@ test('overcast trades direct sunlight for diffuse light and haze without turning
   assert.equal(sampleAtmosphere(23).environmentPhase, 'night');
   assert.equal(sampleAtmosphere(19.8).environmentPhase, 'twilight');
   assert.equal(clear.environmentPhase, 'day');
+});
+
+test('the sky stays visible to the camera and environment while contributing no occlusion normals', () => {
+  const scene = new THREE.Scene(), exclusions = new SSAOExclusions(scene);
+  const sky = new Sky();
+  installAtmosphereSky(sky);
+  scene.add(sky);
+  try {
+    exclusions.render(() => assert.equal(sky.visible, false));
+    assert.equal(sky.visible, true);
+    assert.equal(sky.material.depthWrite, false);
+    assert.equal(sky.material.transparent, false);
+  } finally {
+    exclusions.dispose();
+    sky.geometry.dispose();
+    sky.material.dispose();
+  }
 });
 
 test('the installed Three sky and facade uniforms share the palette through day, overcast and night', () => {

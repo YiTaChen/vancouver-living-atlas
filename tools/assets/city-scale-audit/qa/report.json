@@ -4,7 +4,7 @@
   "baseRevision": "5574d55719f10d1575127d8b92cbd23ff71e446f",
   "status": "partial",
   "scope": "A01–A04 offline source and CPU research contract",
-  "inputFingerprint": "9ededcc2f4ddb0b7bc37780c694cd263eb26434ed778f34ff4378a29a1264346",
+  "inputFingerprint": "89420bb8906aadc2d8ca1813584a065ba67b86fc519e840e0cc6b176366ef5a2",
   "environment": {
     "engine": "Node.js CPU, Three.js math/geometry only",
     "webgl": "not_run",
@@ -9992,7 +9992,7 @@
         "night": 0.65147391,
         "sunIntensity": 0.37842445,
         "exposure": 1.12514739,
-        "fogDensity": 0.00004853
+        "fogDensity": 0.00004913
       },
       {
         "mode": "clear",
@@ -10056,7 +10056,7 @@
         "night": 0.65147391,
         "sunIntensity": 0.11445338,
         "exposure": 1.12514739,
-        "fogDensity": 0.00006953
+        "fogDensity": 0.00007013
       },
       {
         "mode": "overcast",

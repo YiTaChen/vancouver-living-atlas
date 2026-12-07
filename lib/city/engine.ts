@@ -57,6 +57,7 @@ import { prepareScenePrograms } from './prepare-scene-programs';
 import type { TravelMode } from './placement-geometry';
 import type { TravelView } from './travel-camera';
 import * as THREE from 'three';
+import { deadmanGroundColour } from './deadman-cover';
 import { LocalMinimap, minimapPose, minimapWorldPoint } from './minimap';
 import { DiscoveryMarker, type DiscoveryTarget } from './discovery-marker';
 import type { LandmarkDetail } from './landmark-detail';
@@ -101,7 +102,7 @@ import { createRailway, updateRailway, type Railway } from './railway';
 import type { TrainKind } from './rail-path';
 import { WaterWorld } from './water-world';
 import { createHarbour, updateHarbour, type Harbour } from './harbour';
-import { addSailingWaves } from './water-waves';
+import { addSailingWaves, makeSeaGeometry } from './water-waves';
 import type { HarbourKind } from './harbour-path';
 import landmarkFootprints from './landmark-footprints.json';
 import { BusCabinVisit } from './bus-visit';
@@ -1374,7 +1375,7 @@ export class CityEngine {
       roughness: 0.27,
       metalness: 0,
     });
-    this.water = new THREE.Mesh(new THREE.PlaneGeometry(80000, 80000), mat);
+    this.water = new THREE.Mesh(makeSeaGeometry(), mat);
     this.water.rotation.x = -Math.PI / 2;
     this.water.position.y = 0.1;
     this.water.receiveShadow = true;
@@ -1395,7 +1396,7 @@ export class CityEngine {
             ? park.name === 'Stanley Park'
               ? 0x476d3f
               : 0x658a4f
-            : 0x95998a,
+            : (deadmanGroundColour(x, z) ?? 0x95998a),
         };
         samples.set(key, value);
       }
@@ -1457,7 +1458,7 @@ export class CityEngine {
             ? park.name === 'Stanley Park'
               ? 0x476d3f
               : 0x658a4f
-            : 0x95998a,
+            : (deadmanGroundColour(x, z) ?? 0x95998a),
         );
         const beach = this.beachGround.surface.sample(
           x,

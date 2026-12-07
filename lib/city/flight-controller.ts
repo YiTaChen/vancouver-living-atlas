@@ -835,9 +835,22 @@ export class FlightController {
   private updateCamera(dt: number) {
     const s = this.state!,
       camera = this.e.camera;
+    const chaseFov = 52;
+    let targetDistance = this.distance;
+    if (s.kind === 'seaplane' && this.distance > 3) {
+      // Frame the default rear view in both orientations. The allowance fades
+      // when the player pinches in to inspect the floats or enter the cockpit.
+      const span = this.model!.group.userData.dimensions?.span ?? 0;
+      const horizontalWidthPerMetre =
+        2 * Math.tan(THREE.MathUtils.degToRad(chaseFov / 2)) * camera.aspect;
+      const fitted = span / (0.84 * horizontalWidthPerMetre);
+      targetDistance +=
+        Math.max(0, fitted - 30) *
+        THREE.MathUtils.smoothstep(this.distance, 3, 30);
+    }
     this.renderedDistance = THREE.MathUtils.damp(
       this.renderedDistance,
-      this.distance,
+      targetDistance,
       7,
       dt,
     );
@@ -903,7 +916,7 @@ export class FlightController {
       camera.quaternion.copy(rotation);
     }
     camera.near = this.distance <= 3 ? 0.06 : 0.2;
-    camera.fov = this.distance <= 3 ? 64 : 52;
+    camera.fov = this.distance <= 3 ? 64 : chaseFov;
     camera.updateProjectionMatrix();
     this.model!.cockpit.quaternion.copy(camera.quaternion).invert().multiply(q);
     this.e.controls.target.set(s.x, s.y + 2, s.z);

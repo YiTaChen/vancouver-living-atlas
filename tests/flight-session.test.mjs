@@ -384,3 +384,23 @@ test('leaving flight controls does not swallow a new aircraft figure drag', () =
   assert.equal(starts[0][0], 'seaplane');
   c.destroy();
 });
+
+test('default floatplane chase keeps both wingtips inside a portrait canvas after rotating from landscape', () => {
+  const { c, e } = setup();
+  airborne(c, 'seaplane');
+  c.model.group.userData.dimensions = {span: 15.2};
+  c.distance = c.renderedDistance = 30;
+  for (const aspect of [844 / 390, 390 / 844]) {
+    e.camera.aspect = aspect;
+    for (let i = 0; i < 24; i++) c.updateCamera(0.05);
+    e.camera.updateMatrixWorld();
+    for (const x of [-7.6, 7.6]) {
+      const tip = new THREE.Vector3(x, c.state.y + 3.2, -0.5).project(e.camera);
+      assert.ok(Math.abs(tip.x) < 0.90, 'visible wingtip has a little water at its side');
+    }
+  }
+  c.setView('cockpit');
+  c.updateCamera(0.05);
+  assert.equal(e.camera.fov, 64);
+  c.destroy();
+});
