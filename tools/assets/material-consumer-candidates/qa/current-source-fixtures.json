@@ -7,14 +7,14 @@
     "lib/city/navigation.ts": "816d0aa1f9d811c53cb719ab161ce1cb05a09d7bb5b833c3b02aca0368a8a076",
     "lib/city/driver-camera.ts": "911765020382258030d2dc8f386cfc7dc1f720aab5d88bbf4c04ef93beb903d0",
     "lib/city/assets/cockpits.ts": "b8aed3f6379dfdc9a5a1115382e36af3b17e7183a29dd1e7458a10ac4d2465fc",
-    "lib/city/harbour-models.ts": "3d494df8a5b214327dcdfb4facb1fe79aca27d22a410bf39a8ce11d91e26a68d",
+    "lib/city/harbour-models.ts": "85ca62ca3c672e0c6b7307d88ceba2172b5c7a8c2da0cc9bdee881d3780ff49f",
     "lib/city/harbour.ts": "b5c18dd4208a88be3a206a8e1b3a78df6e734b90be97e38adea895698428c1ab",
     "lib/city/harbour-path.ts": "c1c9135952bb65177544b9dd166838d8b139e0ce3092e8eaa038ba3ed99a6ff2",
     "lib/city/boat-controller.ts": "e64b57cee7ca233ede9fcdfc277d46aff3a98269d88b68052365e2ba0aff4d33",
     "lib/city/boat-physics.ts": "6ce2413d9e082e1d17f0d40e1bc67ef48056b3240adb99b1b6fe25a62b6f2954",
     "lib/city/water-world.ts": "d816c253b44be7825eb5f1f2c6e714214da9cc228e5da30f70350fbde6023cc5",
-    "lib/city/assets/aircraft-models.ts": "037549b49b722250eba675217aeaed6416fc648cc88b395b77cc595e58eae308",
-    "lib/city/flight-controller.ts": "581bd9be9a5ae01c95cd1a4f9c22b2fafcb3268a0e296ac379f375964ea402ba",
+    "lib/city/assets/aircraft-models.ts": "dd6c114b3ea3badb708f9a9a19b050f638a344dd552d8f61ac00281ce4cc96f6",
+    "lib/city/flight-controller.ts": "c6bb5f52ade28d189c1043dd0fa66851e896dd644d098ade4cdc6329bbae99fb",
     "lib/city/flight-state.ts": "fc29f6da8200dddded4daa570001f6e510075db1ea58a17ee7f4ef37f6fa2818",
     "lib/city/flight-geometry.ts": "6eb749ed990d2190368fce5196e0824a4235953dc94c5fd9764d1cb494128750"
   },
@@ -1933,24 +1933,24 @@
     },
     {
       "factory": "makeSeaplane",
-      "hash": "b4ffcbc1151b50b389ff060604c3b9f6627deac6cb454d95221a1ad16f0a3072",
-      "triangles": 2228,
-      "vertices": 6684,
+      "hash": "d8f40b1080150502aadc8493feb0678c16ec21074331d0c1d15d8b834c8a8d34",
+      "triangles": 2808,
+      "vertices": 8424,
       "meshes": 3,
       "boundsM": {
         "min": [
-          -9.53549575805664,
-          -0.47999998927116394,
+          -9.550000190734863,
+          -0.4300000071525574,
           -7.150000095367432
         ],
         "max": [
-          9.53549575805664,
+          9.550000190734863,
           5.880000114440918,
           7.504999982118607
         ],
         "size": [
-          19.07099151611328,
-          6.360000103712082,
+          19.100000381469727,
+          6.310000121593475,
           14.655000077486038
         ]
       }
@@ -3133,25 +3133,25 @@
     {
       "kind": "seaplane",
       "exterior": {
-        "hash": "048d33e7bbab4d3b63d3c7408ff1ead392c6eb8d17d7cb5cfef4198e68c617e4",
-        "triangles": 6720,
-        "vertices": 20160,
+        "hash": "8a075e73ef2856acec5ffc9ed6229291d5c3fe9e7bfb53a8c60ae1ecbe2660ef",
+        "triangles": 4968,
+        "vertices": 14904,
         "meshes": 4,
         "boundsM": {
           "min": [
-            -7.59499979019165,
+            -7.715000152587891,
             0,
-            -4.909999847412109
+            -4.740000021457672
           ],
           "max": [
-            7.59499979019165,
+            7.715000152587891,
             4.625,
             4.730000019073486
           ],
           "size": [
-            15.1899995803833,
+            15.430000305175781,
             4.625,
-            9.639999866485596
+            9.470000040531158
           ]
         }
       },

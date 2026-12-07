@@ -20,8 +20,8 @@
     },
     {
       "path": "lib/city/assets/aircraft-models.ts",
-      "reviewedSha256": "44c0a2e114804c18441459e73bf553bee465ebb01f158e3eeab00609ff9119dd",
-      "priorSha256": "037549b49b722250eba675217aeaed6416fc648cc88b395b77cc595e58eae308",
+      "reviewedSha256": "0be9ffb366be81dbda11e312126eb9edc56cb540f85a10c4c4de4117d81d28b5",
+      "priorSha256": "dd6c114b3ea3badb708f9a9a19b050f638a344dd552d8f61ac00281ce4cc96f6",
       "changes": [
         {
           "current": "import { installVehicleSurface } from './vehicle-surface';\n",

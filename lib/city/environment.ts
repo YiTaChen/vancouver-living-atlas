@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { deadmanCanopy } from './deadman-cover';
 import { prepareParkPaths } from './park-paths';
 import {
   createSiwashClosedRockPositions,
@@ -391,6 +392,12 @@ export function createNature(e: CityEngine) {
         seed,
       });
     }
+  // Broad-canopy cells from the regional survey share the existing tree LODs.
+  for (const tree of deadmanCanopy()) {
+    if (e.onLand(tree.x, tree.z) &&
+      !e.data.travelSurfaces?.overlapsDisk(tree.x, tree.z, tree.h * 0.3 + 1))
+      trees.push(tree);
+  }
   const conifer = createCanopyGeometry(true),
     leaf = createCanopyGeometry(false),
     lowLeaf = createCanopyGeometry(false, 'distant');

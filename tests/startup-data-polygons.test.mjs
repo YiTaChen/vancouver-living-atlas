@@ -56,7 +56,7 @@ test('regional terrain masks preserve every projected source ring and coordinate
   assert.equal(projected.flat(2).length, 846);
 });
 
-test('regional terrain retains the original positions, colours, and vertex order', () => {
+test('regional terrain preserves every source vertex and changes colour only on the North Shore uplands', () => {
   const capture = (build) => {
     const source = {
       contextTerrain: data('context-terrain.json'),
@@ -100,9 +100,25 @@ test('regional terrain retains the original positions, colours, and vertex order
     original.pos,
     'original vertex positions/order',
   );
-  assert.deepEqual(
-    candidate.col,
-    original.col,
-    'original vertex colours/order',
+  const northLimit = project([0, 49.32])[1];
+  let mountainVertices = 0;
+  for (let i = 0; i < original.pos.length; i += 3) {
+    if (original.pos[i + 2] < northLimit && original.pos[i + 1] > 74.5) {
+      const channels = candidate.col.slice(i, i + 3);
+      assert.ok(
+        channels.every(
+          (channel) => Number.isFinite(channel) && channel >= 0 && channel <= 1,
+        ),
+      );
+      if (Math.abs(channels[0] - original.col[i]) > 0.001) mountainVertices++;
+    } else {
+      assert.equal(candidate.col[i], original.col[i]);
+      assert.equal(candidate.col[i + 1], original.col[i + 1]);
+      assert.equal(candidate.col[i + 2], original.col[i + 2]);
+    }
+  }
+  assert.ok(
+    mountainVertices > 1000,
+    'relief appears across the measured uplands',
   );
 });
