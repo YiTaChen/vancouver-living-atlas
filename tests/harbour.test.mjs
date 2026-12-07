@@ -423,6 +423,42 @@ test('sailing wave shaders attach all uniforms, preserve shader chunks and share
   assert(!patch.visible);
 });
 
+test('compatible ocean and sailing patch use one filtered wind sample and direct sky lighting', () => {
+  const material = new THREE.MeshStandardMaterial({ color: 0x174452 });
+  const city = {
+    compatibleGraphics: true, scene: new THREE.Scene(), extraTextures: new Set(),
+    water: new THREE.Mesh(makeSeaGeometry(), material),
+    sun: new THREE.DirectionalLight(0xffbd85, 0.75),
+    sky: { material: { uniforms: { sunPosition: { value: new THREE.Vector3(0, 3, 4) } } } },
+    uniforms: e.uniforms,
+  };
+  const waves = addSailingWaves(city);
+  waves.update();
+  const patch = city.scene.getObjectByName('Sailing wave patch');
+  for (const mesh of [city.water, patch]) {
+    assert(mesh.material.isMeshBasicMaterial);
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.basic.vertexShader,
+      fragmentShader: THREE.ShaderLib.basic.fragmentShader,
+    };
+    mesh.material.onBeforeCompile(shader);
+    assert.equal(shader.fragmentShader.match(/texture2D\(uSeaChop/g)?.length, 1);
+    assert(shader.fragmentShader.includes('reflectFloatplane(seaSky'));
+    assert(shader.fragmentShader.includes('reflectedCoast(vSeaWorld'));
+    assert(shader.fragmentShader.includes('#include <fog_fragment>'));
+    assert.equal(shader.uniforms.uSeaSunTint.value, city.sun.color);
+    const sun = shader.uniforms.uSeaSun.value;
+    assert(Math.abs(sun.y - 0.6) < 1e-6 && Math.abs(sun.z - 0.8) < 1e-6);
+    assert.equal(sun.w, city.sun.intensity);
+    city.sky.material.uniforms.sunPosition.value.y *= -1;
+    waves.update();
+    assert.equal(sun.w, 0, 'a sun below the horizon casts no glint');
+    city.sky.material.uniforms.sunPosition.value.y *= -1;
+    waves.update();
+  }
+});
+
 test('regional bank camera stays over water instead of entering terrain', () => {
   const p = project([-123.16742803, 49.32723941]),
     boat = new BoatController(e);

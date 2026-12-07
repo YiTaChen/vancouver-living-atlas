@@ -109,10 +109,21 @@ const surfaceNormals = `
   normal = normalize(mat3(viewMatrix) * seaNormal);
 `;
 
+// Compatible devices shade the water directly in a Basic material. A single
+// mip-filtered wind field and one broad swell carry the wave direction across
+// near and far views without evaluating the Standard lighting graph.
+const compatibleNormals = `
+  vec2 p = vSeaWorld.xz;
+  float phase = dot(p, vec2(.14, .09)) - 1.15 * uWaveTime;
+  float swell = .24 * cos(phase) * (1.0 - smoothstep(.7, 3.0, fwidth(phase)));
+  vec2 wind = texture2D(uSeaChop, p * .074 + uWaveTime * vec2(-.013,.009)).rg * 2.0 - 1.0;
+  vec2 slope = swell * vec2(.14,.09) + wind * .22;
+  vec3 seaNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
+`;
+
 const reflectedSky = `
   // Only a grazing facet shows the bright sky. A ray pointing back into the
-  // water sees dark water between crests. Three supplies the shadowed solar
-  // highlight separately, using this same normal, light colour and roughness.
+  // water sees dark water between crests.
   vec3 toEye = normalize(cameraPosition - vSeaWorld);
   vec3 reflected = reflect(-toEye, seaNormal);
   vec3 seaSky = mix(uSeaHorizon, uSeaZenith, smoothstep(0.0, .55, reflected.y));
@@ -127,6 +138,14 @@ const reflectedSky = `
     seaSky += vec3(0.69, 0.81, 1.0) * glint * uSeaMoon.w * (1.0 - max(coast.r, coast.g));
   }
   seaSky = reflectFloatplane(seaSky, vSeaWorld, reflected);
+`;
+const compatibleLight = `
+  float sunAlignment = clamp(dot(reflected, uSeaSun.xyz), 0.0, 1.0);
+  float glitter = exp2(260.0 * (sunAlignment - 1.0));
+  vec3 totalDiffuse = diffuseColor.rgb * (.06 + 1.8 * uSeaHorizon);
+  vec3 totalSpecular = uSeaSunTint * uSeaSun.w * glitter * 2.7;
+`;
+const combineWaterLight = `
   outgoingLight = mix(totalDiffuse, seaSky, fresnel * skyVisible) + totalSpecular * (1.0 - .8 * max(coast.r, coast.g));
 `;
 
@@ -137,16 +156,30 @@ export function addSailingWaves(e: CityEngine) {
     active = { value: 0 },
     time = { value: 0 },
     planePose = { value: new THREE.Vector4(0, 0, 0, -1) },
+    sun = { value: new THREE.Vector4() },
     chop = { value: makeChopTexture() },
     coastline = { value: makeCoalHarbourHorizon() };
   e.extraTextures.add(chop.value);
   e.extraTextures.add(coastline.value);
-  const material = (e.water.material as THREE.MeshStandardMaterial).clone();
-  const decorate = (mat: THREE.MeshStandardMaterial, patch: boolean) => {
+  const previous = e.water.material as THREE.MeshStandardMaterial;
+  const compatible = e.compatibleGraphics;
+  const sea = compatible
+    ? new THREE.MeshBasicMaterial({ color: previous.color })
+    : previous;
+  if (compatible) {
+    e.water.material = sea;
+    previous.dispose();
+  }
+  const material = sea.clone();
+  const decorate = (mat: THREE.Material, patch: boolean) => {
     mat.onBeforeCompile = (s) => {
       s.uniforms.uSeaMoon = e.skyEffects?.moonWaterLight ?? {
         value: new THREE.Vector4(0, -1, 0, 0),
       };
+      if (compatible) {
+        s.uniforms.uSeaSun = sun;
+        s.uniforms.uSeaSunTint = { value: e.sun.color };
+      }
       s.uniforms.uWaveCentre = centre;
       s.uniforms.uWaveActive = active;
       s.uniforms.uWaveTime = time;
@@ -173,7 +206,9 @@ export function addSailingWaves(e: CityEngine) {
         uniform sampler2D uSeaChop;
         uniform vec3 uSeaHorizon, uSeaZenith;
       ` +
-        seaPhases +
+        (compatible
+          ? 'uniform vec4 uSeaSun; uniform vec3 uSeaSunTint;\n'
+          : seaPhases) +
         coalHarbourReflectionShader +
         floatplaneReflectionShader +
         s.fragmentShader;
@@ -181,21 +216,25 @@ export function addSailingWaves(e: CityEngine) {
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>\n${patch ? 'if(distance(vSeaWorld.xz,uWaveCentre)>88.)discard;' : 'if(uWaveActive>.5&&distance(vSeaWorld.xz,uWaveCentre)<=88.)discard;'}`,
       );
-      s.fragmentShader = s.fragmentShader
-        .replace(
+      if (!compatible) {
+        s.fragmentShader = s.fragmentShader.replace(
           '#include <normal_fragment_maps>',
           '#include <normal_fragment_maps>\n' + surfaceNormals,
-        )
-        .replace(
-          '#include <opaque_fragment>',
-          reflectedSky + '\n#include <opaque_fragment>',
         );
+      }
+      const waterLight = compatible
+        ? compatibleNormals + reflectedSky + compatibleLight
+        : reflectedSky;
+      s.fragmentShader = s.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        waterLight + combineWaterLight + '\n#include <opaque_fragment>',
+      );
     };
     mat.customProgramCacheKey = () =>
-      patch ? 'harbour-wave-patch-2' : 'harbour-sea-2';
+      `harbour-${patch ? 'wave-patch' : 'sea'}-${compatible ? 'compatible' : 'lit'}-3`;
     mat.needsUpdate = true;
   };
-  decorate(e.water.material as THREE.MeshStandardMaterial, false);
+  decorate(sea, false);
   decorate(material, true);
   const geometry = new THREE.PlaneGeometry(180, 180, 72, 72).rotateX(
     -Math.PI / 2,
@@ -216,6 +255,16 @@ export function addSailingWaves(e: CityEngine) {
         e.flight?.state,
         e.waterWorld,
       );
+      if (compatible) {
+        const direction = e.sky.material.uniforms.sunPosition.value;
+        const inverseLength = 1 / Math.max(1, direction.length());
+        sun.value.set(
+          direction.x * inverseLength,
+          direction.y * inverseLength,
+          direction.z * inverseLength,
+          direction.y > 0 ? e.sun.intensity : 0,
+        );
+      }
       active.value = on ? 1 : 0;
       mesh.visible = Boolean(on);
       // Shared simulation time keeps bow/stern response locked to visible crests.
