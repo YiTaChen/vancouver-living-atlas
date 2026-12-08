@@ -63,6 +63,8 @@ export interface Viewpoint {
   coord: Coord;
   distance: number;
   targetHeight?: number;
+  /** Smaller sites show their map label once the user zooms into the neighbourhood. */
+  labelRange?: number;
   azimuth: number;
   elevation: number;
   description: string;
@@ -171,6 +173,19 @@ export const VIEWS: Viewpoint[] = [
     elevation: 0.476,
     tag: '地標',
     description: '裝飾藝術風格的退台、垂直線條與雕飾塔冠。',
+  },
+  {
+    id: 'central-library',
+    name: 'Central Library',
+    zh: '溫哥華中央圖書館',
+    coord: [-123.11563, 49.27967],
+    distance: 224,
+    targetHeight: 20,
+    labelRange: 1300,
+    azimuth: -0.84,
+    elevation: 0.51,
+    tag: '地標',
+    description: '從 Robson Street 廣場穿過玻璃長廊，走進閱覽室，沿樓梯登上屋頂花園。',
   },
   {
     id: 'harbour',

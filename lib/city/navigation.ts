@@ -18,6 +18,15 @@ import {
   type SurfaceHit,
 } from './surface-reachability';
 import type { TravelSurfaceIndex } from './travel-surfaces';
+import {
+  LIBRARY_WALK_ID,
+  libraryLiftDestination,
+  libraryLiftFloor,
+  libraryOpenPlaza,
+  libraryWalkFoot,
+  libraryWallSlide,
+  nearLibrary,
+} from './library-navigation';
 import type { CityEngine } from './engine';
 import { project, rings, lines, inPolygon } from './geo';
 import type { Feature } from './types';
@@ -48,6 +57,10 @@ import {
   type TravelView,
 } from './travel-camera';
 import { clampTravelPitch, travelLookDirection } from './travel-camera-collision';
+function libraryFoot(walker: StreetNavigation, x: number, z: number) {
+  const foot = walker.surfaceId === LIBRARY_WALK_ID ? walker.position.y : undefined;
+  return libraryWalkFoot(x, z, foot);
+}
 export interface WalkSeatPose {
   id: string;
   floor: readonly [number, number, number];
@@ -586,6 +599,10 @@ export class StreetNavigation {
     if (this.dragging && remaining) this.last = [...remaining];
   };
   blocked(x: number, z: number) {
+    const library = libraryFoot(this, x, z);
+    if (library !== undefined) return this.mode !== 'walk' || library === null;
+    if (this.surfaceId === LIBRARY_WALK_ID && !libraryOpenPlaza(this.position.x, this.position.z))
+      return true;
     if (this.e.busVisit?.blocksGround(x, z)) return true;
     const index = this.e.data.travelSurfaces as TravelSurfaceIndex | undefined;
     if (
@@ -795,6 +812,8 @@ export class StreetNavigation {
     return true;
   }
   clearGround(x: number, z: number, mode: string = this.mode, pendingFurniture = false, pointProbe = false) {
+    const library = libraryFoot(this, x, z);
+    if (library !== undefined) return mode === 'walk' && library !== null;
     const interior = this.e.interiors?.clear(x,z,mode);
     if(interior !== undefined) return interior;
     if (this.e.streetFurniture?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.35, pendingFurniture))
@@ -883,6 +902,7 @@ export class StreetNavigation {
   switchStreetMode(mode: 'orbit' | TravelMode) {
     if (!this.leaveWalkSeat()) return false;
     if(mode!==this.mode) this.trafficStop?.cancel();
+    if (mode === 'drive' && this.surfaceId === LIBRARY_WALK_ID) return false;
     if(mode === 'drive' && this.e.interiors?.clear(this.position.x,this.position.z,'drive') === false) return false;
     if (!canSwitchStreetMode(this.mode, mode)) return false;
     if (mode !== this.mode) {
@@ -1152,10 +1172,34 @@ export class StreetNavigation {
   private moveGround(dx:number,dz:number,driftedMove=false) {
     if (this.mode === 'boat') return;
     if (Math.hypot(dx, dz) < 1e-9) return;
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / ((this.e.interiors?.height(this.position.x,this.position.z) !== undefined || this.e.interiors?.height(this.position.x+dx,this.position.z+dz) !== undefined) ? 0.3 : 1.5)));
+    const nearPublicFloor = nearLibrary(this.position.x, this.position.z) ||
+      nearLibrary(this.position.x + dx, this.position.z + dz) ||
+      this.e.interiors?.height(this.position.x, this.position.z) !== undefined ||
+      this.e.interiors?.height(this.position.x + dx, this.position.z + dz) !== undefined;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (nearPublicFloor ? 0.3 : 1.5)));
     for (let i = 0; i < steps; i++) {
       const x = this.position.x + dx / steps,
         z = this.position.z + dz / steps;
+      const library = libraryFoot(this, x, z);
+      if (library !== undefined) {
+        if (this.mode !== 'walk' || library === null) {
+          if (this.mode === 'walk' && this.surfaceId === LIBRARY_WALK_ID) {
+            const p = this.position;
+            const slide = libraryWallSlide(p.x, p.y, p.z, x - p.x, z - p.z);
+            if (slide) {
+              p.set(slide.x, slide.y, slide.z);
+              continue;
+            }
+          }
+          this.speed = 0;
+          break;
+        }
+        this.position.set(x, library, z);
+        this.surface = 'ground';
+        this.surfaceId = LIBRARY_WALK_ID;
+        this.surfaceLayer = undefined;
+        continue;
+      }
       const index = this.e.data.travelSurfaces as
         | TravelSurfaceIndex
         | undefined;
@@ -1398,6 +1442,13 @@ export class StreetNavigation {
     if (blend > 0.5)
       pos.y = Math.max(pos.y, this.mode === 'walk'
         ? this.walker.group.position.y + 0.25 : this.e.elevation(pos.x, pos.z) + 2);
+    // The library has walkable floors and a permanent exterior. Keep the
+    // requested zoom while resolving only the rendered view around the walker.
+    const requestedArm = walkThird ? pos.distanceTo(walkTarget) : 0;
+    if (walkThird && this.e.libraryVisit) {
+      const arm = this.e.libraryVisit.constrainCamera(walkTarget.clone(), pos, walkTarget, dt, this.snapCamera);
+      if (arm !== undefined && arm < .72) this.walker.group.visible = false;
+    } else this.e.libraryVisit?.resetCamera();
     // Distance itself is eased, so the eye remains attached to movement without drift.
     this.e.camera.position.copy(pos);
     this.e.camera.lookAt(
@@ -1428,7 +1479,7 @@ export class StreetNavigation {
     this.e.camera.near = 0.08;
     this.e.camera.fov = walkThird ? Math.max(48, Math.min(100,
       THREE.MathUtils.radToDeg(2 * Math.atan((this.walkSeat ? 0.85 : 1.12) /
-        Math.max(0.1, pos.distanceTo(walkTarget))))))
+        Math.max(0.1, requestedArm)))))
       : THREE.MathUtils.lerp(58, 48, blend);
     this.e.camera.updateProjectionMatrix();
     this.finishReturnBlend(dt);
@@ -1436,12 +1487,36 @@ export class StreetNavigation {
     this.notifyCamera();
     this.snapCamera = false;
   }
+  libraryLiftLevel() {
+    if (this.mode !== 'walk' || this.surfaceId !== LIBRARY_WALK_ID || this.walkSeat)
+      return null;
+    const level = libraryLiftFloor(this.position.x, this.position.y, this.position.z, this.yaw);
+    return level !== null && this.e.libraryVisit?.isFloorVisible(level) ? level : null;
+  }
+
+  useLibraryLift(level: number) {
+    const from = this.libraryLiftLevel();
+    if (from === null || from === level) return false;
+    const y = libraryLiftDestination(this.position.x, this.position.z, level);
+    if (y === undefined) return false;
+    this.blur();
+    this.returnBlend = null;
+    this.position.y = y;
+    this.e.libraryVisit!.update();
+    this.snapCamera = true;
+    this.update(0);
+    return true;
+  }
+
   walkingHeight() {
     if (this.walkSeat) return this.walkSeat.floor[1];
-    if (this.surface === 'bridge') return this.position.y;
+    if (this.surface === 'bridge' || this.surfaceId === LIBRARY_WALK_ID)
+      return this.position.y;
     return this.groundHeight(this.position.x, this.position.z) + 0.02;
   }
   groundHeight(x: number, z: number) {
+    const library = libraryFoot(this, x, z);
+    if (typeof library === 'number') return library;
     const interior = this.e.interiors?.height(x,z);
     if(interior !== undefined) return interior;
     if (!this.groundSurface) {

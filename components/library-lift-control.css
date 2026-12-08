@@ -1,0 +1,98 @@
+.library-lift-control {
+  position: absolute;
+  z-index: 15;
+  left: 50%;
+  top: 49%;
+  transform: translate(-50%, -50%);
+  max-width: min(20rem, calc(100vw - 2rem));
+  border-radius: 0.7rem;
+  color: #f5f4ef;
+  background: rgba(20, 33, 33, 0.96);
+  border: 1px solid rgba(192, 211, 202, 0.45);
+  touch-action: manipulation;
+}
+.library-lift-control button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+.library-lift-call {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.85rem;
+}
+.library-lift-call kbd {
+  padding: 0.05rem 0.27rem;
+  border: 1px solid #7d908a;
+  border-radius: 0.2rem;
+  font: inherit;
+}
+.library-lift-expanded {
+  width: min(35rem, calc(100vw - 1.75rem));
+  max-width: none;
+}
+.library-lift-menu {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem 0.85rem 0.8rem;
+  min-width: min(16rem, calc(100vw - 3rem));
+}
+.library-lift-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.library-lift-heading button {
+  display: grid;
+  place-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.library-lift-menu span,
+.library-lift-arrived {
+  font-size: 0.8rem;
+  color: #d3e3de;
+}
+.library-lift-arrived {
+  padding: 0.6rem 0.8rem 0;
+}
+.library-lift-floors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+  max-height: calc(100dvh - 7rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 0.15rem 0.2rem;
+}
+.library-lift-floors button {
+  text-align: left;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid rgba(207, 220, 214, 0.35);
+  border-radius: 0.3rem;
+  font-size: 0.875rem;
+  line-height: 1.22;
+}
+.library-lift-floors button:focus-visible,
+.library-lift-floors button:hover:not(:disabled) {
+  background: #365448;
+  outline: 2px solid #c4e4d0;
+}
+.library-lift-floors button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 520px) {
+  .library-lift-floors {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

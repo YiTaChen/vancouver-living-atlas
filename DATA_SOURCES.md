@@ -2,6 +2,14 @@
 
 Prepared 2026-09-04 for the Vancouver browser reconstruction. No third-party city model, finished visualization, Google map tile or imagery is embedded. Assets derive from open vector records. Original project code is now offered under the noncommercial research and attribution terms in [LICENSE](LICENSE); prior MIT grants remain valid. Source geographic records retain the licenses below.
 
+## Central Library at Library Square
+
+The exterior uses mapped structure `osm-structure-193`. The rectangular reading block, concentric colonnade, glazed promenade, planted roof and northeast Federal Office Tower share a city block. The stepped Robson and Hamilton retail frontage follows four additional parts of City survey building 144133 (157726, 161758, 161759, 161760). [Architect’s photographs and description](https://www.safdiearchitects.com/projects/vancouver-library-square) · [Plans and street views in the Safdie Archive](https://cac.mcgill.ca/moshesafdie/fullrecord.php?ID=10844&d=1) · [Library architectural guide](https://www.vpl.ca/guides/vancouver-library-square-architectural-guide)
+
+The street-level promenade opens onto Level 2. The separate lower-level meeting area, collections on Levels 2–7, Level 8 reading room and theatre, and Level 9 community spaces and garden follow the [VPL floor directory](https://www.vpl.ca/branches/central/floor-map/text-alternative) and [self-guided visit](https://www.vpl.ca/sites/default/files/2025-07/Central%20Library%20Self-Guided%20Tour.pdf). The steel bridges, curved reading galleries and glazed promenade follow [Safdie Architects’ original project](https://www.safdiearchitects.com/projects/vancouver-library-square). The timber stepped seating, skylight, terrace glazing and garden paving follow [DA Architects’ expansion photographs](https://www.da-architects.ca/projects/library-square-expansion/) and the [library’s location photographs](https://www.vpl.ca/sites/default/files/2025-04/EngagementPhotosAtVPL_Scenic.pdf#page=6).
+
+The visit uses original geometry. Storey spacing, furniture counts, room partitions and circulation lengths are approximations for the browser. The lower-level children's wing is shown closed as in the cited directory, with children's materials on Level 2 during the [Children's Library renewal](https://www.vpl.ca/kids/renewal).
+
 ## Coordinate system and extent
 
 All GeoJSON coordinates are longitude, latitude in EPSG:4326 (WGS84). Detailed core study bounds are `[-123.165,49.267,-123.095,49.315]`. Retain rings/holes in polygons and multi-geometries. This encloses Stanley Park, the entire downtown peninsula, Science World, False Creek, Granville Island and adjoining south-shore sections. The separate bridge route extends beyond the core to include the full Lions Gate crossing. Regional context bounds are `[-123.26,49.22,-122.97,49.44]`. The western/southern study edges clip Kitsilano and south Vancouver.
