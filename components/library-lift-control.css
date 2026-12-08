@@ -11,6 +11,10 @@
   border: 1px solid rgba(192, 211, 202, 0.45);
   touch-action: manipulation;
 }
+/* A visitor with a reduced touch HUD still needs a way to use the lift. */
+.atlas.touch-ui.hud-hidden:not(.clean) .library-lift-control {
+  display: block !important;
+}
 .library-lift-control button {
   color: inherit;
   font: inherit;
