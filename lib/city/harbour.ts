@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityEngine } from './engine';
 import { project, rings, lines } from './geo';
 import { makeWake } from './wake';
+import { FloatplaneWake } from './floatplane-wake';
 import { waveHeight } from './water-world';
 import {
   HarbourPath,
@@ -24,6 +25,9 @@ export interface HarbourActor {
   length: number;
   phase: number;
   wake: THREE.Mesh;
+  floatWake?: FloatplaneWake;
+  distantFloatWake?: ReturnType<typeof makeWake>;
+  lastWakeRouteTime?: number;
   offRoute?: boolean;
 }
 export interface Harbour {
@@ -185,15 +189,33 @@ export function createHarbour(e: CityEngine): Harbour {
           m.transparent = true;
       }
     });
-    const wake = makeWake(
-      route.kind === 'cruise' ? 180 : 25,
-      route.kind === 'cruise' ? 32 : 3,
-    );
+    // makeSeaplane faces +Z. Its pontoons sit 2.12 m either side of the
+    // centreline; the step on the scaled, rotated float sits at local Z +0.31.
+    const floatWake =
+      route.kind === 'seaplane' ? new FloatplaneWake(2.12, 0.31) : undefined;
+    const wake =
+      floatWake?.mesh ??
+      makeWake(
+        route.kind === 'cruise' ? 180 : 25,
+        route.kind === 'cruise' ? 32 : 3,
+      );
+    // The original four-triangle harbour ribbon has its near edge centered
+    // at 0.32 of the beam per side. Fit those centres to the commuter floats.
+    const distantFloatWake = floatWake ? makeWake(25, 2.12 / 0.32) : undefined;
+    if (distantFloatWake) {
+      distantFloatWake.name = 'Scheduled floatplane distant water tracks';
+      distantFloatWake.visible = false;
+      distantFloatWake.material.forceSinglePass = true;
+      h.group.add(distantFloatWake);
+    }
+    if (floatWake) wake.name = 'Scheduled floatplane water tracks';
     wake.visible = false;
     h.group.add(wake);
     h.actors.push({
       model,
       wake,
+      floatWake,
+      distantFloatWake,
       path: new HarbourPath(adjusted),
       kind: route.kind,
       length: route.kind === 'cruise' ? 250 : 16,
@@ -320,6 +342,19 @@ export function updateHarbour(e: CityEngine, h: Harbour, delta: number) {
         overview,
       );
     if (model.visible) rotor(model, h.elapsed);
+    if (actor.floatWake && actor.distantFloatWake) {
+      updateScheduledWake(
+        e,
+        actor,
+        actor.floatWake,
+        actor.distantFloatWake,
+        p,
+        flightTime,
+        h.elapsed,
+        inbound,
+      );
+      continue;
+    }
     actor.wake.visible =
       model.visible && water && flightTime > 0 && flightTime < path.duration;
     const stern = kind === 'cruise' ? 125 : 6,
@@ -383,5 +418,74 @@ export function updateHarbour(e: CityEngine, h: Harbour, delta: number) {
     launch.wake.position.z -= Math.cos(launch.model.rotation.y) * 3.5;
     launch.wake.rotation.y = launch.model.rotation.y;
     rotor(launch.model, h.elapsed);
+  }
+}
+
+function updateScheduledWake(
+  e: CityEngine,
+  actor: HarbourActor,
+  effect: FloatplaneWake,
+  distant: ReturnType<typeof makeWake>,
+  p: ReturnType<HarbourPath['sample']>,
+  routeTime: number,
+  elapsed: number,
+  inbound: boolean,
+) {
+  const model = actor.model;
+  const visible = e.settings.harbour && model.visible;
+  const range = e.compatibleGraphics ? 190 : 340;
+  const distanceSq = e.camera.position.distanceToSquared(model.position);
+  const near =
+    1 -
+    THREE.MathUtils.smoothstep(distanceSq, (range * 0.78) ** 2, range * range);
+  const moving = routeTime > 0 && routeTime < actor.path.duration;
+  // Stop emitting when the keel clears the sea even if this route segment
+  // still carries the taxi animation.
+  const contact = model.position.y - 0.43 <= 0.18;
+  distant.visible = visible && moving && contact && near < 1;
+  if (distant.visible) {
+    const yaw = model.rotation.y;
+    distant.position.set(
+      p.x + Math.sin(yaw) * 0.31,
+      0.145,
+      p.z + Math.cos(yaw) * 0.31,
+    );
+    distant.rotation.y = yaw;
+    // Scale only along the course so the two origins stay on the floats.
+    distant.scale.z = THREE.MathUtils.clamp(p.horizontalSpeed / 10, 0.18, 1.75);
+    distant.material.opacity =
+      (1 - near) *
+      (0.14 + 0.35 * THREE.MathUtils.smoothstep(p.horizontalSpeed, 1, 14)) *
+      (1 - 0.61 * e.uniforms.night.value);
+  }
+  if (!visible || near === 0) {
+    if (actor.lastWakeRouteTime !== undefined) {
+      effect.reset();
+      actor.lastWakeRouteTime = undefined;
+    }
+    return;
+  }
+  // Route time normally advances at most 0.1 s per update. A find/reset or
+  // other seek must never draw a segment back to the old position.
+  if (
+    actor.lastWakeRouteTime !== undefined &&
+    Math.abs(routeTime - actor.lastWakeRouteTime) > 0.12
+  )
+    effect.reset();
+  actor.lastWakeRouteTime = routeTime;
+  if (effect.hasContacts || (moving && model.position.y < 4)) {
+    effect.update(
+      {
+        x: p.x,
+        z: p.z,
+        yaw: Math.PI - model.rotation.y,
+        speed: moving ? p.horizontalSpeed : 0,
+        vy: moving ? p.climbRate * (inbound ? -1 : 1) : 0,
+      },
+      contact ? 0.1 : null,
+      elapsed,
+      e.uniforms.night.value,
+    );
+    effect.mesh.material.opacity = near;
   }
 }

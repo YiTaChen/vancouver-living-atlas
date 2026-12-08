@@ -503,3 +503,74 @@ test('find-harbour resets an off-route service and preserves the simulation cloc
   assert(e.transition);
   assert(!actor.offRoute);
 });
+
+test('scheduled seaplane foam follows both pontoons outbound and inbound and restarts cleanly after a seek or distant view', () => {
+  const h = e.harbour, actor = h.actors.find(a => a.kind === 'seaplane');
+  assert.equal(actor.wake, actor.floatWake.mesh);
+  assert(!h.actors.find(a => a.kind === 'cruise').floatWake);
+  const city = Object.assign(Object.create(e), {
+    controls: { target: new THREE.Vector3() },
+    camera: e.camera.clone(),
+    settings: { ...e.settings, harbour: true },
+    compatibleGraphics: true,
+  });
+  const timeOnWater = actor.path.times[11] + .4;
+  function seek(time, inbound = false) {
+    h.elapsed = (inbound ? actor.path.duration * 2 + 22 - time : 14 + time) - actor.phase;
+    const point = actor.path.sample(time);
+    city.controls.target.set(point.x, point.y, point.z);
+    city.camera.position.copy(city.controls.target).add(new THREE.Vector3(6, 4, 18));
+    updateHarbour(city, h, 0);
+  }
+  const advance = () => { for (let i = 0; i < 4; i++) updateHarbour(city, h, .1); };
+  for (const inbound of [false, true]) {
+    seek(timeOnWater, inbound);
+    assert(!actor.wake.visible, 'seek never bridges the previous track');
+    advance();
+    assert(actor.wake.visible);
+    const geo = actor.wake.geometry;
+    const active = geo.index.array.subarray(0, geo.drawRange.count);
+    const row = Math.floor(Math.max(...active) / 16);
+    const pos = geo.getAttribute('position');
+    const a = new THREE.Vector3().fromBufferAttribute(pos, row * 16 + 1);
+    const b = new THREE.Vector3().fromBufferAttribute(pos, row * 16 + 9);
+    assert(Math.abs(a.distanceTo(b) - 2 * (2.12 - .14)) < .005);
+    const mid = a.lerp(b, .5), yaw = actor.model.rotation.y;
+    assert(Math.abs(mid.x - actor.model.position.x - Math.sin(yaw) * .31) < .005);
+    assert(Math.abs(mid.z - actor.model.position.z - Math.cos(yaw) * .31) < .005);
+    assert(geo.boundingSphere.radius < 35, 'no triangle reaches the pre-seek position');
+  }
+  assert(!actor.distantFloatWake.visible);
+  city.camera.position.x += 160;
+  updateHarbour(city, h, .1);
+  assert(actor.wake.visible && actor.distantFloatWake.visible);
+  assert(actor.floatWake.mesh.material.opacity > 0 && actor.floatWake.mesh.material.opacity < 1);
+  city.camera.position.x += 440;
+  updateHarbour(city, h, .1);
+  assert(!actor.wake.visible && !actor.floatWake.hasContacts);
+  const distant = actor.distantFloatWake;
+  assert(distant.visible && distant.material.opacity > .1);
+  const uvPos = distant.geometry.getAttribute('position');
+  assert.equal(uvPos.count / 3, 4);
+  for (const first of [0, 6]) {
+    const mid = (uvPos.getX(first) + uvPos.getX(first + 5)) / 2;
+    assert(Math.abs(Math.abs(mid) - 2.12) < .0001);
+  }
+  city.camera.position.x -= 600;
+  updateHarbour(city, h, .1);
+  assert(!actor.wake.visible);
+  advance();
+  assert(actor.wake.visible);
+  city.settings.harbour = false;
+  updateHarbour(city, h, .1);
+  assert(!actor.wake.visible && !actor.floatWake.hasContacts);
+  city.settings.harbour = true;
+  // Exercise the same route-time reset as Find Harbour.
+  actor.phase = -h.elapsed;
+  updateHarbour(city, h, 0);
+  assert(!actor.wake.visible && !actor.floatWake.hasContacts);
+  seek(actor.path.times[32]);
+  advance();
+  assert(!actor.wake.visible && !actor.floatWake.hasContacts, 'no emission above water');
+  assert(!actor.distantFloatWake.visible);
+});

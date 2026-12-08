@@ -8,7 +8,6 @@ const rows = Math.ceil(lifetime / interval) + 2;
 // short, raised spray sheet. Both use the same texture, material and draw.
 const bankSize = 8;
 const rowSize = bankSize * 2;
-const halfTrack = 1.48;
 const sides = [-1, 1] as const;
 const banks = [0, bankSize] as const;
 
@@ -105,7 +104,10 @@ export class FloatplaneWake {
   ).setUsage(THREE.DynamicDrawUsage);
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 
-  constructor() {
+  constructor(
+    private halfTrack = 1.48,
+    private stepForward = 0.55,
+  ) {
     const geometry = new THREE.BufferGeometry();
     geometry.setIndex(this.indices);
     geometry.setAttribute('position', this.positions);
@@ -114,7 +116,6 @@ export class FloatplaneWake {
     geometry.setDrawRange(0, 0);
     geometry.boundingSphere = new THREE.Sphere();
     const material = new THREE.MeshBasicMaterial({
-      map: foamTexture(),
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -134,6 +135,7 @@ export class FloatplaneWake {
         s.fragmentShader.replace(
           '#include <map_fragment>',
           `
+        #ifdef USE_MAP
         vec2 field = texture2D(map, vMapUv).rg;
         vec2 fine = texture2D(map, vMapUv * 2.13 + vec2(.19,.43)).rg;
         float plume = field.r * .67 + fine.r * .33;
@@ -141,7 +143,8 @@ export class FloatplaneWake {
         float surface = broken * (.50 + .50 * fine.g) + .39 * field.g * smoothstep(.23,.54,plume);
         float mist = .21 * smoothstep(.22,.64,field.r);
         float spray = mist + smoothstep(.51,.73,plume) * (.30 + .70 * fine.g);
-        diffuseColor.a *= clamp(mix(surface, spray, vFoam.y) * vFoam.x, 0., 1.);`,
+        diffuseColor.a *= clamp(mix(surface, spray, vFoam.y) * vFoam.x, 0., 1.);
+        #endif`,
         );
     };
     this.mesh = new THREE.Mesh(geometry, material);
@@ -159,7 +162,7 @@ export class FloatplaneWake {
     spray: number,
     carry = 0,
   ) {
-    const offset = side * (halfTrack + across);
+    const offset = side * (this.halfTrack + across);
     this.positions.setXYZ(
       index,
       p.x + p.rightX * offset + p.rightZ * carry,
@@ -223,8 +226,8 @@ export class FloatplaneWake {
       );
       radius = Math.max(
         radius,
-        halfTrack + drift + width,
-        halfTrack + reach + arc + carry,
+        this.halfTrack + drift + width,
+        this.halfTrack + reach + arc + carry,
       );
     }
     return radius;
@@ -244,8 +247,21 @@ export class FloatplaneWake {
     return offset;
   }
 
+  get hasContacts() {
+    return this.contacts.length > 0;
+  }
+
+  reset() {
+    this.contacts.length = 0;
+    this.touching = false;
+    this.descent = this.landingStrength = 0;
+    this.landingTime = -Infinity;
+    this.mesh.visible = false;
+    this.mesh.geometry.setDrawRange(0, 0);
+  }
+
   update(
-    state: FlightState,
+    state: Pick<FlightState, 'x' | 'z' | 'yaw' | 'speed' | 'vy'>,
     surfaceHeight: number | null,
     time: number,
     night: number,
@@ -268,8 +284,8 @@ export class FloatplaneWake {
         cos = Math.cos(state.yaw);
       // Forward is -Z. Spray begins at the step under each float, rather than
       // following an artificial emitter hanging behind both sterns.
-      const x = state.x + sin * 0.55,
-        z = state.z - cos * 0.55;
+      const x = state.x + sin * this.stepForward,
+        z = state.z - cos * this.stepForward;
       const distance = prev ? Math.hypot(x - prev.x, z - prev.z) : 0;
       const delta = prev ? state.yaw - prev.yaw : 0;
       const rate =
@@ -330,6 +346,10 @@ export class FloatplaneWake {
     this.mesh.visible = indexCount > 0;
     this.mesh.geometry.setDrawRange(0, indexCount);
     if (!this.mesh.visible) return;
+    if (!this.mesh.material.map) {
+      this.mesh.material.map = foamTexture();
+      this.mesh.material.needsUpdate = true;
+    }
     this.positions.needsUpdate =
       this.uv.needsUpdate =
       this.foam.needsUpdate =
