@@ -177,25 +177,25 @@
 /* Short, wide touchscreens use the vertical Explore list. Reserve the space
    between the upper controls and attribution for the destinations themselves. */
 @media (min-width: 641px) and (max-height: 540px) {
-  .atlas.touch-ui .explore-panel:has(.library-visit-action)[data-panel-collapsed='false'] {
+  .atlas.touch-ui .explore-panel[data-panel-collapsed='false'] {
     top: var(--atlas-panel-top);
     bottom: max(22px, env(safe-area-inset-bottom));
     padding: 6px 10px;
   }
-  .atlas.touch-ui .explore-panel:has(.library-visit-action) .explore-heading {
+  .atlas.touch-ui .explore-panel .explore-heading {
     display: flex;
     align-items: center;
     min-height: 44px;
   }
-  .atlas.touch-ui .explore-panel:has(.library-visit-action) .explore-heading h1 {
+  .atlas.touch-ui .explore-heading h1 {
     margin: 0;
     font-size: 17px;
     line-height: 1.2;
   }
-  .atlas.touch-ui .explore-panel:has(.library-visit-action) :is(.eyebrow, .panel-intro, .panel-foot) {
+  .atlas.touch-ui .explore-panel :is(.eyebrow, .panel-intro, .panel-foot) {
     display: none;
   }
-  .atlas.touch-ui .explore-panel:has(.library-visit-action) .tour-button {
+  .atlas.touch-ui .explore-panel .tour-button {
     min-height: 44px;
     margin-top: 4px;
     padding-block: 4px;
