@@ -5,6 +5,7 @@ import {
   data,
   fingerprints,
   prepareParts,
+  replacedBuilding,
   streetfrontCandidates,
   sorted,
   inventory,
@@ -63,9 +64,46 @@ const framesByGeometry = (frames, digits) =>
     })
     .sort();
 
-test('source fingerprints, stable identities and exact legacy match counts are pinned', () => {
+test('source fingerprints, exact Central Library replacements and legacy region membership are pinned', () => {
   assert.deepEqual(fingerprints, baseline.fingerprints);
-  assert.deepEqual(inventory(), baseline);
+  const previous = [
+    '165024',
+    '162990',
+    '160876',
+    '162524',
+    '162308',
+    '160690',
+    '162309',
+    'osm-structure-14-0',
+    'osm-structure-19-0',
+    'osm-structure-19-1',
+    'osm-structure-19-2',
+    'osm-structure-67-0',
+  ];
+  const library = [
+    '157726',
+    '161758',
+    '161759',
+    '161760',
+    ...Array.from({ length: 8 }, (_, i) => 'osm-structure-193-' + i),
+  ];
+  assert.deepEqual(
+    sorted(
+      data.buildings.features
+        .filter((f) => replacedBuilding(f.properties))
+        .map((f) => String(f.properties.id)),
+    ),
+    sorted([...previous, ...library]),
+  );
+  // The library and its retail frontage are outside the heritage envelope.
+  // Only the number of structures offered for evaluation changes.
+  assert.deepEqual(inventory(), {
+    ...baseline,
+    facade: {
+      ...baseline.facade,
+      evaluatedStructures: baseline.facade.evaluatedStructures - 2,
+    },
+  });
 });
 
 test('every source structure and candidate polygon retains its legacy selection without source mutation', () => {

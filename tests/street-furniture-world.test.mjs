@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import ts from 'typescript';
 import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
 const { prepareCityFurniture, CityStreetFurniture } = await import(
   cityModule('street-furniture-world')
 );
+const { StreetNavigation } = await import(cityModule('navigation'));
 const { buildRoadGraph } = await import(cityModule('road-graph'));
 const { GroundSurfaceIndex } = await import(cityModule('ground-surface'));
 const { planStreetFurniture } = await import(
@@ -259,38 +258,8 @@ test('buildings visibility disables ready player collision while retaining futur
   }
 });
 
-const source = readFileSync(
-  new URL('../lib/city/navigation.ts', import.meta.url),
-  'utf8',
-);
-const ast = ts.createSourceFile(
-  'navigation',
-  source,
-  ts.ScriptTarget.Latest,
-  true,
-);
-const cls = ast.statements.find(
-  (n) => ts.isClassDeclaration(n) && n.name.text === 'StreetNavigation',
-);
-const method = cls.members.find(
-  (n) => ts.isMethodDeclaration(n) && n.name.getText(ast) === 'clearGround',
-);
-const code = ts.transpileModule(
-  `export class Harness {${method.getText(ast)}}`,
-  {
-    compilerOptions: {
-      module: ts.ModuleKind.ESNext,
-      target: ts.ScriptTarget.ES2022,
-    },
-  },
-).outputText;
-const { Harness } = await import(
-  'data:text/javascript;base64,' +
-    Buffer.from(`const inPolygon=()=>false;${code}`).toString('base64')
-);
-
 test('real navigation ground dispatch uses furniture radii and future-proof flag while preserving interior floor priority', () => {
-  const nav = new Harness(),
+  const nav = Object.create(StreetNavigation.prototype),
     calls = [];
   nav.mode = 'walk';
   nav.collisions = new Map();
