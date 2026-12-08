@@ -30,7 +30,7 @@ A01 以 `baseRevision` 的地標替代規則及其依賴，選出當時列入對
 - `qa/handoff.json`：逐任務範圍與狀態，無任何 replacement 或正式採用。
 - `manifest.json`：本包特用 `vancouver-city-scale-source-audit/1`；`assets`／`textures` 為空，因為這是 A 類 source audit，不冒充 `.blend`／GLB 製作包。未覆寫其他 package schema。
 
-建築前處理與列管規則依實際 consumer 對照；profile／roof／palette、clock、sky、water、bus、rail 使用實際匯出函式。地基使用實際 engine 方法與 beach override。橋梁只執行原 consumer 在建立 mesh 前的高度 solver，報告明確限定為 source graph 的共享節點連續性，並非完整橋面視覺／碰撞驗收。
+建築前處理與列管規則依實際 consumer 對照；profile／roof／palette、clock、sky、water、bus、rail 使用實際匯出函式。地基使用實際 engine 方法，含沙灘與 Prospect Point 崖面的局部高程。Prospect Point 的等高線取樣器及格網以現行 GIS 輸入列入來源雜湊。橋梁只執行原 consumer 在建立 mesh 前的高度 solver，報告明確限定為 source graph 的共享節點連續性，並非完整橋面視覺／碰撞驗收。
 
 所有來源 polygons 檢查 closed ring 與 finite coordinates；**沒有重跑 polygon 自交、三維 building overlap 或完整 GIS 拓撲驗證**。原始資料 acquisition／reconciliation 未重新執行；來源連結是既有 attribution，不宣稱本輪上網重核。
 

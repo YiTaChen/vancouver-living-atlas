@@ -33,6 +33,7 @@ const { HeightProbe } = await import(
   'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
 );
 const probe = new HeightProbe();
+probe.prospectBluff = (await import(cityModule('prospect-bluff'))).prospectBluff;
 probe.data = {
   elevation: JSON.parse(fs.readFileSync('public/data/terrain.json')),
 };

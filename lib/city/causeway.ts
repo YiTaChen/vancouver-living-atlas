@@ -34,7 +34,11 @@ export interface CausewayData {
 
 /** Prepare one stable road datum before City pavement and building fronts. */
 export function prepareCauseway(e: CityEngine) {
-  e.data.roadRelief = gridHeightField((x, z) => e.elevation(x, z));
+  const baseRelief = gridHeightField((x, z) => e.elevation(x, z));
+  e.data.roadRelief = (x: number, z: number) => {
+    const base = baseRelief(x, z);
+    return e.prospectBluff?.shoreGrade(x, z, base) ?? base;
+  };
   const south = createSouthCausewayNetwork(southData, project, 3, {
     groundRoadTop: (x, z) => e.data.roadRelief(x, z) + 1.05,
     liveSourceWays: e.data.bridges.features,

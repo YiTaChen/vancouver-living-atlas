@@ -11,6 +11,7 @@ import {createHash} from 'node:crypto';
 import {assertProtectedSources,projectBeforeCharacter,projectBeforeSeating} from './adapters/seating-source-compatibility.mjs';
 import {reviewedWaterfrontConsumerFixture} from './adapters/waterfront-authority-source-compatibility.mjs';
 import {projectBeforeLibrary} from './adapters/library-source-compatibility.mjs';
+import {projectBeforeStanleyPark} from './adapters/stanley-park-source-compatibility.mjs';
 import {projectBeforeStreetPilot} from './adapters/street-pilot-source-compatibility.mjs';
 
 test('Exact metre triangle charts retain transformed box attributes',()=>{
@@ -144,7 +145,7 @@ test('Both seated-source fixtures and the original pre-seating navigation fixtur
   const path = 'lib/city/navigation.ts';
   const current = assertProtectedSources(sources, baseline).compatibility.find(row => row.path === path);
   assert(current.reviewed.includes('Central Library navigation'));
-  assert(current.reviewed.every(label => label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
+  assert(current.reviewed.every(label => label === 'Stanley Park obstacle navigation' || label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
     'the current seated-source fixture must preserve all seating and curb code');
   const curbDelta = `        // Only explicit, static curb chunks from the source road group. Keep
         // them out of placement raycasts and navigation height sampling.
@@ -208,9 +209,22 @@ test('Camera compatibility rejects altered, missing or duplicated camera changes
   }
 });
 
-test('Library audit rejects changes to its floor dispatch and requested camera distance', () => {
+test('Park rail projection rejects altered height or substep limits and restores the exact library release', () => {
   const { baseline, sources } = protectedSources();
   const path = 'lib/city/navigation.ts', source = sources[path];
+  const prior = projectBeforeStanleyPark(path, source);
+  assert.deepEqual(prior.reviewed, ['Stanley Park obstacle navigation']);
+  assert.equal(projectBeforeStanleyPark(path, prior.source).reviewed.length, 0);
+  for (const marker of ['this.parkObstacles?.blocked(', 'nearParkBarrier ? 0.15', 'e.data.stanleyParkObstacles ?? []']) {
+    assert(source.includes(marker));
+    assert.throws(() => assertProtectedSources({...sources, [path]: source.replace(marker, marker+' ')}, baseline),
+      /reviewed Stanley Park obstacle navigation/);
+  }
+});
+
+test('Library audit rejects changes to its floor dispatch and requested camera distance', () => {
+  const { baseline, sources } = protectedSources();
+  const path = 'lib/city/navigation.ts', source = projectBeforeStanleyPark(path, sources[path]).source;
   for (const [before, after] of [
     ["if (library !== undefined) return mode === 'walk' && library !== null;", 'if (library !== undefined) return true;'],
     ['Math.max(0.1, requestedArm)', 'Math.max(0.1, pos.distanceTo(walkTarget))'],

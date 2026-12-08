@@ -209,6 +209,8 @@ export function createFixture({ harmonize = true } = {}) {
   );
   // Same relevant initialization order as Engine.load: land, prepare, roads,
   // Causeway bridges, nature's ground paths, road index, then StreetNavigation.
+  if (fs.existsSync(path.join(ROOT, 'lib/city/prospect-bluff.ts')))
+    e.prospectBluff = load('lib/city/prospect-bluff.ts').prospectBluff;
   e.makeLand();
   load('lib/city/causeway.ts').prepareCauseway(e);
   // This fixture audits geometry and reachability without a browser. Preserve
@@ -247,6 +249,8 @@ export function createFixture({ harmonize = true } = {}) {
   const groundPathMeshes = [];
   const coastalPaths = new Set(e.data.beachCoast.replacementPathIds);
   for (const f of e.data.paths.features) {
+    // The closed OSM polygon is the observation terrace floor in the new park.
+    if (e.prospectBluff && Number(f.properties.sourceId ?? f.properties.id) === 1158086219) continue;
     if (coastalPaths.has(Number(f.properties.sourceId ?? f.properties.id)))
       continue;
     if (
@@ -267,6 +271,7 @@ export function createFixture({ harmonize = true } = {}) {
         mesh.geometry = draper.drape(original);
         original.dispose();
       }
+      e.prospectBluff?.alignShorePath(Number(f.properties.sourceId ?? f.properties.id), mesh.geometry);
       const crossing = load(
         'lib/city/stanley-northbound-crossing.ts',
       ).conformStanleyNorthboundCrossing(e, f, mesh.geometry);
@@ -291,6 +296,7 @@ export function createFixture({ harmonize = true } = {}) {
   }
   createActualShoreStrips(e);
   if (harmonize) load('lib/city/harmonize-ground.ts').harmonizeGround(e);
+  if (e.prospectBluff) load('lib/city/prospect-lookout.ts').addProspectLookout(e);
   e.data.waterPolys = load('lib/city/water-world.ts')
     .lakeSurfaces(e.data.context, (x, z) => e.elevation(x, z))
     .map((s) => s.polygon);
