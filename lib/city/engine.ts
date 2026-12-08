@@ -69,6 +69,7 @@ import {
   streetPilotLightingMultipliers,
 } from './street-pilot-lighting';
 import { createBuildingBodies } from './building-bodies';
+import { addCoalHarbourTowers } from './coal-harbour-towers';
 import { createSkyTrainGuidewayUniforms } from './skytrain-guideway-clearance';
 import type { DetailedTrees } from './detailed-trees';
 import { QUALITY, qualityPixelRatio } from './quality';
@@ -1539,6 +1540,7 @@ export class CityEngine {
   }
   makeBuildings() {
     createBuildingBodies(this);
+    addCoalHarbourTowers(this);
     if (!this.compatibleGraphics)
       this.architecturalDetails = new ArchitecturalDetails(this);
   }
