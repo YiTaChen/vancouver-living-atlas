@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { project } from './geo';
+import { walkableGroundMeshes } from './ground-surface';
 import { parkRailObstacle } from './stanley-park-obstacles';
 import { CivicMeshBuilder } from './assets/civic-mesh-builder';
 import { BEAVER_LAKE_ARRIVAL } from './beaver-lake-wetland';
@@ -50,18 +51,23 @@ export function addSiwashLookout(e: CityEngine, path: THREE.Mesh) {
     cx + forwardZ * x + forwardX * z,
     cz - forwardX * x + forwardZ * z,
   ];
-  // The rear lip meets the *rendered* path. On this steep cliff the source DEM
-  // and the triangles under the feet can differ by several metres.
+  // Match StreetNavigation.groundHeight at the rear lip. A section of the
+  // draped path dips below the walking sampler's 4 m window on this cliff.
+  // Taking that triangle unconditionally buried the entire railing.
   const back = -2.3,
     radius = 3.2;
   const [ex, ez] = world(0, back);
+  const ground = e.elevation(ex, ez),
+    anchor = ground + 1.25;
   const ray = new THREE.Raycaster(
-    new THREE.Vector3(ex, 120, ez),
+    new THREE.Vector3(ex, anchor + 4.00001, ez),
     new THREE.Vector3(0, -1, 0),
+    0,
+    8.00002,
   );
+  const candidates = [path, ...walkableGroundMeshes(e.terrain)];
   const base =
-    (ray.intersectObject(path, false)[0]?.point.y ?? e.elevation(ex, ez)) +
-    0.035;
+    (ray.intersectObjects(candidates, false)[0]?.point.y ?? ground) + 0.035;
   const arc: number[][] = [];
   for (let i = 0; i <= 10; i++) {
     const a = (i * Math.PI) / 10;

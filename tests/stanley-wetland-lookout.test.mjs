@@ -81,7 +81,7 @@ test('Siwash apron joins the actual gravel floor and the front iron railing leav
     new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2).translate(x, 18, z),
     new THREE.MeshBasicMaterial(),
   );
-  const props = { terrain, roads, geometry, elevation: () => 12, data: {} };
+  const props = { terrain, roads, geometry, elevation: () => 16.2, data: {} };
   addSiwashLookout(props, pathMesh);
   const apron = roads.children[0];
   assert.ok(apron.userData.walkSurface);
@@ -95,6 +95,32 @@ test('Siwash apron joins the actual gravel floor and the front iron railing leav
     assert.ok(index.blocked(...centre, () => 18, 1.65));
     assert.ok(!index.blocked(...centre, () => 3, 1.65));
   }
+  // The stock DEM here may put the source ribbon well below the surface the
+  // walker can select. Both the apron and the rail must follow the same layer.
+  const buried = pathMesh.clone();
+  buried.position.y = -5.6;
+  buried.updateMatrixWorld();
+  const lowerProps = {
+    ...props,
+    terrain: new THREE.Group(),
+    roads: new THREE.Group(),
+    data: {},
+  };
+  addSiwashLookout(lowerProps, buried);
+  assert.ok(Math.abs(lowerProps.roads.children[0].position.y - 16.2) < 0.05);
+  const land = pathMesh.clone();
+  land.position.y = -0.9;
+  land.userData.walkSurface = true;
+  land.updateMatrixWorld();
+  const layered = {
+    ...props,
+    terrain: new THREE.Group(),
+    roads: new THREE.Group(),
+    data: {},
+  };
+  layered.terrain.add(land);
+  addSiwashLookout(layered, buried);
+  assert.ok(Math.abs(layered.roads.children[0].position.y - 17.1) < 0.05);
   assert.ok(inTrailLookoutClearing(x, z, 1));
   assert.ok(!inTrailLookoutClearing(x + 90, z - 20, 4));
 });
