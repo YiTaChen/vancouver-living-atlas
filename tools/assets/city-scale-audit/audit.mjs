@@ -53,7 +53,13 @@ const geo = load('lib/city/geo.ts');
 const facade = load('lib/city/facade-profile.ts');
 const roofs = load('lib/city/building-roof.ts');
 const palette = load('lib/city/building-surface-palette.ts');
-const { replacedBuilding } = load('lib/city/replaced-buildings.ts');
+// Hold A01's original building population fixed as later releases replace
+// generic exteriors. Dimensions, height rules and GIS still run against live inputs.
+const { baseRevision } = jsonFile(`${PACKAGE}/source-rules.json`);
+const { replacedBuilding } = load('lib/city/replaced-buildings.ts', (file) => {
+  sources.add(file);
+  return readAuditInput(file, baseRevision).toString('utf8');
+}, new Map());
 export function checkPolygon(polygon) {
   assert.ok(polygon.length > 0, 'missing outer ring');
   for (const ring of polygon) {

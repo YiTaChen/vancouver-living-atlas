@@ -65,6 +65,7 @@ import { EMPTY_TESLA, type TeslaSnapshot } from '@/lib/city/tesla-snapshot';
 import type { TeslaController } from '@/lib/city/tesla-controller';
 import { DriftHoldButton, TravelJoystick } from '@/components/travel-joystick';
 import { CityInteractionOverlay } from '@/components/city-interaction-overlay';
+import { LibraryLiftControl } from '@/components/library-lift-control';
 import type { CityInteractions } from '@/lib/city/city-interactions';
 import { TransitWorldStatus } from '@/components/transit-world-status';
 import { TransitAttribution } from '@/components/transit-attribution';
@@ -786,6 +787,21 @@ function Home() {
     }
     return true;
   };
+  const visitLibrary = () => {
+    const city = engine.current;
+    if (!ready || !city?.navigation || !city.libraryVisit || !prepareTravelPlacement()) return;
+    city.placement?.cancel();
+    city.applySettings({ ...city.settings, mode: 'walk', buildings: true, autoRotate: false });
+    if (!city.navigation.startAt('walk', city.libraryVisit.entry())) return;
+    setSettings({ ...city.settings });
+    setTour(false);
+    setPlacing(null);
+    setView('central-library');
+    setLocalOrbit(false);
+    setPanel(null);
+    setMobilePanel(null);
+    setClean(false);
+  };
   const visitBus = async () => {
     const city = engine.current;
     if (!ready || !city) return;
@@ -1102,6 +1118,12 @@ function Home() {
       )}
       <div className="scene" ref={host} />
       <HudDock />
+      <LibraryLiftControl
+        city={engine.current}
+        enabled={interactionInput}
+        locale={locale}
+        touch={touchUI}
+      />
       <CityInteractionOverlay
         interactions={interactionController}
         enabled={interactionInput}
@@ -2085,6 +2107,11 @@ function Home() {
             </button>
           ))}
         </div>
+        {view === 'central-library' && !localOrbit && settings.mode === 'orbit' && !placing && (
+          <button className="tour-button library-visit-action" onClick={visitLibrary}>
+            <Footprints size={17} /> {tr('enterLibrary')}
+          </button>
+        )}
         <button
           className={`tour-button ${tour ? 'active' : ''}`}
           onClick={() => setTour((t) => !t)}
@@ -2482,6 +2509,7 @@ function Home() {
                 )}
               </button>
             ))}
+            <button onClick={visitLibrary}>{tr('enterLibrary')}</button>
           </div>
           <div className="rail-actions">
             <button disabled={!ready} onClick={() => findTrain('steam')}>

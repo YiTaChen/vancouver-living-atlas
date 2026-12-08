@@ -100,6 +100,8 @@ function actualEngineMethods() {
   // A historical --root can predate the island cover overlay.
   if (code.includes('deadmanGroundColour('))
     context.deadmanGroundColour = load('lib/city/deadman-cover.ts').deadmanGroundColour;
+  if (code.includes('trimLibraryTerrainTriangle('))
+    context.trimLibraryTerrainTriangle = load('lib/city/library-excavation.ts').trimLibraryTerrainTriangle;
   new Function(...Object.keys(context), 'module', 'exports', code)(
     ...Object.values(context),
     module,
@@ -152,6 +154,7 @@ export function createFixture({ harmonize = true } = {}) {
   };
   const e = {
     data: {},
+    settings: { buildings: true },
     scene: new THREE.Scene(),
     roads: new THREE.Group(),
     terrain: new THREE.Group(),

@@ -4,7 +4,7 @@
   "baseRevision": "5574d55719f10d1575127d8b92cbd23ff71e446f",
   "status": "partial",
   "scope": "A01–A04 offline source and CPU research contract",
-  "inputFingerprint": "89420bb8906aadc2d8ca1813584a065ba67b86fc519e840e0cc6b176366ef5a2",
+  "inputFingerprint": "7b5fcffacc3f9d8d4a21d27ec3b0b341d38b251e2424030a69b6589bc1ea0712",
   "environment": {
     "engine": "Node.js CPU, Three.js math/geometry only",
     "webgl": "not_run",

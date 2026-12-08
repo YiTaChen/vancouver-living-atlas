@@ -21,8 +21,14 @@ import { planBCPlaceEntries } from './assets/bc-place-envelope';
 import { planHarbourPodium } from './assets/harbour-podium';
 import { planConventionEntries } from './assets/convention-entry';
 import type { ResolvedExtraPlan } from './landmark-extra-plan';
-import { assertResolvedPlan } from './landmark-worker-protocol';
-export type ResolvedLandmarkPlan = ResolvedGroundPlan | ResolvedExtraPlan;
+import { assertResolvedPlan, type ResolvedGroundPlanBase } from './landmark-worker-protocol';
+import { createCentralLibrary } from './assets/civic-central-library';
+import { CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
+
+export type ResolvedLandmarkPlan =
+  | ResolvedGroundPlan
+  | ResolvedExtraPlan
+  | (ResolvedGroundPlanBase & { kind: 'central-library' });
 
 function same(a: unknown, b: unknown): boolean {
   if (typeof a === 'number' && typeof b === 'number')
@@ -151,6 +157,9 @@ export function createWorkerLandmark(
   } else if (plan.kind === 'vancouver-house') {
     placement(plan.placement, VANCOUVER_HOUSE_CONTRACT.placement);
     group = createVancouverHouse(detail);
+  } else if (plan.kind === 'central-library') {
+    placement(plan.placement, CIVIC_LANDMARK_SITES['central-library'].placement);
+    group = createCentralLibrary(detail);
   } else throw new Error('Unsupported resolved landmark');
   // Harbour/Vancouver House had a main-sampled base; carry that exact snapshot.
   group.userData.placement = { ...plan.placement };

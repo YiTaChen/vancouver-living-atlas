@@ -47,6 +47,9 @@ export class MapPlacement {
   savedDamping = true;
   constructor(public e: CityEngine) {
     this.groundMeshes = walkableGroundMeshes(e.scene);
+    // The city terrain is excavated under the library. Keep its original small
+    // plaza patch available for map picking, including when the building is shown.
+    if (e.libraryGroundCover) this.groundMeshes.push(e.libraryGroundCover);
     const roads = e.data.roadGraph.edges
       .filter(
         (edge: any) =>

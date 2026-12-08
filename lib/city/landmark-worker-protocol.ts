@@ -1,6 +1,7 @@
 /** Shared by main and the module worker; no DOM or Engine imports. */
 export const LANDMARK_WORKER_VERSION = 'vancouver-landmarks-2026-09-06-v1';
 export type LandmarkId =
+  | 'central-library'
   | 'science'
   | 'canada'
   | 'marine'

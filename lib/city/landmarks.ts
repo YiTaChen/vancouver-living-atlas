@@ -19,6 +19,7 @@ import { SCIENCE_ENTRY_CONTRACT } from './assets/science-entry';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { project, hash } from './geo';
 import type { CityEngine } from './engine';
+import { CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
 
 // All landmark meshes below are original parametric geometry. Dimensions and
 // coordinates come from primary architectural references and public map data.
@@ -222,9 +223,8 @@ export function createLandmarks(engine: CityEngine) {
         },
       ),
     );
-  engine.data.landmarkGroundPlans = plans;
   // One immutable sample snapshot for initial medium and later Ultra. The pure
-  // seven-factory registry can be used synchronously now or by Stage 9 Worker.
+  // factory registry serves both the synchronous and worker paths.
   const order = [
     'science',
     'canada',
@@ -244,6 +244,22 @@ export function createLandmarks(engine: CityEngine) {
       ),
     );
   }
+  const site = CIVIC_LANDMARK_SITES['central-library'];
+  const libraryPlan = {
+    schema: 1,
+    kind: 'central-library',
+    sourceRevision: 'vancouver-civic-sites-v2',
+    placement: site.placement,
+  } as const;
+  plans.push(libraryPlan);
+  engine.data.landmarkGroundPlans = plans;
+  const libraryExterior = new LandmarkDetail(
+    engine,
+    (detail) => createWorkerLandmark(detail, libraryPlan),
+    libraryPlan,
+    site.detailDistance,
+  );
+  engine.landmarkDetails.push(libraryExterior);
   // Burrard, Granville, and Cambie: bridge decks follow actual endpoints.
   b.collisionScope = true;
   for (const s of engine.data.bridges.mainSpines)
@@ -252,6 +268,7 @@ export function createLandmarks(engine: CityEngine) {
   b.finish();
   // Terrain-aligned offshore anchor, without new boat/flight solids.
   engine.siwashRock = new SiwashRockDetail(engine);
+  return libraryExterior;
 }
 function bridge(
   b: Builder,
