@@ -3,6 +3,11 @@ import type { CityEngine } from './engine';
 import { rings, project } from './geo';
 import { replacedBuilding } from './replaced-buildings';
 import { FacadeDetails } from './facade-details';
+import {
+  harbourTowerForPart,
+  harbourTowerGlazing,
+  type HarbourTower,
+} from './coal-harbour-tower-sources';
 import { installArchitectureSurface } from './architecture-material';
 import {
   createSkyTrainGuidewayUniforms,
@@ -45,6 +50,7 @@ export function createBuildingBodies(e: CityEngine) {
     sourceRoof: unknown;
     sourceDataset: unknown;
     hasSourceHeight: boolean;
+    tower?: HarbourTower;
   }[] = [];
   for (const f of e.data.buildings.features) {
     const p = f.properties,
@@ -87,6 +93,7 @@ export function createBuildingBodies(e: CityEngine) {
         center,
         h,
         min,
+        tower: harbourTowerForPart(p),
         sourceRoof: p.roof,
         sourceDataset: p.source,
         hasSourceHeight: Number.isFinite(Number(p.height ?? p.hgt_agl)),
@@ -152,7 +159,7 @@ export function createBuildingBodies(e: CityEngine) {
     start: number;
     count: number;
   }[] = [];
-  for (const { key, polygon, h, min, center } of prepared) {
+  for (const { key, polygon, h, min, center, tower } of prepared) {
     const start = positions.length / 3;
     // Normalize the projected copy before choosing facade edges and roof phase.
     // Source feature coordinates remain untouched.
@@ -163,7 +170,14 @@ export function createBuildingBodies(e: CityEngine) {
       }, 0);
       if (area < 0) ring.reverse();
     }
-    const profile = profiles.get(key)!,
+    const generic = profiles.get(key)!,
+      profile = tower
+        ? {
+            ...facadeTemplates[4],
+            wallColor: harbourTowerGlazing[tower],
+            seed: generic.seed,
+          }
+        : generic,
       roofFinish = selectFlatRoofFinish(profile.kind, profile.seed),
       ground = foundations.get(key)!,
       color = new THREE.Color(profile.wallColor),
@@ -191,7 +205,7 @@ export function createBuildingBodies(e: CityEngine) {
       const shade = ny > 0.5 ? 0.82 : 1;
       colors.push(color.r * shade, color.g * shade, color.b * shade);
       uv.push(u, v);
-      styles.push(profile.styleIndex);
+      styles.push(profile.styleIndex + (tower ? 0.25 : 0));
       seeds.push(profile.seed);
       roofFinishes.push(roofFinish);
       layouts.push(...layout);
@@ -414,6 +428,11 @@ export function createBuildingBodies(e: CityEngine) {
         float band=(1.0-smoothstep(.025,.055,grid.y))*step(pattern.y,vFacade.y);
         wall*=1.0-band*(facadeStyle==4?.13:.055);
         vec3 glass=mix(vec3(.075,.14,.165),vec3(.19,.29,.32),smoothstep(.1,.9,grid.y));
+        // The fractional tag selects only the mapped Coal Harbour facades.
+        // Keep the shared atlas, illumination, reflections and night windows.
+        if(fract(vFacade.z)>.1){
+          glass=diffuseColor.rgb*mix(vec3(.47,.55,.61),vec3(.92,.98,1.04),smoothstep(.1,.9,grid.y));
+        }
         glass*=mix(.9,1.12,variation);
         float blind=step(.79,variation)*(1.0-smoothstep(.34,.7,grid.y));
         glass=mix(glass,vec3(.35,.345,.30),blind*.45);
@@ -448,7 +467,7 @@ export function createBuildingBodies(e: CityEngine) {
     installCityMaterialLibrary(s, materialLibrary);
   };
   material.customProgramCacheKey = () =>
-    'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1';
+    'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers';
   const geometry = e.geometry(positions, normals, colors, uv);
   geometry.setAttribute('aStyle', new THREE.Float32BufferAttribute(styles, 1));
   geometry.setAttribute(

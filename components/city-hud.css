@@ -142,3 +142,34 @@
     top: 2px;
   }
 }
+
+/* Keep the driving view clear while leaving mode selection in the masthead. */
+.atlas.touch-ui .mode-switch[hidden] {
+  display: none !important;
+}
+.touch-modes-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 5px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: #e4ecdb;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.touch-modes-toggle:focus-visible {
+  outline: 2px solid #dce79d;
+  outline-offset: -3px;
+}
+.touch-modes-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+@media (max-width: 700px) {
+  .touch-modes-toggle span {
+    display: none;
+  }
+}

@@ -7,6 +7,7 @@ import {
   createFacadePreparationMetrics,
 } from './facade-page-preparation';
 import { replacedBuilding } from './replaced-buildings';
+import { harbourTowerForPart } from './coal-harbour-tower-sources';
 import type { CityEngine } from './engine';
 
 type Facade = {
@@ -59,7 +60,8 @@ export class FacadeDetails {
       const p = f.properties,
         h = Number(p.height),
         min = Number(p.minHeight) || 0;
-      if (h < 36 || h > 190 || replacedBuilding(p)) continue;
+      if (h < 36 || h > 190 || replacedBuilding(p) || harbourTowerForPart(p))
+        continue;
       const foundation = foundations.get(
         String(p.structureId ?? p.buildingId ?? p.id),
       );

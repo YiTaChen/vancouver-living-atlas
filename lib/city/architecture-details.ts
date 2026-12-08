@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { project, rings } from './geo';
 import { replacedBuilding } from './replaced-buildings';
+import { harbourTowerForPart } from './coal-harbour-tower-sources';
 import { type Profile } from './facade-profile';
 import type { PitchedRoof } from './building-roof';
 import { roofCellWork } from './architecture-roof-budget';
@@ -150,6 +151,7 @@ export class ArchitecturalDetails {
         profile = profiles?.get(key);
       if (
         replacedBuilding(p) ||
+        harbourTowerForPart(p) ||
         ground === undefined ||
         !profile ||
         !Number.isFinite(height) ||

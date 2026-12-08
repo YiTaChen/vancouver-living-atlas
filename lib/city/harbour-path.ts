@@ -48,13 +48,17 @@ export class HarbourPath {
     const i = Math.min(low, this.points.length - 2),
       a = this.points[i],
       b = this.points[i + 1],
-      u = (t - this.times[i]) / (this.times[i + 1] - this.times[i] || 1);
+      seconds = this.times[i + 1] - this.times[i] || 1,
+      horizontal = Math.hypot(b[0] - a[0], b[2] - a[2]),
+      u = (t - this.times[i]) / seconds;
     return {
       x: a[0] + (b[0] - a[0]) * u,
       y: a[1] + (b[1] - a[1]) * u,
       z: a[2] + (b[2] - a[2]) * u,
       yaw: Math.atan2(b[0] - a[0], b[2] - a[2]),
-      pitch: Math.atan2(b[1] - a[1], Math.hypot(b[0] - a[0], b[2] - a[2])),
+      pitch: Math.atan2(b[1] - a[1], horizontal),
+      horizontalSpeed: horizontal / seconds,
+      climbRate: (b[1] - a[1]) / seconds,
       distance: this.lengths[i] + (this.lengths[i + 1] - this.lengths[i]) * u,
     };
   }
