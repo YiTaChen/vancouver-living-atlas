@@ -1609,3 +1609,45 @@ test('touch throttle drives and sails through the existing vehicle physics', () 
   assert(!nav.classicCar.visible);
   nav.destroy();
 });
+
+test('picking the excavated library plaza uses its grade patch while a visible roof still blocks the drop', () => {
+  const { e, placement: original } = fixture();
+  original.destroy();
+  e.terrain.position.x = 800;
+  e.terrain.updateMatrixWorld(true);
+  const geometry = new THREE.PlaneGeometry(20, 20);
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const cover = new THREE.Mesh(geometry, material);
+  cover.rotation.x = -Math.PI / 2;
+  cover.visible = false;
+  e.libraryGroundCover = cover;
+  e.scene.add(cover);
+  cover.updateMatrixWorld(true);
+  const roof = new THREE.Mesh(geometry, material);
+  roof.rotation.x = -Math.PI / 2;
+  roof.position.y = 16;
+  const placement = new MapPlacement(e);
+  try {
+    placement.begin('walk');
+    assert.equal(
+      placement.preview.result.valid,
+      true,
+      'plaza above the water pick plane',
+    );
+    assert.equal(placement.preview.result.point.surface, 'ground');
+    e.landmarks.add(roof);
+    roof.updateMatrixWorld(true);
+    placement.aimCentre();
+    assert.equal(
+      placement.preview.result.valid,
+      false,
+      'the same patch beneath a visible roof',
+    );
+  } finally {
+    placement.destroy();
+    roof.removeFromParent();
+    cover.removeFromParent();
+    geometry.dispose();
+    material.dispose();
+  }
+});
