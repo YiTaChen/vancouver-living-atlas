@@ -182,3 +182,38 @@ test('Cardero sunshades occupy the two sun-facing orientations in the measured s
     ['south', 'west'],
   );
 });
+
+test('deep balcony guards retain a clear opening and the cream deck has a light soffit', () => {
+  const deepRail = new THREE.Color(0x40585c),
+    soffit = new THREE.Color(0xe5dfcf);
+  let supports = 0,
+    lightSoffits = 0;
+  for (const tower of ['One Harbour Green', 'Two Harbour Green']) {
+    const close = render(selected.filter((f) => f.properties.name === tower))
+      .children[0].levels[0].object;
+    const pos = close.geometry.attributes.position,
+      colors = close.geometry.attributes.color;
+    for (let i = 0; i < pos.count; i += 3) {
+      if (Math.abs(colors.getX(i) - soffit.r) < 0.001) {
+        assert.ok(
+          Math.max(pos.getY(i), pos.getY(i + 1), pos.getY(i + 2)) -
+            Math.min(pos.getY(i), pos.getY(i + 1), pos.getY(i + 2)) <
+            0.01,
+        );
+        lightSoffits++;
+      }
+      if (Math.abs(colors.getX(i) - deepRail.r) > 0.001) continue;
+      const xs = [pos.getX(i), pos.getX(i + 1), pos.getX(i + 2)],
+        zs = [pos.getZ(i), pos.getZ(i + 1), pos.getZ(i + 2)];
+      assert.ok(
+        Math.hypot(
+          Math.max(...xs) - Math.min(...xs),
+          Math.max(...zs) - Math.min(...zs),
+        ) < 0.14,
+        'an opaque full-width panel would cover the clear guard',
+      );
+      supports++;
+    }
+  }
+  assert.ok(supports > 10 && lightSoffits > 50);
+});

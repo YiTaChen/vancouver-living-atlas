@@ -14,8 +14,9 @@ const empty = (): Batch => ({ positions: [], colours: [] });
 const finishes = {
   silver: new THREE.Color(0xc4cbd0),
   cream: new THREE.Color(0xe0dfcf),
-  underside: new THREE.Color(0x525c60),
-  rail: new THREE.Color(0x76989c),
+  underside: new THREE.Color(0x6c7371),
+  soffit: new THREE.Color(0xe5dfcf),
+  rail: new THREE.Color(0xb2c2be),
   deepRail: new THREE.Color(0x40585c),
   russet: new THREE.Color(0xa15e52),
   copper: new THREE.Color(0x80695b),
@@ -86,7 +87,7 @@ function wall(
 }
 
 // A projecting deck has a visible soffit and edge from the water, with a
-// contrasting glass guard above it. No transparent double-sorting per storey.
+// slender cap and baluster framing the clear guard above it.
 function deck(
   batch: Batch,
   e: Edge,
@@ -104,7 +105,7 @@ function deck(
     e.at(b, bottom),
     e.at(b, bottom, depth),
     e.at(a, bottom, depth),
-    'underside',
+    rim === 'underside' ? 'silver' : 'soffit',
   );
   quad(
     batch,
@@ -115,7 +116,33 @@ function deck(
     rim,
   );
   wall(batch, e, a, b, bottom, y, rim, depth);
-  if (guard) wall(batch, e, a, b, y, y + 0.76, guard, depth - 0.12);
+  if (guard) {
+    // Leave the clear field open. The cap and mullion read against the window
+    // behind the balcony without a solid dark band or a transparency pass.
+    const outer = depth - 0.12,
+      mid = (a + b) / 2,
+      halfPost = 0.055 / e.length;
+    wall(
+      batch,
+      e,
+      a,
+      b,
+      y + 0.76,
+      y + 0.86,
+      guard === 'deepRail' ? 'rail' : 'silver',
+      outer,
+    );
+    wall(
+      batch,
+      e,
+      mid - halfPost,
+      mid + halfPost,
+      y + 0.02,
+      y + 0.76,
+      guard,
+      outer,
+    );
+  }
 }
 
 function foldedSunshades(
