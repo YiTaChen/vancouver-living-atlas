@@ -1,3 +1,6 @@
+import { addProspectLookout } from './prospect-lookout';
+import { prospectBluff } from './prospect-bluff';
+import { addBrocktonLighthouse } from './brockton-lighthouse';
 import { CityInteractions } from './city-interactions';
 import { CityStreetFurniture } from './street-furniture-world';
 import { VehicleImpactWorld } from './vehicle-impact-world';
@@ -698,6 +701,8 @@ export class CityEngine {
       this.startupQA?.phase('geometry.ground-harmonization');
     }
     harmonizeGround(this);
+    addProspectLookout(this);
+    addBrocktonLighthouse(this);
     createBeachAmenities(this);
     createResidentialGround(this);
     // Resolve landmark feet and entries from the final rendered ground.
@@ -1296,8 +1301,10 @@ export class CityEngine {
       prepare();
     }
   }
+  readonly prospectBluff = prospectBluff;
   elevation(x: number, z: number): number {
-    return this.beachGround?.height(x, z) ?? this.rawElevation(x, z);
+    const floor = this.beachGround?.height(x, z) ?? this.rawElevation(x, z);
+    return this.prospectBluff?.height(x, z, floor) ?? floor;
   }
   rawElevation(x: number, z: number): number {
     const d = this.data.elevation;
@@ -1450,6 +1457,7 @@ export class CityEngine {
           );
           colors.push(c.r, c.g, c.b);
         }
+        this.prospectBluff?.refineLast(positions, colors);
         trimLibraryTerrainTriangle(positions, colors, libraryCover);
       }
     }
@@ -1484,6 +1492,10 @@ export class CityEngine {
             beach.sandWeight,
           );
         colors.push(color.r, color.g, color.b);
+        // The shore reconciliation owns source-clipped mainland triangles far
+        // beyond the sand profiles. Apply the same bluff to those fragments.
+        if (source === coast.outsidePositions && i % 9 === 6)
+          this.prospectBluff?.refineLast(positions, colors);
       }
     const mesh = new THREE.Mesh(
       this.geometry(positions, undefined, colors),
@@ -2334,6 +2346,10 @@ export class CityEngine {
       overview: 0,
       downtown: 100,
       stanley: 105,
+      'prospect-point': 8,
+      'brockton-point': 20,
+      'beaver-lake': 8,
+      'siwash-rock': 24,
       science: 65,
       bcplace: 70,
       lookout: 180,

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { projectBeforeStanleyPark } from './stanley-park-source-compatibility.mjs';
 
 const sha = (source) => createHash('sha256').update(source).digest('hex');
 
@@ -41,8 +42,10 @@ const lineEdits = [
 ];
 
 export function projectBeforeLibrary(path, source) {
+  const park = projectBeforeStanleyPark(path, source);
+  source = park.source;
   if (path !== 'lib/city/navigation.ts' || !source.includes('LIBRARY_WALK_ID'))
-    return { source, reviewed: [] };
+    return park;
   assert.equal(
     sha(source),
     libraryHash,
@@ -57,5 +60,5 @@ export function projectBeforeLibrary(path, source) {
     priorHash,
     'Central Library projection must restore the prior street pilot source',
   );
-  return { source: projected, reviewed: ['Central Library navigation'] };
+  return { source: projected, reviewed: [...park.reviewed, 'Central Library navigation'] };
 }

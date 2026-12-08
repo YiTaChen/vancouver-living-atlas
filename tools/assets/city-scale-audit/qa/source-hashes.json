@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inputFingerprint": "7b5fcffacc3f9d8d4a21d27ec3b0b341d38b251e2424030a69b6589bc1ea0712",
+  "inputFingerprint": "caeca9ea7b0e67c8762ec001cb42ab10d23402d2c278a7742de8cfb595772dc6",
   "files": [
     {
       "file": "AI_AGENT_POLICY.md",
@@ -9,8 +9,8 @@
     },
     {
       "file": "DATA_SOURCES.md",
-      "bytes": 32364,
-      "sha256": "afab224aa381331ee897231684b5027bd3067facba6f01ae659b24d4e4bc3e7e"
+      "bytes": 34652,
+      "sha256": "39f2a6beb36d9e9e85d6cf44cf85638f146b1417cd486468cdc20b077ae5a842"
     },
     {
       "file": "LICENSE",
@@ -126,6 +126,16 @@
       "file": "lib/city/park-paths.ts",
       "bytes": 1364,
       "sha256": "b7f24b99b0faa939258bdb9e3e33650309ef8b84d8e44e6a396a56e5001e9311"
+    },
+    {
+      "file": "lib/city/prospect-bluff-contours.json",
+      "bytes": 8834,
+      "sha256": "6933cc7d838bda95ba6aabc7914b93f2ff3cfd0361e551d84643f8b3211866d5"
+    },
+    {
+      "file": "lib/city/prospect-bluff.ts",
+      "bytes": 6551,
+      "sha256": "61539b980533b740d3ca75ce5c20e2a11e85cb5dbcbfe6c45b06332d4fe9373f"
     },
     {
       "file": "lib/city/rail-path.ts",
@@ -244,8 +254,8 @@
     },
     {
       "file": "tools/assets/city-scale-audit/audit.mjs",
-      "bytes": 41916,
-      "sha256": "24dd40711dd3febc5b908a89dd1f5d977f21db478e172aab21a1af87a9970c44"
+      "bytes": 42138,
+      "sha256": "196b64db882b4a43685b271d5694700c73cd6458eeb3a3e18c23e5039f9ebda1"
     },
     {
       "file": "tools/assets/city-scale-audit/cpu-modules.mjs",

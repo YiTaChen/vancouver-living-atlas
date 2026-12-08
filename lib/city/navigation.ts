@@ -31,6 +31,7 @@ import type { CityEngine } from './engine';
 import { project, rings, lines, inPolygon } from './geo';
 import type { Feature } from './types';
 import landmarkFootprints from './landmark-footprints.json';
+import { StanleyParkObstacleIndex } from './stanley-park-obstacles';
 import {
   canSwitchStreetMode,
   closestOnSegment,
@@ -185,7 +186,11 @@ export class StreetNavigation {
   wheelQuietUntil = 0;
   steering = 0;
   collisions = new Map<string, number[][][][]>();
+  private readonly parkObstacles: StanleyParkObstacleIndex;
   constructor(public e: CityEngine) {
+    this.parkObstacles = new StanleyParkObstacleIndex(
+      e.data.stanleyParkObstacles ?? [],
+    );
     this.walker = e.compatibleGraphics ? makeWalker() : makeCitizen();
     this.boat = new BoatController(e);
     this.trafficStop = new TrafficStop(this);
@@ -814,6 +819,9 @@ export class StreetNavigation {
   clearGround(x: number, z: number, mode: string = this.mode, pendingFurniture = false, pointProbe = false) {
     const library = libraryFoot(this, x, z);
     if (library !== undefined) return mode === 'walk' && library !== null;
+    if (this.parkObstacles?.blocked(
+      x, z, () => this.groundHeight(x, z), mode === 'drive' ? 1.5 : 1.7,
+    )) return false;
     const interior = this.e.interiors?.clear(x,z,mode);
     if(interior !== undefined) return interior;
     if (this.e.streetFurniture?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.35, pendingFurniture))
@@ -1176,7 +1184,11 @@ export class StreetNavigation {
       nearLibrary(this.position.x + dx, this.position.z + dz) ||
       this.e.interiors?.height(this.position.x, this.position.z) !== undefined ||
       this.e.interiors?.height(this.position.x + dx, this.position.z + dz) !== undefined;
-    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (nearPublicFloor ? 0.3 : 1.5)));
+    // A full-speed step can otherwise jump straight across a thin physical rail.
+    const nearParkBarrier = this.parkObstacles?.near(this.position.x, this.position.z) ||
+      this.parkObstacles?.near(this.position.x + dx, this.position.z + dz);
+    const maxStep = nearParkBarrier ? 0.15 : nearPublicFloor ? 0.3 : 1.5;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / maxStep));
     for (let i = 0; i < steps; i++) {
       const x = this.position.x + dx / steps,
         z = this.position.z + dz / steps;

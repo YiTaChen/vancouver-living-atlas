@@ -17,7 +17,9 @@ import {
 } from './cpu-modules.mjs';
 export const PACKAGE = 'tools/assets/city-scale-audit';
 export const digest = (v) => createHash('sha256').update(v).digest('hex');
-const historicalConsumer = (file) => file.startsWith('lib/city/') && /\.(?:ts|js)$/.test(file);
+// The supplemental contour sampler and its raster are current GIS inputs.
+const liveContourSampler = 'lib/city/prospect-bluff.ts';
+const historicalConsumer = (file) => file !== liveContourSampler && file.startsWith('lib/city/') && /\.(?:ts|js)$/.test(file);
 /** The recorded consumer is immutable history; every GIS/model/config input stays live. */
 export function readAuditInput(file, revision, readCurrent = (name) => fs.readFileSync(path.join(ROOT, name)), readHistorical = (name, ref) => {
   try {
@@ -1020,6 +1022,7 @@ export async function runAudit() {
   const { BeachGround } = load('lib/city/beach-ground.ts');
   const e = {
     data: { elevation: terrain },
+    prospectBluff: load(liveContourSampler).prospectBluff,
     beachGround: new BeachGround(jsonFile('public/data/beach-coast.json')),
     ...elevationMethods(THREE, geo),
   };

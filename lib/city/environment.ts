@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 import { deadmanCanopy } from './deadman-cover';
+import { addBrocktonFields } from './brockton-fields';
+import { prospectTreeClearance } from './prospect-lookout';
 import { prepareParkPaths } from './park-paths';
+import {
+  BEAVER_LODGE_FOOTPRINT,
+  finishBeaverLakeSurface,
+  createBeaverLakePlants,
+} from './beaver-lake-wetland';
+import {
+  addSiwashLookout,
+  inTrailLookoutClearing,
+  SIWASH_LOOKOUT_PATH,
+} from './stanley-trail-lookouts';
 import {
   createSiwashClosedRockPositions,
   createSiwashMainlandSkirtPositions,
@@ -190,6 +202,11 @@ export function createNature(e: CityEngine) {
         side: THREE.DoubleSide,
       }),
     );
+    if (surface.id === 'lake-24705947-0') {
+      finishBeaverLakeSurface(mesh, surface);
+      e.terrain.add(createBeaverLakePlants(surface, e.data.paths, (x, z) => e.elevation(x, z)));
+      (e.data.solidWaterFootprints ??= []).push(BEAVER_LODGE_FOOTPRINT);
+    }
     mesh.userData.waterId = surface.id;
     e.data.waterMeshes.push(mesh);
     e.terrain.add(mesh);
@@ -290,8 +307,11 @@ export function createNature(e: CityEngine) {
   ]);
   const coastalPathIds = new Set<number>(e.data.beachCoast.replacementPathIds);
   const { isParkTrail, draper } = prepareParkPaths(e);
+  addBrocktonFields(e.terrain, draper);
   let drapedPaths = 0;
   for (const f of e.data.paths.features) {
+    // Lowden’s Lookout is a filled walkable terrace in addProspectLookout.
+    if (Number(f.properties.sourceId ?? f.properties.id) === 1158086219) continue;
     if (coastalPathIds.has(Number(f.properties.sourceId ?? f.properties.id)))
       continue;
     if (
@@ -313,6 +333,7 @@ export function createNature(e: CityEngine) {
         original.dispose();
         drapedPaths++;
       }
+      e.prospectBluff?.alignShorePath(Number(f.properties.sourceId ?? f.properties.id), mesh.geometry);
       const crossing = conformStanleyNorthboundCrossing(e, f, mesh.geometry);
       if (crossing !== mesh.geometry) {
         mesh.geometry.dispose();
@@ -320,6 +341,7 @@ export function createNature(e: CityEngine) {
       }
       pathGeos.push(mesh.geometry);
       const sourceId = Number(f.properties.sourceId ?? f.properties.id);
+      if (sourceId === SIWASH_LOOKOUT_PATH) addSiwashLookout(e, mesh);
       if (groundSourceIds.has(sourceId))
         e.data.groundPathSources.push({
           id: `OSM:${sourceId}`,
@@ -377,6 +399,8 @@ export function createNature(e: CityEngine) {
       if (
         !forest.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
         !e.onLand(xx, zz) ||
+        inTrailLookoutClearing(xx, zz, height * 0.3) ||
+        prospectTreeClearance(xx, zz, height * 0.3) ||
         waters.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
         beaches.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
         // Keep the full generated crown clear of the physical road/path mesh.
