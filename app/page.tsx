@@ -220,6 +220,7 @@ function Home() {
   const [teslaPreparing, setTeslaPreparing] = useState(false);
   const teslaEntering = useRef(false);
   const [touchUI, setTouchUI] = useState(false);
+  const [phoneLandscape, setPhoneLandscape] = useState(false);
   const [hudHidden, setHudHidden] = useState(false);
   const [collapsedPanels, setCollapsedPanels] = useState({
     explore: false,
@@ -238,7 +239,7 @@ function Home() {
     }));
   const [interiorCutaway, setInteriorCutaway] = useState(true);
   const [mobilePanel, setMobilePanel] = useState<
-    'map' | 'travel' | 'tools' | null
+    'map' | 'travel' | 'tools' | 'modes' | null
   >(null);
   const touchMove = useCallback((x: number, y: number) => {
     const city = engine.current;
@@ -260,11 +261,20 @@ function Home() {
   }, []);
   useEffect(() => {
     const query = matchMedia('(any-pointer: coarse), (max-width: 900px)');
-    const update = () =>
+    const landscape = matchMedia(
+      '(orientation: landscape) and (max-height: 540px)',
+    );
+    const update = () => {
       setTouchUI(query.matches || navigator.maxTouchPoints > 1);
+      setPhoneLandscape(landscape.matches);
+    };
     update();
     query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
+    landscape.addEventListener('change', update);
+    return () => {
+      query.removeEventListener('change', update);
+      landscape.removeEventListener('change', update);
+    };
   }, []);
   const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
   const localeRef = useRef(locale);
@@ -314,7 +324,7 @@ function Home() {
     [notice, setNotice] = useState('');
   useEffect(() => {
     setMobilePanel(null);
-  }, [settings.mode, touchUI]);
+  }, [settings.mode, touchUI, phoneLandscape]);
   const [carModel, setCarModel] = useState<'classic' | 'roadster'>('roadster');
   const [character, setCharacter] = useState<CitizenCharacter>('male');
   const chooseCharacter = (next: CitizenCharacter) => {
@@ -331,6 +341,11 @@ function Home() {
   const [placing, setPlacing] = useState<TravelMode | null>(null);
   const [placementPreview, setPlacementPreview] =
     useState<PlacementPreview | null>(null);
+  const compactDrivingModes =
+    touchUI && phoneLandscape &&
+    settings.mode !== 'orbit' && settings.mode !== 'walk' &&
+    !placing && !flight.placing && !rocket.placing && !rocketChoosing;
+  const modeOptionsOpen = mobilePanel === 'modes';
   const [minimapSpan, setMinimapSpan] = useState<number>(DEFAULT_MINIMAP_SPAN);
   const [stats, setStats] = useState<SceneStats>({
     buildings: 0,
@@ -1689,6 +1704,25 @@ function Home() {
             <span className="brand-sub">{tr('brandSubtitle')}</span>
           </span>
         </a>
+        {compactDrivingModes && (
+          <button
+            type="button"
+            id="touch-modes-toggle"
+            className="touch-modes-toggle"
+            aria-controls="travel-mode-options"
+            aria-expanded={modeOptionsOpen}
+            aria-label={tr('explorationMode')}
+            title={tr('explorationMode')}
+            onClick={() => {
+              setPanel(null);
+              setMobilePanel(modeOptionsOpen ? null : 'modes');
+            }}
+          >
+            <Compass size={18} aria-hidden="true" />
+            <span>{tr('explorationMode')}</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+        )}
         <div className="header-meta">
           <span className="status-dot" />
           {tr('region')}
@@ -1737,6 +1771,8 @@ function Home() {
         </a>
       </header>
       <div
+        id="travel-mode-options"
+        hidden={compactDrivingModes && !modeOptionsOpen}
         className="mode-switch glass ui-chrome collapsible-panel"
         data-panel-collapsed={!touchUI && collapsedPanels.modes}
       >
