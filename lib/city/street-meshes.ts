@@ -15,6 +15,7 @@ export function addStreetMeshes(
   castShadow = protectedSurface,
   attributes: Record<string, { array: number[]; itemSize: number }> = {},
 ) {
+  const extraAttributes = Object.entries(attributes);
   const cells = new Map<
     string,
     { positions: number[]; uv: number[]; attributes: Record<string, number[]> }
@@ -36,11 +37,10 @@ export function addStreetMeshes(
     }
     for (let j = 0; j < 9; j++) cell.positions.push(positions[i + j]);
     if (uv) for (let j = 0; j < 6; j++) cell.uv.push(uv[(i / 3) * 2 + j]);
-    for (const [name, attribute] of Object.entries(attributes)) {
+    for (const [name, attribute] of extraAttributes) {
       const start = (i / 3) * attribute.itemSize;
-      cell.attributes[name].push(
-        ...attribute.array.slice(start, start + 3 * attribute.itemSize),
-      );
+      for (let j = 0; j < 3 * attribute.itemSize; j++)
+        cell.attributes[name].push(attribute.array[start + j]);
     }
   }
   const meshes: THREE.Mesh[] = [];
@@ -54,7 +54,7 @@ export function addStreetMeshes(
       ),
       material,
     );
-    for (const [attributeName, attribute] of Object.entries(attributes))
+    for (const [attributeName, attribute] of extraAttributes)
       mesh.geometry.setAttribute(
         attributeName,
         new THREE.Float32BufferAttribute(

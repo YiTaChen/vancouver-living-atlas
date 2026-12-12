@@ -28,10 +28,15 @@ export type FloorProbe = (x: number, z: number) => FloorProof | undefined;
  * The conservative trunk radius is at least .6m, plus .35m for arms/body.
  * Segment distance avoids missing a trunk between two .75m floor samples. */
 export class TrunkClearanceIndex {
-  private bins = new Map<string, { x: number; z: number; radiusM: number }[]>();
+  private bins = new Map<
+    string,
+    { x: number; z: number; radiusM: number; crown: number }[]
+  >();
   private maxRadius = 0.6;
   readonly count: number;
-  constructor(trees: readonly { x: number; z: number; radiusM?: number }[]) {
+  constructor(
+    trees: readonly { x: number; z: number; radiusM?: number; h?: number }[],
+  ) {
     let count = 0;
     for (const tree of trees) {
       const radiusM = Math.max(0.6, tree.radiusM ?? 0.6);
@@ -44,12 +49,30 @@ export class TrunkClearanceIndex {
         throw new Error('Invalid source tree clearance');
       const key = `${Math.floor(tree.x / 16)},${Math.floor(tree.z / 16)}`;
       const bucket = this.bins.get(key) ?? [];
-      bucket.push({ x: tree.x, z: tree.z, radiusM });
+      bucket.push({
+        x: tree.x,
+        z: tree.z,
+        radiusM,
+        crown: Math.min(3, (tree.h ?? 0) * 0.21),
+      });
       this.bins.set(key, bucket);
       this.maxRadius = Math.max(this.maxRadius, radiusM);
       count++;
     }
     this.count = count;
+  }
+  /** Approximate leaf cover only. The physical trunk test remains independent. */
+  coverAt(x: number, z: number) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    for (let i = Math.floor((x - 3) / 16); i <= Math.floor((x + 3) / 16); i++)
+      for (let j = Math.floor((z - 3) / 16); j <= Math.floor((z + 3) / 16); j++)
+        for (const tree of this.bins.get(i + ',' + j) ?? [])
+          if (
+            tree.crown > 1 &&
+            (x - tree.x) ** 2 + (z - tree.z) ** 2 < tree.crown ** 2
+          )
+            return 'tree:' + tree.x + ',' + tree.z;
+    return null;
   }
   clearSegment(a: Point3, b: Point3) {
     if (

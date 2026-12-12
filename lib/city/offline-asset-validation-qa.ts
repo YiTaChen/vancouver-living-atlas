@@ -143,7 +143,7 @@ export function installOfflineAssetValidationQA(
       const route = traffic.routes[routeIndex];
       const yaw = Math.atan2(route.b[0] - route.a[0], route.b[1] - route.a[1]);
       const sourceAt = (timeSeconds: number) => {
-        const phase = (route.phase + timeSeconds * route.speed / route.length) % 1;
+        const phase = route.phase;
         const x = route.a[0] + (route.b[0] - route.a[0]) * phase;
         const z = route.a[1] + (route.b[1] - route.a[1]) * phase;
         const fallback = (e.data.roadRelief?.(x, z) ?? e.elevation(x, z)) + 1.05;

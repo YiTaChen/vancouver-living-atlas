@@ -17,6 +17,12 @@ export class LibraryChaseCamera {
   private lead = new THREE.Vector3();
   private turn = new THREE.Vector3();
 
+  /** A neighbouring floor was attached without moving the camera. Recheck
+   * clearance on the next frame and preserve the current damped arm. */
+  invalidateGeometry() {
+    this.activeInterior = undefined;
+  }
+
   reset() {
     this.arm = undefined;
     this.previousPivot.x = Infinity;

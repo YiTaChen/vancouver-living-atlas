@@ -34,6 +34,8 @@ export interface PedestrianRenderPose {
   walkWeight?: number;
   lookYawRadians?: number;
   yieldWeight?: number;
+  umbrellaOpen?: number;
+  umbrellaSeed?: number;
   /** Multiplicative clothing/accessory tint; skin/hair retain authored colors. */
   tint?: Point3;
 }

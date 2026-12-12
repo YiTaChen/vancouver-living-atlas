@@ -4,11 +4,17 @@ export type HeightField = (x: number, z: number) => number;
 /** A single piecewise-planar relief field. Its fixed SW/NE diagonal is shared by
  * asphalt, sidewalk, paint and curb geometry, including T-junction vertices. */
 export function gridHeightField(raw: HeightField, cell = 12): HeightField {
-  const cache = new Map<string, number>();
+  // Drape millions of vertices against a sparse numeric grid. Keep the full
+  // signed coordinates (no packed integer range or per-vertex string keys).
+  const cache = new Map<number, Map<number, number>>();
   const vertex = (x: number, z: number) => {
-    const key = `${x},${z}`;
-    if (!cache.has(key)) cache.set(key, raw(x * cell, z * cell));
-    return cache.get(key)!;
+    let column = cache.get(x);
+    if (!column) cache.set(x, (column = new Map()));
+    const cached = column.get(z);
+    if (cached !== undefined) return cached;
+    const y = raw(x * cell, z * cell);
+    column.set(z, y);
+    return y;
   };
   return (x, z) => {
     const gx = Math.floor(x / cell),
@@ -53,11 +59,14 @@ export function drapeTriangles(
   const positions: number[] = [],
     uv: number[] = [];
   for (let n = 0; n < indices.length; n += 3) {
-    const tri = indices.slice(n, n + 3).map((i) => vertices[i]);
-    const x0 = Math.floor(Math.min(...tri.map((p) => p[0])) / cell),
-      x1 = Math.floor(Math.max(...tri.map((p) => p[0])) / cell),
-      z0 = Math.floor(Math.min(...tri.map((p) => p[1])) / cell),
-      z1 = Math.floor(Math.max(...tri.map((p) => p[1])) / cell);
+    const first = vertices[indices[n]],
+      second = vertices[indices[n + 1]],
+      third = vertices[indices[n + 2]];
+    const tri = [first, second, third];
+    const x0 = Math.floor(Math.min(first[0], second[0], third[0]) / cell),
+      x1 = Math.floor(Math.max(first[0], second[0], third[0]) / cell),
+      z0 = Math.floor(Math.min(first[1], second[1], third[1]) / cell),
+      z1 = Math.floor(Math.max(first[1], second[1], third[1]) / cell);
     if ((x1 - x0 + 1) * (z1 - z0 + 1) > 200000)
       throw new Error('Surface triangle exceeds grid budget');
     for (let x = x0; x <= x1; x++) {

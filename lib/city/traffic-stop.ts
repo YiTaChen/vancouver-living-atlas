@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { makeStreetCar } from './street-fleet';
 import type { StreetNavigation } from './navigation';
 import { makeWalker } from './assets/walker';
 import {
@@ -19,7 +20,10 @@ export class TrafficStop {
   anchor = new THREE.Vector3();
   yaw = 0;
   age = 0;
-  constructor(private nav: StreetNavigation) {
+  constructor(
+    private nav: StreetNavigation,
+    readonly patrol?: ReturnType<typeof makeStreetCar>,
+  ) {
     const box = (
       parent: THREE.Group,
       size: number[],
@@ -38,33 +42,54 @@ export class TrafficStop {
       return mesh;
     };
     this.group.name = 'Traffic stop — original patrol car and officer';
-    box(this.car, [1.85, 0.55, 4.5], [0, 0.65, 0], 0x16202b);
-    box(this.car, [1.88, 0.38, 2.2], [0, 1, 0], 0xf2f3ec);
-    box(this.car, [1.55, 0.65, 2.05], [0, 1.48, -0.1], 0x263e4c);
-    box(this.car, [1.65, 0.08, 2.15], [0, 1.84, -0.1], 0x16202b);
-    for (const x of [-0.97, 0.97])
-      for (const z of [-1.4, 1.4]) {
-        const w = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.36, 0.36, 0.22, 16),
-          new THREE.MeshStandardMaterial({ color: 0x17191d }),
-        );
-        w.rotation.z = Math.PI / 2;
-        w.position.set(x, 0.38, z);
-        this.car.add(w);
+    if (patrol) {
+      // The pursuing unit uses the fleet chassis, with lights matching its roof bar.
+      this.car.add(patrol.group);
+      this.lights = [
+        box(
+          this.car,
+          [0.44, 0.15, 0.28],
+          [0.416, 1.655, -0.345],
+          0xff474d,
+          true,
+        ),
+        box(
+          this.car,
+          [0.44, 0.15, 0.28],
+          [-0.416, 1.655, -0.345],
+          0x399bff,
+          true,
+        ),
+      ];
+    } else {
+      box(this.car, [1.85, 0.55, 4.5], [0, 0.65, 0], 0x16202b);
+      box(this.car, [1.88, 0.38, 2.2], [0, 1, 0], 0xf2f3ec);
+      box(this.car, [1.55, 0.65, 2.05], [0, 1.48, -0.1], 0x263e4c);
+      box(this.car, [1.65, 0.08, 2.15], [0, 1.84, -0.1], 0x16202b);
+      for (const x of [-0.97, 0.97])
+        for (const z of [-1.4, 1.4]) {
+          const w = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.36, 0.36, 0.22, 16),
+            new THREE.MeshStandardMaterial({ color: 0x17191d }),
+          );
+          w.rotation.z = Math.PI / 2;
+          w.position.set(x, 0.38, z);
+          this.car.add(w);
+        }
+      for (const x of [-0.6, 0.6]) {
+        box(this.car, [0.4, 0.13, 0.08], [x, 0.92, 2.28], 0xffffdf, true);
+        box(this.car, [0.4, 0.13, 0.08], [x, 0.92, -2.28], 0xd51d2b, true);
       }
-    for (const x of [-0.6, 0.6]) {
-      box(this.car, [0.4, 0.13, 0.08], [x, 0.92, 2.28], 0xffffdf, true);
-      box(this.car, [0.4, 0.13, 0.08], [x, 0.92, -2.28], 0xd51d2b, true);
+      this.lights = [
+        box(this.car, [0.55, 0.16, 0.3], [-0.33, 1.98, 0], 0xf32632, true),
+        box(this.car, [0.55, 0.16, 0.3], [0.33, 1.98, 0], 0x227aff, true),
+      ];
+      this.door.position.set(0.95, 0.95, 0.75);
+      box(this.door, [0.08, 0.8, 1.25], [0, 0.15, -0.6], 0xf0f2eb);
+      this.car.add(this.door);
+      for (const x of [-0.955, 0.955])
+        box(this.car, [0.02, 0.22, 0.65], [x, 1, 0], 0x183759);
     }
-    this.lights = [
-      box(this.car, [0.55, 0.16, 0.3], [-0.33, 1.98, 0], 0xf32632, true),
-      box(this.car, [0.55, 0.16, 0.3], [0.33, 1.98, 0], 0x227aff, true),
-    ];
-    this.door.position.set(0.95, 0.95, 0.75);
-    box(this.door, [0.08, 0.8, 1.25], [0, 0.15, -0.6], 0xf0f2eb);
-    this.car.add(this.door);
-    for (const x of [-0.955, 0.955])
-      box(this.car, [0.02, 0.22, 0.65], [x, 1, 0], 0x183759);
     this.officer.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         const m = o.material as THREE.MeshStandardMaterial;
@@ -234,6 +259,7 @@ export class TrafficStop {
   destroy() {
     this.cancel();
     this.group.removeFromParent();
+    this.patrol?.dispose();
     const mats = new Set<THREE.Material>();
     this.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {

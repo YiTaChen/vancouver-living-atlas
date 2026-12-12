@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import type { StreetLights } from './street-car-specs';
 import type { VisualQuality } from './quality';
 
 export type NightVehicleModel =
+  | StreetLights
   | 'sedan'
   | 'sedan-fallback'
   | 'suv'
@@ -249,6 +251,15 @@ export class TrafficNightLights {
     parent.add(this.group);
   }
 
+  /** World-space lamp batches, after the vehicle distance and quality limits.
+   * Weather reads these matrices so a reflection stays with the rendered car. */
+  get headlampBatch() {
+    return this.heads;
+  }
+  get taillampBatch() {
+    return this.tails;
+  }
+
   beginFrame(camera: THREE.Vector3, frame: TrafficNightLightFrame) {
     if (this.stats.disposed) return;
     this.frame = frame;
@@ -313,7 +324,7 @@ export class TrafficNightLights {
     if (this.stats.disposed || !frame) return;
     for (let i = 0; i < this.count; i++) {
       const { model, matrix, distance } = this.candidates[i],
-        fixture = fixtures[model],
+        fixture = typeof model === 'string' ? fixtures[model] : model,
         distanceM = Math.sqrt(distance),
         lampFade =
           1 -

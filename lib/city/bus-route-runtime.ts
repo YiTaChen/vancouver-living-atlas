@@ -167,6 +167,28 @@ export class BusRouteRuntime {
     this.stopIndex = modulo(initialStopIndex, this.stops.length);
     this.station = this.stops[this.stopIndex].station;
   }
+  /** Start a *new* relief run on an upstream stretch of the same circuit.
+   * This cannot seek a live bus or move a passenger. Intervening scheduled
+   * stops retain their full dwell, even if dispatch had to start a block back. */
+  static enterService(
+    route: WorldBusRoute,
+    vehicleId: string,
+    stationM: number,
+  ) {
+    if (!Number.isFinite(stationM)) throw Error('Invalid bus entry station');
+    const run = new BusRouteRuntime(route, vehicleId);
+    run.station = modulo(stationM, route.lengthM);
+    const next = run.stops.findIndex(({ station }) => station >= run.station);
+    run.stopIndex = next < 0 ? 0 : next;
+    const ahead = modulo(
+      run.stops[run.stopIndex].station - run.station,
+      route.lengthM,
+    );
+    run.phase = 'moving';
+    run.speed = Math.min(7.5, Math.sqrt(2 * 1.8 * ahead));
+    run.stopVisit = 0;
+    return run;
+  }
   frame(): WorldBusFrame {
     const route = this.route,
       pose = worldBusRoutePose(route, this.station);
@@ -194,7 +216,9 @@ export class BusRouteRuntime {
     dt: number,
     canMove: (frame: WorldBusFrame) => boolean = () => true,
     canDepart = true,
+    availableM = Infinity,
   ) {
+    let clearance = Math.max(0, availableM);
     let remaining = Number.isFinite(dt) ? Math.max(0, Math.min(1, dt)) : 0;
     while (remaining > 1e-8) {
       const h = Math.min(0.05, remaining);
@@ -226,13 +250,16 @@ export class BusRouteRuntime {
       }
       const target = this.stops[this.stopIndex].station;
       const distance = modulo(target - this.station, this.route.lengthM);
-      const desired = Math.min(7.5, Math.sqrt(2 * 1.8 * distance));
+      const desired = Math.min(
+        7.5,
+        Math.sqrt(2 * 1.8 * Math.min(distance, clearance)),
+      );
       const speed = Math.max(
         0,
         this.speed +
           Math.max(-1.8 * h, Math.min(1.25 * h, desired - this.speed)),
       );
-      const step = Math.min(distance, speed * h);
+      const step = Math.min(distance, speed * h, clearance);
       const previous = this.station;
       this.station = modulo(this.station + step, this.route.lengthM);
       if (!canMove(this.frame())) {
@@ -240,7 +267,8 @@ export class BusRouteRuntime {
         this.speed = 0;
         continue;
       }
-      this.speed = speed;
+      clearance -= step;
+      this.speed = clearance === 0 ? 0 : speed;
       if (distance - step < 0.02) {
         this.station = target;
         this.speed = 0;

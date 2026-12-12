@@ -3,7 +3,9 @@ import type { CityEngine } from './engine';
 import type { CityBusAssets } from './bus-assets';
 import type { SurfaceHit } from './surface-reachability';
 import type { BusCabinVisit } from './bus-visit';
+import { BusRelief, MAX_RELIEF_BUSES } from './bus-relief';
 import { createBuses } from './city-buses';
+import { streetUser } from './traffic-flow';
 import {
   BusRouteRuntime,
   validateWorldBusPacket,
@@ -11,8 +13,11 @@ import {
   type WorldBusPacket,
 } from './bus-route-runtime';
 
-/** Four persistent vehicles on two real 5/6 GTFS circuits. The shared proxy and
- * occupied cabin consume exactly the same simulation pose, including in orbit.
+const VISIBLE_ENTRY_M = 70;
+const FADE_SECONDS = 1.4;
+
+/** Four scheduled buses and bounded relief runs on two real 5/6 GTFS circuits.
+ * Proxy and cabin share the simulation pose, including in orbit.
  * Detail allocation never moves the player or changes a vehicle's route clock. */
 export class BusWorldService {
   ready = false;
@@ -20,7 +25,11 @@ export class BusWorldService {
   private error: string | null = null;
   private packet: WorldBusPacket | null = null;
   private runtimes: BusRouteRuntime[] = [];
-  private proxies: THREE.InstancedMesh | null = null;
+  private proxies: ReturnType<typeof createBuses> | null = null;
+  private readonly fading = new Map<
+    string,
+    THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>
+  >();
   private selected: string | null = null;
   private disposed = false;
   private abort: AbortController | null = null;
@@ -29,10 +38,17 @@ export class BusWorldService {
   private blocked = new Set<string>();
   private detailRetryAt = 0;
   private elapsed = 0;
+  private relief: BusRelief | null = null;
+  private readonly dispatchedAt = new Map<string, number>();
+  private readonly frustum = new THREE.Frustum();
+  private readonly viewProjection = new THREE.Matrix4();
+  private readonly envelope = new THREE.Sphere(new THREE.Vector3(), 7.5);
+  private sampledFrustum = -1;
   constructor(
     private city: CityEngine,
     private assets: CityBusAssets,
     private cabin: BusCabinVisit,
+    private random: () => number = Math.random,
   ) {}
   load(url = '/data/transit/bus-world-routes.json'): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false);
@@ -55,7 +71,8 @@ export class BusWorldService {
             Math.floor(route.stops.length / 2),
           ),
         ]);
-        this.proxies = createBuses(this.runtimes.length);
+        this.relief = new BusRelief(packet.routes, this.random);
+        this.proxies = createBuses(this.runtimes.length + MAX_RELIEF_BUSES);
         this.proxies.name = 'Autonomous source-backed route buses';
         this.city.scene.add(this.proxies);
         this.ready = true;
@@ -88,6 +105,7 @@ export class BusWorldService {
       sourcePacketSha256: this.packet?.sourcePacketSha256 ?? null,
       legend: this.packet?.legend ?? null,
       simulation: this.packet?.simulation ?? null,
+      reliefVehicleIds: [...this.dispatchedAt.keys()],
       detailVehicleId: this.cabin.serviceVehicleId,
       blockedVehicleIds: [...this.blocked],
       vehicles: this.frames,
@@ -102,38 +120,143 @@ export class BusWorldService {
     const h = Number.isFinite(dt) ? Math.max(0, Math.min(0.05, dt)) : 0;
     this.elapsed += h;
     this.blocked.clear();
+    const nav = this.city.navigation;
+    const flow = this.city.settings.traffic ? this.city.traffic?.flow : null;
+    const driver = flow && nav?.mode === 'drive' ? streetUser(this.city) : null;
+    const previous = this.dispatchedAt.size ? this.frames : [];
     for (const runtime of this.runtimes) {
       const attached = runtime.vehicleId === this.cabin.serviceVehicleId;
+      const pose = flow ? runtime.frame() : null;
       runtime.update(
         h,
         (frame) => {
-          const clear = this.clearPose(frame);
+          // A relief bus and a regular one on the same lane cannot
+          // overtake each other when a door or ramp holds a departure.
+          const clear =
+            !previous.some(
+              (other) =>
+                other.vehicleId !== frame.vehicleId &&
+                other.routeId === frame.routeId &&
+                (other.stationM - frame.stationM + runtime.route.lengthM) %
+                  runtime.route.lengthM <
+                  16,
+            ) && this.clearPose(frame);
           if (!clear) this.blocked.add(frame.vehicleId);
           return clear;
         },
         !attached || this.cabin.serviceDepartureReady(),
+        flow && pose
+          ? flow.busClearance(pose.x, pose.z, pose.yaw, driver)
+          : Infinity,
       );
     }
-    const frames = this.frames;
+    const walking = nav?.mode === 'walk' && this.city.settings.traffic;
+    const waiting =
+      walking &&
+      !this.cabin.aboard &&
+      !this.city.skyTrainTravel?.active &&
+      nav.surface === 'ground' &&
+      (nav.surfaceId ?? 'ground') === 'ground' &&
+      (nav.surfaceLayer ?? 0) === 0 &&
+      !this.city.placement?.mode &&
+      this.city.interiors?.height(nav.position.x, nav.position.z) === undefined;
+    const location = walking ? nav.position : this.city.controls.target;
+    let frames = this.frames;
+    if (this.dispatchedAt.size) {
+      for (let i = frames.length - 1; i >= 0; i--) {
+        const bus = frames[i],
+          start = this.dispatchedAt.get(bus.vehicleId);
+        if (
+          start === undefined ||
+          this.elapsed - start < 25 ||
+          bus.vehicleId === this.cabin.serviceVehicleId ||
+          bus.vehicleId === this.selected ||
+          Math.hypot(bus.x - location.x, bus.z - location.z) < 165 ||
+          !this.outOfSight(bus)
+        )
+          continue;
+        this.dispatchedAt.delete(bus.vehicleId);
+        this.runtimes.splice(i, 1);
+        frames = this.frames;
+      }
+    }
+    const extra = this.relief?.update(
+      this.elapsed,
+      waiting ? nav.position : null,
+      frames,
+      this.dispatchedAt.size < MAX_RELIEF_BUSES,
+      (frame) => {
+        const camera = this.city.camera?.position;
+        if (!camera) return false;
+        // A player staring up a straight street may see the entire approach.
+        // Never wait for a camera turn, or introduce a bus beside the walker.
+        if (
+          !this.outOfSight(frame) &&
+          (Math.hypot(frame.x - camera.x, frame.z - camera.z) <
+            VISIBLE_ENTRY_M ||
+            Math.hypot(frame.x - location.x, frame.z - location.z) <
+              VISIBLE_ENTRY_M)
+        )
+          return false;
+        return (
+          (!flow || flow.busEntryClear(frame.x, frame.z, frame.yaw)) &&
+          this.clearPose(frame)
+        );
+      },
+    );
+    if (extra) {
+      this.runtimes.push(extra);
+      this.dispatchedAt.set(extra.vehicleId, this.elapsed);
+      if (this.proxies && !this.outOfSight(extra.frame())) {
+        // Share geometry and keep the ordinary opaque instances untouched.
+        // Only the entering vehicle costs one extra draw during the fade.
+        const material = this.proxies.material.clone();
+        material.transparent = true;
+        material.depthWrite = false;
+        const body = new THREE.Mesh(this.proxies.geometry, material);
+        body.name = 'Distant approaching bus';
+        this.fading.set(extra.vehicleId, body);
+        this.city.scene.add(body);
+      }
+      frames = this.frames;
+    }
+    for (const [id, body] of this.fading) {
+      const age = this.elapsed - this.dispatchedAt.get(id)!;
+      if (age < FADE_SECONDS) {
+        body.material.opacity = THREE.MathUtils.smoothstep(
+          age,
+          0,
+          FADE_SECONDS,
+        );
+      } else {
+        body.removeFromParent();
+        body.material.dispose();
+        this.fading.delete(id);
+      }
+    }
     const current =
       this.cabin.serviceVehicleId === this.selected
         ? frames.find((f) => f.vehicleId === this.selected)
         : undefined;
-    const origin =
-      this.city.navigation?.mode === 'walk'
-        ? this.city.navigation.position
-        : this.city.controls.target;
     const distance = (f: WorldBusFrame) =>
-      Math.hypot(f.x - origin.x, f.z - origin.z);
-    const closest = [...frames].sort((a, b) => distance(a) - distance(b))[0];
-    const walking =
-      this.city.navigation?.mode === 'walk' && this.city.settings.traffic;
+      Math.hypot(f.x - location.x, f.z - location.z);
+    const closest = frames
+      .filter((f) => !this.fading.has(f.vehicleId))
+      .sort((a, b) => distance(a) - distance(b))[0];
+    const nearerStop =
+      current &&
+      closest &&
+      current !== closest &&
+      closest.stop &&
+      distance(closest) < 18 &&
+      distance(current) > distance(closest) + 8;
     if (
       !this.cabin.aboard &&
-      (!walking || !current || distance(current) > 110)
+      (!walking || !current || distance(current) > 110 || nearerStop)
     ) {
       this.cabin.releaseService();
       this.selected = null;
+      if (nearerStop) this.detailRetryAt = this.elapsed;
     }
     if (
       walking &&
@@ -158,6 +281,25 @@ export class BusWorldService {
     const selected = frames.find((f) => f.vehicleId === this.selected);
     if (selected) this.cabin.applyServiceFrame(selected);
     this.render();
+  }
+  /** Only retire offscreen and fade in distant visible arrivals. Test the whole bus, including
+   * the roof, and cache the camera planes across this dispatch attempt. */
+  private outOfSight(frame: WorldBusFrame) {
+    const camera = this.city.camera;
+    if (!camera) return false;
+    if (this.sampledFrustum !== this.elapsed) {
+      camera.updateWorldMatrix(true, false);
+      this.viewProjection.multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse,
+      );
+      this.frustum.setFromProjectionMatrix(this.viewProjection);
+      this.sampledFrustum = this.elapsed;
+    }
+    const y = this.city.navigation?.groundHeight(frame.x, frame.z);
+    if (!Number.isFinite(y)) return false;
+    this.envelope.center.set(frame.x, y! + 1.7, frame.z);
+    return !this.frustum.intersectsSphere(this.envelope);
   }
   /** Ground identity and complete body envelope, including the front corners.
    * An obstructed source route holds in place; it never crosses a building,
@@ -185,6 +327,7 @@ export class BusWorldService {
   /** The traffic light collector uses the same global poses as the body pool. */
   forEachVehiclePose(visit: (matrix: THREE.Matrix4) => void) {
     for (const frame of this.frames) {
+      if (this.fading.has(frame.vehicleId)) continue;
       this.poseTransform(frame);
       visit(this.transform.matrix);
     }
@@ -218,6 +361,13 @@ export class BusWorldService {
       )
         continue;
       this.poseTransform(frame);
+      const entering = this.fading.get(frame.vehicleId);
+      if (entering) {
+        entering.visible = this.proxies.visible;
+        entering.position.copy(this.transform.position);
+        entering.quaternion.copy(this.transform.quaternion);
+        continue;
+      }
       this.proxies.setMatrixAt(count++, this.transform.matrix);
     }
     this.proxies.count = count;
@@ -229,6 +379,11 @@ export class BusWorldService {
     this.ready = false;
     this.abort?.abort();
     this.cabin.releaseService();
+    for (const body of this.fading.values()) {
+      body.removeFromParent();
+      body.material.dispose();
+    }
+    this.fading.clear();
     if (this.proxies) {
       this.proxies.removeFromParent();
       this.proxies.geometry.dispose();
@@ -239,6 +394,8 @@ export class BusWorldService {
       this.proxies = null;
     }
     this.runtimes = [];
+    this.relief = null;
+    this.dispatchedAt.clear();
     // Keep the constructor's asset ownership explicit; only cabin loaders own
     // loaded boardable assets, and those are released by releaseService().
     void this.assets;

@@ -14,6 +14,7 @@ export interface SoundscapeFrame {
   /** Camera world Y rotation: yaw zero looks toward -Z, right is +X. */
   yaw: number;
   interior: boolean;
+  rainIntensity?: number;
   shoreDistanceM: number;
   greenery: number;
   harbourDistanceM: number;

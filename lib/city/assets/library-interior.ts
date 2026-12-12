@@ -475,6 +475,16 @@ function levelDetail(level: number) {
   return m.finish('Library furnishings · ' + level);
 }
 
+interface LibraryFurnishings {
+  select(active: number | null, deferAdjacent: boolean): number;
+  advance(): number;
+  visible(level: number): boolean;
+}
+
+// Keep the floor cache and queue bound to the model. They do not survive scene
+// disposal or get serialized into mesh userData, and own no animation callbacks.
+const furnishings = new WeakMap<THREE.Group, LibraryFurnishings>();
+
 export function createLibraryInterior(): THREE.Group {
   const root = new THREE.Group();
   root.name = 'Vancouver Central Library · public interior';
@@ -484,33 +494,64 @@ export function createLibraryInterior(): THREE.Group {
   if (entrance) root.add(entrance);
   const details = new Map<number, THREE.Group>();
   let finishMaterial: THREE.MeshLambertMaterial | undefined;
-  const switchLevel = (active: number | null) => {
-    for (const level of LIBRARY_LEVELS) {
-      const near = active !== null && Math.abs(active - level) <= 1;
-      let detail = details.get(level);
-      if (near && !detail) {
-        detail = new THREE.Group();
-        detail.name = 'Central Library Level ' + level;
-        finishMaterial ??= libraryFinishMaterial();
-        detail.add(
-          levelDetail(level),
-          libraryFloorFinish(level, libraryFloorY(level), finishMaterial),
-        );
-        const plaques = signs(level);
-        if (plaques) detail.add(plaques);
-        details.set(level, detail);
-        root.add(detail);
+  const pending: number[] = [];
+
+  function build(level: number) {
+    const detail = new THREE.Group();
+    detail.name = 'Central Library Level ' + level;
+    finishMaterial ??= libraryFinishMaterial();
+    detail.add(
+      levelDetail(level),
+      libraryFloorFinish(level, libraryFloorY(level), finishMaterial),
+    );
+    const plaques = signs(level);
+    if (plaques) detail.add(plaques);
+    details.set(level, detail);
+    root.add(detail);
+    detail.updateMatrixWorld(true);
+  }
+
+  furnishings.set(root, {
+    select(active, deferAdjacent) {
+      pending.length = 0;
+      for (const level of LIBRARY_LEVELS) {
+        const near = active !== null && Math.abs(active - level) <= 1;
+        const detail = details.get(level);
+        if (detail) detail.visible = near;
+        else if (near) {
+          if (deferAdjacent && level !== active) pending.push(level);
+          else build(level);
+        }
       }
-      if (detail) detail.visible = near;
-    }
-  };
-  root.userData.setLibraryFloor = switchLevel;
+      return pending.length;
+    },
+    advance() {
+      const level = pending.shift();
+      if (level !== undefined) build(level);
+      return pending.length;
+    },
+    visible(level) {
+      return details.get(level)?.visible === true;
+    },
+  });
   return root;
 }
 
+/** Offline geometry consumers request the whole three-floor window. During
+ * travel the destination must be present immediately, but its neighbours can
+ * wait for spare frame time. A new selection replaces pending work. */
 export function setLibraryInteriorLevel(
   root: THREE.Group,
   level: number | null,
+  deferAdjacent = false,
 ) {
-  root.userData.setLibraryFloor(level);
+  return furnishings.get(root)!.select(level, deferAdjacent);
+}
+
+export function advanceLibraryFurnishings(root: THREE.Group) {
+  return furnishings.get(root)!.advance();
+}
+
+export function libraryFloorVisible(root: THREE.Group, level: number) {
+  return furnishings.get(root)?.visible(level) === true;
 }

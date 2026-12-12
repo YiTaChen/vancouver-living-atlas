@@ -1,3 +1,8 @@
+import { NeighbourhoodDetails } from './neighbourhood-details';
+import { StreetPursuit } from './street-pursuit';
+import { CityWeather } from './weather';
+import { CityEvents } from './city-events';
+import { streetShowcaseWeight } from './street-quality-profile';
 import { addProspectLookout } from './prospect-lookout';
 import { prospectBluff } from './prospect-bluff';
 import { addBrocktonLighthouse } from './brockton-lighthouse';
@@ -148,6 +153,7 @@ export class CityEngine {
   lastSolarShadowUpdate = 0;
   visibilityChange = () => {
     if (this.disposed) return;
+    this.events?.resetTimebase();
     if (document.hidden) this.clearHeldInput();
     this.runtimePerformance?.setVisible(
       !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
@@ -246,6 +252,10 @@ export class CityEngine {
   busVisit: BusCabinVisit | null = null;
   busWorldService: BusWorldService | null = null;
   skyTrainTravel: SkyTrainTravel | null = null;
+  neighbourhoodDetails: NeighbourhoodDetails | null = null;
+  pursuit: StreetPursuit | null = null;
+  weather: CityWeather | null = null;
+  events: CityEvents | null = null;
   interactions: CityInteractions | null = null;
   busVisitDetail: BusVisitDetail = 'auto';
   flight: FlightController | null = null;
@@ -516,6 +526,7 @@ export class CityEngine {
   }
   private suspendPage() {
     if (this.disposed || this.pageSuspended) return;
+    this.events?.resetTimebase();
     this.pageSuspended = true;
     this.runtimePerformance?.setVisible(false);
     this.soundscape?.setPageActive(false);
@@ -742,7 +753,7 @@ export class CityEngine {
     }
     this.traffic = createStreetDetails(this);
     this.streetFurniture = new CityStreetFurniture(this);
-    this.streetShowcase = new RobsonBurrardDetails(this);
+    // Street-level showcase resources are requested on approach, after startup.
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.railway');
     }
@@ -806,6 +817,8 @@ export class CityEngine {
     this.skyTrainTravel.onChange = () => this.publishSkyTrainTravel();
     void this.skyTrainTravel.load();
     this.interactions = new CityInteractions(this);
+    this.pursuit = new StreetPursuit(this);
+    this.neighbourhoodDetails = new NeighbourhoodDetails(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       void import('./open-world-transit-qa').then(
         ({ installOpenWorldTransitQA }) => {
@@ -833,6 +846,8 @@ export class CityEngine {
       this.startupQA?.phase('render.quality-and-initial-lighting');
     }
     this.applySettings(this.settings);
+    this.weather = new CityWeather(this);
+    this.events = new CityEvents(this);
     if (!(await advance(95))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('render.scene-programs', 'async-wall');
@@ -850,7 +865,8 @@ export class CityEngine {
     // Allocate and run the current postprocessing pipeline while loading is visible.
     // This adds real buffer upload after the existing initial shader compilation.
     if (this.composer) {
-      this.ensureSSAO();
+      // Balanced never renders the AO pass. Avoid a full extra city draw here.
+      if (this.settings.quality !== 'balanced') this.ensureSSAO();
       this.updateShadowFrustum();
       warmComposer(
         this.renderer,
@@ -1182,6 +1198,11 @@ export class CityEngine {
       ['streetscape', this.streetscapeKit],
       ['street-furniture', this.streetFurniture],
       ['interiors', this.interiors],
+      ['library-visit', this.libraryVisit],
+      ['weather', this.weather],
+      ['events', this.events],
+      ['pursuit', this.pursuit],
+      ['neighbourhood', this.neighbourhoodDetails],
       ['soundscape', this.soundscapeWorld],
     ] as const;
     for (const [label, system] of systems)
@@ -1215,7 +1236,19 @@ export class CityEngine {
     this.detailedTrees?.update();
     this.facadeDetails?.update();
     this.architecturalDetails?.update();
+    if (
+      !this.streetShowcase &&
+      this.settings.buildings &&
+      this.camera.position.y < 240 &&
+      streetShowcaseWeight(this.camera.position.x, this.camera.position.z) > 0
+    ) {
+      this.streetShowcase = new RobsonBurrardDetails(this);
+      this.runtimePerformance?.wrap(this.streetShowcase, 'update', 'street-showcase');
+    }
     this.streetShowcase?.update();
+    this.neighbourhoodDetails?.update();
+    this.weather?.update(this.uniforms.time.value * 1000);
+    this.events?.update(this.uniforms.time.value * 1000);
     this.streetscapeKit?.update();
     this.streetFurniture?.update();
     this.siwashRock?.update();
@@ -1925,6 +1958,7 @@ export class CityEngine {
       this.autoTimingNeedsAnchor = true;
     }
     if (modeChanged) {
+      this.pursuit?.abandon();
       if (settings.mode !== 'rocket') this.rocket?.returnToCity();
       if (settings.mode !== 'tesla') this.tesla?.deactivate();
       if (
@@ -1978,8 +2012,9 @@ export class CityEngine {
     this.stats.clock = this.clock.snapshot();
     this.onStats({ ...this.stats });
   }
-  setAtmosphere(mode: AtmosphereMode) {
+  setAtmosphere(mode: AtmosphereMode, fromWeather = false) {
     const next = normalizeAtmosphere(mode);
+    if (!fromWeather) this.weather?.setFixedAtmosphere(next);
     if (next === this.atmosphere || this.disposed || this.contextLost) return;
     this.atmosphere = next;
     this.updateLighting(true);
@@ -2184,6 +2219,7 @@ export class CityEngine {
         this.lastTime ? (time - this.lastTime) / 1000 : 0,
       );
       this.soundscapeWorld?.update(time);
+      this.pursuit?.update(this.lastTime ? (time - this.lastTime) / 1000 : 0);
       this.interactions?.update(time);
       if (this.skyTrainTravel?.ready && this.railway)
         for (const train of this.railway.trains)
@@ -2493,6 +2529,10 @@ export class CityEngine {
     this.flight?.destroy();
     this.tesla?.destroy();
     this.rocket?.destroy();
+    this.neighbourhoodDetails?.dispose();
+    this.pursuit?.dispose();
+    this.weather?.dispose();
+    this.events?.dispose();
     this.interactions?.dispose();
     this.travelOcclusion?.dispose();
     this.travelOcclusion = null;

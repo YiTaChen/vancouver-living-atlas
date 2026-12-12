@@ -1,3 +1,4 @@
+import type { makeStreetCar, streetCar } from './street-fleet';
 import * as THREE from 'three';
 import { drivingYawDelta } from './driving-steering';
 import {
@@ -157,7 +158,17 @@ export class StreetNavigation {
   wheelDistance = 0;
   roadsterCockpit = makeCockpit('drive', 'roadster');
   classicCockpit!: THREE.Group;
+  streetVehicle: { model: ReturnType<typeof makeStreetCar>; profile: ReturnType<typeof streetCar> } | null = null;
+  useStreetVehicle(profile:ReturnType<typeof streetCar>,model:ReturnType<typeof makeStreetCar>) {
+    this.setCarModel('classic');
+    this.classicCar.visible = false;
+    this.streetVehicle={profile,model};
+    this.car.add(model.group);
+    this.condition.massKg=profile.mass;
+    this.condition.refresh();
+  }
   get driverEyeHeight() {
+    if (this.streetVehicle) return this.streetVehicle.profile.eyeHeight;
     return this.carModel === 'roadster' ? 1.2 : 1.45;
   }
   boat: BoatController;
@@ -349,6 +360,14 @@ export class StreetNavigation {
   }
   setCarModel(model: 'classic' | 'roadster') {
     if (model !== 'classic' && model !== 'roadster') return;
+    if (this.e?.pursuit?.active) return;
+    if (this.streetVehicle) {
+      this.condition.repair(0);
+      this.streetVehicle.model.group.removeFromParent();
+      this.streetVehicle.model.dispose();
+      this.streetVehicle=null;
+      this.condition.massKg=1550;
+    }
     this.clearDrift();
     this.carModel = model;
     this.classicCar.visible = model === 'classic';
@@ -824,6 +843,8 @@ export class StreetNavigation {
     )) return false;
     const interior = this.e.interiors?.clear(x,z,mode);
     if(interior !== undefined) return interior;
+    if (this.e.neighbourhoodDetails?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.3))
+      return false;
     if (this.e.streetFurniture?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.35, pendingFurniture))
       return false;
     if (!this.e.onLand(x, z)) return false;
@@ -836,6 +857,7 @@ export class StreetNavigation {
     );
   }
   startAt(mode: TravelMode, point: PlacementPoint) {
+    this.e?.pursuit?.abandon();
     if (!this.leaveWalkSeat()) return false;
     this.trafficStop?.cancel();
     this.e.travelReturn?.invalidate(true);
@@ -938,6 +960,7 @@ export class StreetNavigation {
     if (!this.leaveWalkSeat()) return;
     this.trafficStop?.cancel();
     if (mode === this.mode && !streetName) return;
+    this.e.pursuit?.abandon();
     this.clearDrift();
     this.e.travelReturn?.invalidate(true);
     this.returnBlend = null;
@@ -1066,6 +1089,7 @@ export class StreetNavigation {
     if (!this.leaveWalkSeat()) return;
     const s = this.e.data.bridges?.mainSpines.find((s: any) => s.kind === kind);
     if (!s || this.mode === 'orbit' || this.mode === 'boat') return;
+    this.e.pursuit?.abandon();
     this.clearDrift();
     const a = project(s.start),
       b = project(s.end);
@@ -1278,7 +1302,7 @@ export class StreetNavigation {
   update(dt: number) {
     if (this.mode === 'orbit') return;
     dt = Math.max(0, Math.min(0.05, dt));
-    this.trafficStop?.update(dt);
+    if (!this.e?.pursuit?.active) this.trafficStop?.update(dt);
     const stopped = this.trafficStop?.active;
     this.renderedDistance = this.snapCamera
       ? this.cameraDistance
@@ -1330,14 +1354,15 @@ export class StreetNavigation {
     if (this.mode === 'drive') {
       this.condition?.update(dt);
       const handling=this.condition?.performance;
+      const profile=this.streetVehicle?.profile;
       this.speed = THREE.MathUtils.clamp(
-        stopped ? Math.max(0,this.speed-12*dt) : this.speed + (this.touchBrake ? 0 : forward) * dt * (this.carModel === 'roadster' ? ROADSTER_ACCELERATION : 8)*(handling?.acceleration??1),
+        stopped ? Math.max(0,this.speed-12*dt) : this.speed + (this.touchBrake ? 0 : forward) * dt * (profile?.acceleration ?? (this.carModel === 'roadster' ? ROADSTER_ACCELERATION : 8))*(handling?.acceleration??1),
         -5,
-        (this.carModel === 'roadster' ? ROADSTER_TOP_SPEED : 21)*(handling?.topSpeed??1),
+        (profile?.speed ?? (this.carModel === 'roadster' ? ROADSTER_TOP_SPEED : 21))*(handling?.topSpeed??1),
       );
       if (!stopped && !forward) this.speed *= Math.pow(0.78, dt);
       if (!stopped && (pressed(' ') || this.touchBrake)) this.speed *= Math.pow(0.007, dt*(handling?.braking??1));
-      const steering = turn*(handling?.steering??1)+(Math.abs(this.speed)>1?(handling?.steeringBias??0):0);
+      const steering = turn*(profile?.handling??1)*(handling?.steering??1)+(Math.abs(this.speed)>1?(handling?.steeringBias??0):0);
       if (stopped) this.clearDrift();
       const drift = dt > 0 ? stepVehicleDrift(this.drift, {
         dt,
@@ -1394,7 +1419,8 @@ export class StreetNavigation {
     this.car.rotation.y = this.yaw;
     if (this.mode === 'drive') {
       this.wheelDistance += walked * Math.sign(this.speed);
-      this.roadster.update(this.wheelDistance, this.steering);
+      if (this.streetVehicle) this.streetVehicle.model.update(this.wheelDistance, this.steering);
+      else this.roadster.update(this.wheelDistance, this.steering);
     }
     const eyeHeight = this.mode === 'walk'
       ? this.walkSeat ? this.walkSeat.height + 0.78 : 1.68
@@ -1683,6 +1709,11 @@ export class StreetNavigation {
   destroy() {
     this.clearDrift();
     this.condition?.dispose();
+    if (this.streetVehicle) {
+      this.streetVehicle.model.group.removeFromParent();
+      this.streetVehicle.model.dispose();
+      this.streetVehicle=null;
+    }
     this.walker.dispose?.();
     this.trafficStop?.destroy();
     window.removeEventListener('keydown', this.keyDown);

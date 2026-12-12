@@ -31,7 +31,7 @@ export class ResidentialSpatialIndex<T extends { bounds: Bounds }> {
         this.cells.set(key, list);
       });
   }
-  private visit(bounds: Bounds, apply: (key: string) => void) {
+  private visit(bounds: Bounds, apply: (key: string) => boolean | void) {
     for (
       let x = Math.floor(bounds[0] / this.cell);
       x <= Math.floor(bounds[2] / this.cell);
@@ -42,7 +42,18 @@ export class ResidentialSpatialIndex<T extends { bounds: Bounds }> {
         z <= Math.floor(bounds[3] / this.cell);
         z++
       )
-        apply(`${x},${z}`);
+        if (apply(`${x},${z}`)) return true;
+    return false;
+  }
+  /** Existence queries need neither a deduplication set nor a results array. */
+  intersects(bounds: Bounds): boolean {
+    return this.visit(bounds, (key) => {
+      const items = this.cells.get(key);
+      if (items)
+        for (const item of items)
+          if (g.overlaps(item.bounds, bounds)) return true;
+      return false;
+    });
   }
   query(bounds: Bounds): T[] {
     const found = new Set<T>();

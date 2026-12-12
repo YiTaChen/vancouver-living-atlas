@@ -7,6 +7,7 @@ import messages from '@/lib/i18n/interactions.json';
 import './proximity-interaction-prompt.css';
 
 const actionKeys = [
+  'takeCar',
   'sit',
   'stand',
   'use',

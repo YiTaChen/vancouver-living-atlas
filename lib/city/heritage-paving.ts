@@ -235,6 +235,11 @@ export function partitionHeritagePaving(
   const plain: Surface = { positions: [], uv: [], paving: [] },
     heritage: Surface = { positions: [], uv: [], paving: [] },
     nearby = frameIndex(frames.map((frame) => prepare(frame, sidewalk)));
+  const copyPlain = (offset: number) => {
+    const start = (offset / 3) * 2;
+    for (let j = 0; j < 9; j++) plain.positions.push(positions[offset + j]);
+    for (let j = 0; j < 6; j++) plain.uv.push(uv[start + j]);
+  };
   for (let i = 0; i < positions.length; i += 9) {
     const candidates = nearby([
       Math.min(positions[i], positions[i + 3], positions[i + 6]),
@@ -243,8 +248,7 @@ export function partitionHeritagePaving(
       Math.max(positions[i + 2], positions[i + 5], positions[i + 8]),
     ]);
     if (!candidates.length) {
-      plain.positions.push(...positions.slice(i, i + 9));
-      plain.uv.push(...uv.slice((i / 3) * 2, (i / 3) * 2 + 6));
+      copyPlain(i);
       continue;
     }
     const triangle: Vertex[] = [0, 3, 6].map((j) => [
@@ -294,8 +298,7 @@ export function partitionHeritagePaving(
     if (touched) {
       for (const polygon of remainders) emit(plain, polygon);
     } else {
-      plain.positions.push(...positions.slice(i, i + 9));
-      plain.uv.push(...uv.slice((i / 3) * 2, (i / 3) * 2 + 6));
+      copyPlain(i);
     }
   }
   return { plain, heritage };

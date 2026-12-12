@@ -68,37 +68,49 @@ const cross = (a: Point, b: Point, c: Point) =>
   (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 const overlaps = (a: Bounds, b: Bounds) =>
   a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-const boundsOf = (p: Point[]): Bounds => [
-  Math.min(...p.map((q) => q[0])),
-  Math.min(...p.map((q) => q[1])),
-  Math.max(...p.map((q) => q[0])),
-  Math.max(...p.map((q) => q[1])),
-];
+function boundsOf(points: Point[]): Bounds {
+  let minX = Infinity,
+    minZ = Infinity,
+    maxX = -Infinity,
+    maxZ = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p[0]);
+    minZ = Math.min(minZ, p[1]);
+    maxX = Math.max(maxX, p[0]);
+    maxZ = Math.max(maxZ, p[1]);
+  }
+  return [minX, minZ, maxX, maxZ];
+}
 const signedArea = (p: Point[]) => {
   let sum = 0;
   for (let i = 1; i + 1 < p.length; i++) sum += cross(p[0], p[i], p[i + 1]);
   return sum / 2;
 };
 const area = (p: Point[]) => Math.abs(signedArea(p));
+function distinct(a: Point, b: Point) {
+  const dx = a[0] - b[0],
+    dz = a[1] - b[1];
+  // Only points inside the epsilon box need the full distance test.
+  return (
+    Math.abs(dx) > LENGTH_EPS ||
+    Math.abs(dz) > LENGTH_EPS ||
+    Math.hypot(dx, dz) > LENGTH_EPS
+  );
+}
 function clean(p: Point[]): Point[] {
   const out: Point[] = [];
   for (const q of p) {
     const prior = out[out.length - 1];
-    if (!prior || Math.hypot(prior[0] - q[0], prior[1] - q[1]) > LENGTH_EPS)
-      out.push(q);
+    if (!prior || distinct(prior, q)) out.push(q);
   }
-  if (
-    out.length > 1 &&
-    Math.hypot(out[0][0] - out.at(-1)![0], out[0][1] - out.at(-1)![1]) <=
-      LENGTH_EPS
-  )
-    out.pop();
+  if (out.length > 1 && !distinct(out[0], out[out.length - 1])) out.pop();
   return out.length >= 3 && area(out) > AREA_EPS ? out : [];
 }
 /** Both sides share the same exact computed intersection point. */
 function split(
   poly: Point[],
   distance: (p: Point) => number,
+  keepOutside = true,
 ): [Point[], Point[]] {
   const inside: Point[] = [],
     outside: Point[] = [];
@@ -108,15 +120,15 @@ function split(
       da = distance(a),
       db = distance(b);
     if (da >= 0) inside.push(a);
-    if (da <= 0) outside.push(a);
+    if (keepOutside && da <= 0) outside.push(a);
     if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
       const t = da / (da - db);
       const q: Point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
       inside.push(q);
-      outside.push(q);
+      if (keepOutside) outside.push(q);
     }
   }
-  return [clean(inside), clean(outside)];
+  return [clean(inside), keepOutside ? clean(outside) : outside];
 }
 function intersect(poly: Point[], clip: Point[]): Point[] {
   let inside = poly;
@@ -124,13 +136,17 @@ function intersect(poly: Point[], clip: Point[]): Point[] {
   for (let i = 0; i < clip.length && inside.length; i++) {
     const a = clip[i],
       b = clip[(i + 1) % clip.length];
-    [inside] = split(inside, (p) => sign * cross(a, b, p));
+    [inside] = split(inside, (p) => sign * cross(a, b, p), false);
   }
   return inside;
 }
 /** A convex polygon minus a convex clip. The returned pieces remain convex. */
-function subtract(poly: Point[], clip: Point[]): Point[][] {
-  if (!intersect(poly, clip).length) return [poly];
+function subtract(
+  poly: Point[],
+  clip: Point[],
+  overlap = intersect(poly, clip),
+): Point[][] {
+  if (!overlap.length) return [poly];
   let inside = poly;
   const kept: Point[][] = [],
     sign = Math.sign(signedArea(clip));
@@ -147,16 +163,44 @@ function triangle(
   flat: ArrayLike<number>,
   offset: number,
 ): Triangle | undefined {
-  const points: Point[] = [0, 3, 6].map((i) => [
-    flat[offset + i],
-    flat[offset + i + 2],
-  ]);
-  const y = [flat[offset + 1], flat[offset + 4], flat[offset + 7]];
-  if (![...points.flat(), ...y].every(Number.isFinite))
+  const ax = flat[offset],
+    ay = flat[offset + 1],
+    az = flat[offset + 2],
+    bx = flat[offset + 3],
+    by = flat[offset + 4],
+    bz = flat[offset + 5],
+    cx = flat[offset + 6],
+    cy = flat[offset + 7],
+    cz = flat[offset + 8];
+  if (
+    !Number.isFinite(ax) ||
+    !Number.isFinite(ay) ||
+    !Number.isFinite(az) ||
+    !Number.isFinite(bx) ||
+    !Number.isFinite(by) ||
+    !Number.isFinite(bz) ||
+    !Number.isFinite(cx) ||
+    !Number.isFinite(cy) ||
+    !Number.isFinite(cz)
+  )
     throw new Error('Non-finite surface vertex');
-  const determinant = cross(points[0], points[1], points[2]);
+  const determinant = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
   if (Math.abs(determinant) <= AREA_EPS * 2) return undefined;
-  return { points, y, determinant, bounds: boundsOf(points) };
+  return {
+    points: [
+      [ax, az],
+      [bx, bz],
+      [cx, cz],
+    ],
+    y: [ay, by, cy],
+    determinant,
+    bounds: [
+      Math.min(ax, bx, cx),
+      Math.min(az, bz, cz),
+      Math.max(ax, bx, cx),
+      Math.max(az, bz, cz),
+    ],
+  };
 }
 function weights(t: Triangle, p: Point): [number, number, number] {
   const u = cross(t.points[0], p, t.points[2]) / t.determinant;
@@ -201,7 +245,8 @@ export function reconcileGroundVisibility(
   if (terrain.positions.length % 9)
     throw new Error('Terrain must contain complete non-indexed triangles');
   const attributes: VisibilityResult['attributes'] = {};
-  for (const [name, attribute] of Object.entries(terrain.attributes ?? {})) {
+  const sourceAttributes = Object.entries(terrain.attributes ?? {});
+  for (const [name, attribute] of sourceAttributes) {
     if (
       !Number.isInteger(attribute.itemSize) ||
       attribute.itemSize <= 0 ||
@@ -279,7 +324,7 @@ export function reconcileGroundVisibility(
     changedTriangles: number[] = [];
   const copyOriginal = (i: number) => {
     for (let j = 0; j < 9; j++) positions.push(terrain.positions[i + j]);
-    for (const [name, attribute] of Object.entries(terrain.attributes ?? {})) {
+    for (const [name, attribute] of sourceAttributes) {
       const first = (i / 3) * attribute.itemSize;
       for (let j = 0; j < 3 * attribute.itemSize; j++)
         attributes[name].array.push(attribute.array[first + j]);
@@ -292,7 +337,7 @@ export function reconcileGroundVisibility(
       w.reduce((n, v, k) => n + v * t.y[k], 0),
       p[1],
     );
-    for (const [name, attribute] of Object.entries(terrain.attributes ?? {})) {
+    for (const [name, attribute] of sourceAttributes) {
       const first = (i / 3) * attribute.itemSize;
       for (let j = 0; j < attribute.itemSize; j++)
         attributes[name].array.push(
@@ -374,7 +419,7 @@ export function reconcileGroundVisibility(
             statistics.maximumRemovedTerrainExcessM,
             height(original, p) - height(cutter, p),
           );
-        next.push(...subtract(piece, clip));
+        next.push(...subtract(piece, clip, overlap));
       }
       pieces = next;
       if (interactionArea > 0) {

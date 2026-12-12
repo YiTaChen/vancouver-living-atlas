@@ -2,6 +2,49 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash } from './geo';
+import { applyStreetFinish, buildStreetBody } from './assets/street-car';
+import {
+  STREET_FLEET,
+  streetLights,
+  type StreetLights,
+  type StreetCarId,
+  type StreetCarSpec,
+} from './street-car-specs';
+
+export interface StreetTrafficCar {
+  index: number;
+  id: StreetCarId;
+  paint: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  speed: number;
+}
+type StreetActor = { spec: StreetCarSpec; paint: number; lights: StreetLights };
+const civilian = STREET_FLEET.filter((spec) => spec.id !== 'patrol');
+const fixtures = new Map<StreetCarId, StreetLights>(
+  civilian.map((spec) => [spec.id, streetLights(spec)]),
+);
+function actorFor(index: number): StreetActor {
+  // Each block gets every style, independent of camera moves and LOD changes.
+  const cycle = Math.floor(index / civilian.length);
+  const spec =
+    civilian[
+      (index * 7 + Math.floor(hash(cycle + 317) * civilian.length)) %
+        civilian.length
+    ];
+  const factory =
+    spec.id === 'taxi' || spec.id === 'rally' || hash(index + 621) < 0.6;
+  return {
+    spec,
+    paint: factory
+      ? spec.paint
+      : palette[Math.floor(hash(index) * palette.length)],
+    lights: fixtures.get(spec.id)!,
+  };
+}
+
 import { installVehicleSurface } from './assets/vehicle-surface';
 
 export interface TrafficRoute {
@@ -10,11 +53,12 @@ export interface TrafficRoute {
   length: number;
   speed: number;
   phase: number;
+  odometer?: number;
 }
 /** Invoked with the exact renderer pose. Copy the matrix before retaining it:
  * one mutable Object3D is reused for all route actors. */
 export type TrafficVehiclePoseVisitor = (
-  model: 'sedan' | 'suv',
+  model: 'sedan' | 'suv' | StreetLights,
   matrix: THREE.Matrix4,
   routeIndex: number,
 ) => void;
@@ -261,6 +305,11 @@ export class TrafficVehicleAssets {
   private batches: Batch[] = [];
   private materials = roles.map(vehicleMaterial);
   private readonly models: ('sedan' | 'suv')[];
+  private readonly streetActors: StreetActor[];
+  private readonly actorBatches: Batch[][] = [];
+  private readonly taken = new Set<number>();
+  private readonly returning = new Set<number>();
+  private hadView = false;
   private readonly lastLod: Uint8Array;
   private readonly poseMatrices: Float64Array;
   private readonly wheelTravel: Float64Array;
@@ -280,8 +329,20 @@ export class TrafficVehicleAssets {
     private readonly routes: readonly TrafficRoute[],
     parent: THREE.Object3D,
     load: Loader = (url) => new GLTFLoader().loadAsync(url),
+    withStreetFleet = false,
   ) {
-    this.models = routes.map((_, i) => (hash(i + 91) < 0.28 ? 'suv' : 'sedan'));
+    this.streetActors = withStreetFleet
+      ? routes.map((_, i) => actorFor(i))
+      : [];
+    this.models = routes.map((_, i) => {
+      const spec = this.streetActors[i]?.spec;
+      return (spec ? spec.height > 1.62 : hash(i + 91) < 0.28)
+        ? 'suv'
+        : 'sedan';
+    });
+    this.group.name = withStreetFleet
+      ? 'Atlas street fleet'
+      : 'Shared Blender traffic vehicles';
     this.lastLod = new Uint8Array(routes.length).fill(2);
     // One persistent double-precision snapshot per source actor. Render
     // preparation must not resample roads, advance time or call pose observers.
@@ -289,11 +350,84 @@ export class TrafficVehicleAssets {
     this.wheelTravel = new Float64Array(routes.length);
     this.stats.poseCacheBytes =
       this.poseMatrices.byteLength + this.wheelTravel.byteLength;
-    this.group.name = 'Shared Blender traffic vehicles';
     this.group.userData.trafficVehicleAssets = this.stats;
     this.group.visible = false;
     parent.add(this.group);
     this.ready = this.load(load);
+  }
+
+  /** Read a copy of the exact rendered pose, including curved lanes and grades.
+   * Actors outside the view can still be physically beside the player. */
+  carAt(index: number): StreetTrafficCar | null {
+    const actor = this.streetActors[index];
+    if (
+      !actor ||
+      this.disposed ||
+      this.taken.has(index) ||
+      !this.posesReady ||
+      !Number.isInteger(index)
+    )
+      return null;
+    const e = this.poseMatrices,
+      i = index * 16;
+    return {
+      index,
+      id: actor.spec.id,
+      paint: actor.paint,
+      x: e[i + 12],
+      y: e[i + 13],
+      z: e[i + 14],
+      yaw: Math.atan2(e[i + 8], e[i + 10]),
+      speed: this.routes[index].speed,
+    };
+  }
+
+  nearestCar(
+    x: number,
+    y: number,
+    z: number,
+    radius = 5,
+  ): StreetTrafficCar | null {
+    if (
+      this.disposed ||
+      !this.posesReady ||
+      radius <= 0 ||
+      ![x, y, z, radius].every(Number.isFinite)
+    )
+      return null;
+    let best = radius * radius,
+      index = -1;
+    const e = this.poseMatrices;
+    for (let i = 0; i < this.streetActors.length; i++) {
+      const k = i * 16;
+      // A bridge, station, roof or garage immediately overhead isn't reachable.
+      if (Math.abs(e[k + 13] - y) > 2.4) continue;
+      const d = (e[k + 12] - x) ** 2 + (e[k + 14] - z) ** 2;
+      if (d <= best && !this.taken.has(i)) {
+        index = i;
+        best = d;
+      }
+    }
+    return index < 0 ? null : this.carAt(index);
+  }
+
+  isTaken(index: number) {
+    return this.taken.has(index);
+  }
+  takeCar(index: number) {
+    if (!this.carAt(index)) return false;
+    this.taken.add(index);
+    return true;
+  }
+  /** Roll back an acquisition that could not start, before the next simulation. */
+  cancelTake(index: number) {
+    this.returning.delete(index);
+    this.taken.delete(index);
+  }
+  /** Queue a replacement, never materialise another car beside its driver.
+   * The next simulation re-admits it only after a distant, offscreen frame. */
+  returnCar(index: number) {
+    if (this.taken.has(index)) this.returning.add(index);
   }
 
   /** Fixed-camera QA comparison only; production always uses accepted assets. */
@@ -311,8 +445,14 @@ export class TrafficVehicleAssets {
   }
 
   private async load(load: Loader) {
+    // The two original Blender distant impostors stay in use. Close and medium
+    // silhouettes come from the same dimensions and colours as the player's car.
+    const assets = this.streetActors.length
+      ? TRAFFIC_VEHICLE_ASSETS.filter((a) => a.lod === 2)
+      : TRAFFIC_VEHICLE_ASSETS;
+    this.stats.assetBytes = assets.reduce((sum, a) => sum + a.bytes, 0);
     const results = await Promise.allSettled(
-      TRAFFIC_VEHICLE_ASSETS.map(async (asset) => {
+      assets.map(async (asset) => {
         const gltf = await load(trafficVehicleUrl(asset));
         try {
           if (this.disposed) return null;
@@ -351,36 +491,85 @@ export class TrafficVehicleAssets {
           triangles: 0,
         };
       roles.forEach((role, index) => {
-        const mesh = new THREE.InstancedMesh(
+        this.addMesh(
+          batch,
           geometry[role],
           this.materials[index],
           capacity,
+          role,
         );
-        mesh.name = `Traffic ${asset.model} LOD${asset.lod} ${role}`;
-        mesh.count = 0;
-        mesh.visible = false;
-        mesh.frustumCulled = false;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        geometry[role].setAttribute(
-          'trafficTravel',
-          new THREE.InstancedBufferAttribute(
-            new Float32Array(capacity),
-            1,
-          ).setUsage(THREE.DynamicDrawUsage),
-        );
-        batch.triangles += geometry[role].getAttribute('position').count / 3;
-        batch.meshes.push(mesh);
-        this.group.add(mesh);
       });
       this.batches.push(batch);
+    }
+    if (this.streetActors.length) {
+      const material = applyStreetFinish(vehicleMaterial('paint'));
+      material.name = 'Street fleet shared body, trim and wheels';
+      this.materials.push(material);
+      for (const spec of civilian) {
+        const count = this.streetActors.filter((a) => a.spec === spec).length;
+        if (!count) continue;
+        for (const lod of [0, 1]) {
+          const batch: Batch = {
+            model: spec.id,
+            lod,
+            meshes: [],
+            triangles: 0,
+          };
+          this.addMesh(
+            batch,
+            buildStreetBody(spec, lod === 0 ? 'near' : 'mid'),
+            material,
+            Math.min(count, lod === 0 ? 64 : 192),
+            'fleet',
+          );
+          this.batches.push(batch);
+        }
+      }
+    }
+    // Bind each route once. No per-frame model searches or per-car allocations.
+    for (let i = 0; i < this.routes.length; i++) {
+      this.actorBatches.push(
+        [0, 1, 2].map((lod) => {
+          const model =
+            lod < 2 && this.streetActors.length
+              ? this.streetActors[i].spec.id
+              : this.models[i];
+          return this.batches.find((b) => b.lod === lod && b.model === model)!;
+        }),
+      );
     }
     this.stats.status = 'ready';
   }
 
-  /** Returns false until all six templates are usable, preserving the old fleet.
-   * Actor population, route phase/speed and elapsed-time semantics are unchanged. */
+  private addMesh(
+    batch: Batch,
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    capacity: number,
+    role: string,
+  ) {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    mesh.name = `Traffic ${batch.model} LOD${batch.lod} ${role}`;
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute(
+      'trafficTravel',
+      new THREE.InstancedBufferAttribute(
+        new Float32Array(capacity),
+        1,
+      ).setUsage(THREE.DynamicDrawUsage),
+    );
+    batch.triangles +=
+      (geometry.index?.count ?? geometry.getAttribute('position').count) / 3;
+    batch.meshes.push(mesh);
+    this.group.add(mesh);
+  }
+
+  /** Return false until the installed fleet is usable, retaining the city fallback. */
   update(
     time: number,
     camera: THREE.Vector3,
@@ -388,18 +577,30 @@ export class TrafficVehicleAssets {
     visitPose?: TrafficVehiclePoseVisitor,
     viewCamera?: THREE.Camera,
     deferRender = false,
+    motion?: (index: number, route: TrafficRoute, time: number) => number,
   ) {
     if (this.disposed || !this.stats.enabled || this.stats.status !== 'ready')
       return false;
     this.lodAdmissions.fill(0);
+
     for (let i = 0; i < this.routes.length; i++) {
       const route = this.routes[i],
-        phase = (route.phase + (time * route.speed) / route.length) % 1,
+        phase = motion
+          ? motion(i, route, time)
+          : (route.phase + (time * route.speed) / route.length) % 1,
         x = THREE.MathUtils.lerp(route.a[0], route.b[0], phase),
         z = THREE.MathUtils.lerp(route.a[1], route.b[1], phase),
         y = roadHeight(x, z),
         distance = Math.hypot(camera.x - x, camera.y - y, camera.z - z),
         previous = this.lastLod[i];
+      if (this.taken.has(i)) {
+        if (!this.returning.has(i) || distance <= 60) continue;
+        // Use the last displayed view. Repacking that view never mutates ownership.
+        this.actorBounds.center.set(x, y + 1, z);
+        if (this.hadView && this.frustum.intersectsSphere(this.actorBounds))
+          continue;
+        this.cancelTake(i);
+      }
       // Hysteresis avoids flickering at boundaries. Overflow falls back one LOD,
       // preserving every route actor while bounding expensive near geometry.
       let lod =
@@ -415,12 +616,17 @@ export class TrafficVehicleAssets {
       this.lodAdmissions[lod]++;
       this.lastLod[i] = lod;
       const model = this.models[i],
+        actor = lod < 2 ? this.streetActors[i] : undefined,
         yaw = Math.atan2(route.b[0] - route.a[0], route.b[1] - route.a[1]);
       let rootY = y;
       this.dummy.rotation.set(0, yaw, 0);
       if (lod < 2) {
-        const halfAxle = model === 'suv' ? 1.39 : 1.35,
-          halfTrack = model === 'suv' ? 0.81 : 0.785,
+        const halfAxle = actor?.spec.axle ?? (model === 'suv' ? 1.39 : 1.35),
+          halfTrack = actor
+            ? actor.spec.width / 2 - 0.093
+            : model === 'suv'
+              ? 0.81
+              : 0.785,
           dx = Math.sin(yaw),
           dz = Math.cos(yaw),
           front = roadHeight(x + dx * halfAxle, z + dz * halfAxle),
@@ -440,13 +646,15 @@ export class TrafficVehicleAssets {
       }
       this.dummy.position.set(x, rootY, z);
       this.dummy.updateMatrix();
-      visitPose?.(model, this.dummy.matrix, i);
+      visitPose?.(actor?.lights ?? model, this.dummy.matrix, i);
       this.poseMatrices.set(this.dummy.matrix.elements, i * 16);
-      const radius = model === 'suv' ? 0.35 : 0.32;
-      this.wheelTravel[i] = (time * route.speed) % (Math.PI * 2 * radius);
+      const radius = actor?.spec.radius ?? (model === 'suv' ? 0.35 : 0.32);
+      const travel =
+        route.odometer ?? (motion ? phase * route.length : time * route.speed);
+      this.wheelTravel[i] = travel % (Math.PI * 2 * radius);
     }
     this.posesReady = true;
-    this.stats.actors = this.routes.length;
+    this.stats.actors = this.routes.length - this.taken.size;
     this.group.visible = true;
     // Legacy callers still receive immediately packed instances. The city
     // defers only this renderer work until every camera owner has updated.
@@ -471,6 +679,7 @@ export class TrafficVehicleAssets {
     this.stats.triangles = 0;
     this.stats.drawCalls = 0;
     this.stats.renderedActors = this.stats.culledActors = 0;
+    this.hadView = !!viewCamera;
     if (viewCamera) {
       viewCamera.updateMatrixWorld();
       this.viewProjection.multiplyMatrices(
@@ -481,6 +690,7 @@ export class TrafficVehicleAssets {
     }
     for (let i = 0; i < this.routes.length; i++) {
       const offset = i * 16;
+      if (this.taken.has(i)) continue;
       // These actors do not cast shadows. Only instance packing is culled;
       // the earlier simulation already visited every unchanged physical pose.
       if (viewCamera) {
@@ -495,14 +705,14 @@ export class TrafficVehicleAssets {
         }
       }
       this.stats.renderedActors++;
-      const model = this.models[i],
-        lod = this.lastLod[i],
-        batch = this.batches.find(
-          (item) => item.model === model && item.lod === lod,
-        )!,
+      const lod = this.lastLod[i],
+        batch = this.actorBatches[i][lod],
         slot = batch.meshes[0].count;
       this.dummy.matrix.fromArray(this.poseMatrices, offset);
-      this.color.setHex(palette[Math.floor(hash(i) * palette.length)]);
+      this.color.setHex(
+        this.streetActors[i]?.paint ??
+          palette[Math.floor(hash(i) * palette.length)],
+      );
       for (let roleIndex = 0; roleIndex < batch.meshes.length; roleIndex++) {
         const mesh = batch.meshes[roleIndex];
         mesh.setMatrixAt(slot, this.dummy.matrix);
@@ -545,6 +755,9 @@ export class TrafficVehicleAssets {
       }
     this.materials.forEach((material) => material.dispose());
     this.batches = [];
+    this.actorBatches.length = 0;
+    this.taken.clear();
+    this.returning.clear();
     this.group.clear();
   }
 }

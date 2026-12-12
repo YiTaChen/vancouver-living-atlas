@@ -222,7 +222,9 @@ export class LocalMinimap {
     this.lastDraw = time;
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
     const pose = this.e.tesla?.pose || this.e.flight?.pose || minimapPose(this.e.navigation, this.e.controls.target);
+    const patrols = this.e.pursuit?.active ? this.e.pursuit.mapPositions() : null;
     const key = [
+      patrols?.map(p => [Math.round(p.x), Math.round(p.z), p.walking].join('/')).join(','),
       pose.x.toFixed(2),
       pose.z.toFixed(2),
       pose.yaw.toFixed(3),
@@ -415,6 +417,29 @@ export class LocalMinimap {
     }
     const x = px(pose.x),
       y = py(pose.z);
+    if (pose.following && patrols) {
+      ctx.save();
+      for (const patrol of patrols) {
+        const dx = px(patrol.x) - x, dy = py(patrol.z) - y;
+        // At wide zoom show the bearing just outside the player arrow.
+        const scale = Math.max(1, 17 / Math.max(0.1, Math.hypot(dx, dy)));
+        const marker = destinationMapPoint(x + dx * scale, y + dy * scale, w, h);
+        ctx.beginPath();
+        ctx.arc(marker.x, marker.y, patrol.walking ? 3.5 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = patrol.walking ? '#ff9847' : '#ed486b';
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        if (!patrol.walking) {
+          ctx.beginPath();
+          ctx.arc(marker.x, marker.y, 4, Math.PI / 2, 3 * Math.PI / 2);
+          ctx.fillStyle = '#3878ff';
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
     if (pose.following) {
       const direction = headingVector(pose.yaw),
         right = { x: direction.y, y: -direction.x };

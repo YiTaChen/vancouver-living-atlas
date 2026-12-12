@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inputFingerprint": "caeca9ea7b0e67c8762ec001cb42ab10d23402d2c278a7742de8cfb595772dc6",
+  "inputFingerprint": "80bd0c29381ac5d26e567ac90921d8829b4b048b573703d88c86ff68329d0354",
   "files": [
     {
       "file": "AI_AGENT_POLICY.md",
@@ -81,6 +81,11 @@
       "file": "lib/city/building-surface-palette.ts",
       "bytes": 2330,
       "sha256": "4ed846624ccb218569f906a2e0399c46156855c97f34cd4e874101394f47e8be"
+    },
+    {
+      "file": "lib/city/bus-world-service.ts",
+      "bytes": 14937,
+      "sha256": "188df89806270d764b4815e20cb453153413287ab3304e4c9555e988ca54e3cb"
     },
     {
       "file": "lib/city/city-buses.ts",
@@ -173,6 +178,11 @@
       "sha256": "d91d26ae6dcc4aef07f4f5081354b7ae723cdf3fd7032d4f991d74bcbf28d3fb"
     },
     {
+      "file": "lib/city/traffic-flow.ts",
+      "bytes": 13056,
+      "sha256": "7f5ea327281148e80e74c830d26ecad17eb21fb2b286f05a78ef30e811bea2ab"
+    },
+    {
       "file": "lib/city/water-waves.ts",
       "bytes": 3256,
       "sha256": "4434dc5d355c71791f3a3d09e55f7360200f8f006cd84c8b7b050f7526333250"
@@ -254,8 +264,8 @@
     },
     {
       "file": "tools/assets/city-scale-audit/audit.mjs",
-      "bytes": 42138,
-      "sha256": "196b64db882b4a43685b271d5694700c73cd6458eeb3a3e18c23e5039f9ebda1"
+      "bytes": 42841,
+      "sha256": "01d8d7c6fffa68ccf145bdf6eb58881ab4df80adcdeb4741372d1be183135929"
     },
     {
       "file": "tools/assets/city-scale-audit/cpu-modules.mjs",

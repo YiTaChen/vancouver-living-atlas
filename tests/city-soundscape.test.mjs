@@ -258,3 +258,26 @@ test('dense traffic and long frames remain bounded, quiet sources retire, zero v
   assert.equal(sound.snapshot.volume, 0);
   sound.dispose();
 });
+
+test('rain reuses the enabled city bus and noise buffer, fades indoors and retires after clearing', async () => {
+  const ctx = new Context();
+  const sound = new CitySoundscape({
+    contextFactory: () => ctx,
+    visibility: null,
+  });
+  sound.update(frame(0, { rainIntensity: 1 }));
+  assert.equal(sound.snapshot.allocated, false);
+  await sound.setEnabled(true);
+  sound.update(frame(100, { rainIntensity: 0.65 }));
+  assert.equal(sound.snapshot.loops, 3);
+  assert.equal(sound.snapshot.bufferBytes, 96000);
+  const gain = sound.loops.get('rain').gain.gain;
+  const outside = gain.value;
+  assert(outside > 0);
+  sound.update(frame(200, { rainIntensity: 0.65, interior: true }));
+  assert(gain.value < outside * 0.1);
+  sound.update(frame(300, { rainIntensity: 0 }));
+  sound.update(frame(1700, { rainIntensity: 0 }));
+  assert.equal(sound.snapshot.loops, 2);
+  sound.dispose();
+});

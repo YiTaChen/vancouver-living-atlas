@@ -13,7 +13,8 @@
     "portalPlatform": "Teleport to platform",
     "portalExit": "Return to station entrance",
     "elevatorUp": "Elevator up",
-    "elevatorDown": "Elevator down"
+    "elevatorDown": "Elevator down",
+    "takeCar": "Steal car · start pursuit"
   },
   "fr": {
     "sit": "S’asseoir",
@@ -29,7 +30,8 @@
     "portalPlatform": "Se téléporter au quai",
     "portalExit": "Revenir à l’entrée de la station",
     "elevatorUp": "Ascenseur · monter",
-    "elevatorDown": "Ascenseur · descendre"
+    "elevatorDown": "Ascenseur · descendre",
+    "takeCar": "Voler la voiture · poursuite"
   },
   "es": {
     "sit": "Sentarse",
@@ -45,7 +47,8 @@
     "portalPlatform": "Teletransportarse al andén",
     "portalExit": "Volver a la entrada de la estación",
     "elevatorUp": "Subir en ascensor",
-    "elevatorDown": "Bajar en ascensor"
+    "elevatorDown": "Bajar en ascensor",
+    "takeCar": "Robar coche · persecución"
   },
   "zh-Hant": {
     "sit": "坐下",
@@ -61,7 +64,8 @@
     "portalPlatform": "傳送至候車月台",
     "portalExit": "返回車站門口",
     "elevatorUp": "搭電梯上樓",
-    "elevatorDown": "搭電梯下樓"
+    "elevatorDown": "搭電梯下樓",
+    "takeCar": "搶車 · 引發追捕"
   },
   "zh-Hans": {
     "sit": "坐下",
@@ -77,7 +81,8 @@
     "portalPlatform": "传送至候车站台",
     "portalExit": "返回车站门口",
     "elevatorUp": "搭电梯上楼",
-    "elevatorDown": "搭电梯下楼"
+    "elevatorDown": "搭电梯下楼",
+    "takeCar": "抢车 · 引发追捕"
   },
   "de": {
     "sit": "Hinsetzen",
@@ -93,7 +98,8 @@
     "portalPlatform": "Zum Bahnsteig teleportieren",
     "portalExit": "Zum Bahnhofseingang zurückkehren",
     "elevatorUp": "Aufzug nach oben",
-    "elevatorDown": "Aufzug nach unten"
+    "elevatorDown": "Aufzug nach unten",
+    "takeCar": "Auto stehlen · Verfolgung"
   },
   "ja": {
     "sit": "座る",
@@ -109,7 +115,8 @@
     "portalPlatform": "ホームへ転送",
     "portalExit": "駅の入口へ戻る",
     "elevatorUp": "エレベーターで上へ",
-    "elevatorDown": "エレベーターで下へ"
+    "elevatorDown": "エレベーターで下へ",
+    "takeCar": "車を奪う・追跡開始"
   },
   "ko": {
     "sit": "앉기",
@@ -125,7 +132,8 @@
     "portalPlatform": "승강장으로 순간이동",
     "portalExit": "역 입구로 돌아가기",
     "elevatorUp": "엘리베이터로 올라가기",
-    "elevatorDown": "엘리베이터로 내려가기"
+    "elevatorDown": "엘리베이터로 내려가기",
+    "takeCar": "차량 탈취 · 추격 시작"
   },
   "uk": {
     "sit": "Сісти",
@@ -141,7 +149,8 @@
     "portalPlatform": "Телепортуватися на платформу",
     "portalExit": "Повернутися до входу на станцію",
     "elevatorUp": "Ліфт угору",
-    "elevatorDown": "Ліфт униз"
+    "elevatorDown": "Ліфт униз",
+    "takeCar": "Викрасти авто · погоня"
   },
   "ru": {
     "sit": "Сесть",
@@ -157,6 +166,7 @@
     "portalPlatform": "Телепортироваться на платформу",
     "portalExit": "Вернуться ко входу на станцию",
     "elevatorUp": "Лифт вверх",
-    "elevatorDown": "Лифт вниз"
+    "elevatorDown": "Лифт вниз",
+    "takeCar": "Угнать машину · погоня"
   }
 }

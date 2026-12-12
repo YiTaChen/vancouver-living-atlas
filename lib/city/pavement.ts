@@ -60,11 +60,13 @@ const area = (p: readonly Point[]) =>
   p.reduce((s, a, i) => s + cross(a, p[(i + 1) % p.length]), 0) / 2;
 
 function clean(input: readonly Point[]): Point[] {
-  let p = input.filter((q, i) => i === 0 || dist(q, input[i - 1]) > EPS);
+  const p = input.filter((q, i) => i === 0 || dist(q, input[i - 1]) > EPS);
   if (p.length > 1 && dist(p[0], p.at(-1)!) < EPS) p.pop();
-  if (p.length < 3 || Math.abs(area(p)) < MIN_AREA) return [];
+  if (p.length < 3) return [];
+  const signedArea = area(p);
+  if (Math.abs(signedArea) < MIN_AREA) return [];
   // Retain collinear cut vertices: later curb classification may need their stations.
-  if (area(p) < 0) p = p.reverse();
+  if (signedArea < 0) p.reverse();
   return p;
 }
 function hull(input: readonly Point[]): Point[] {
@@ -95,13 +97,14 @@ function halfPlane(
   inside: boolean,
 ): Point[] {
   const result: Point[] = [],
-    edge = sub(b, a),
+    dx = b[0] - a[0],
+    dy = b[1] - a[1],
     sign = inside ? 1 : -1;
   for (let i = 0; i < polygon.length; i++) {
     const p = polygon[i],
       q = polygon[(i + 1) % polygon.length];
-    const dp = sign * cross(edge, sub(p, a)),
-      dq = sign * cross(edge, sub(q, a));
+    const dp = sign * (dx * (p[1] - a[1]) - dy * (p[0] - a[0])),
+      dq = sign * (dx * (q[1] - a[1]) - dy * (q[0] - a[0]));
     const pin = dp >= -EPS,
       qin = dq >= -EPS;
     if (pin) result.push(p);
@@ -125,11 +128,21 @@ function subtract(subject: Point[], cutter: Point[]): Point[][] {
 }
 type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
 function bounds(p: readonly Point[], pad = 0): Bounds {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const q of p) {
+    minX = Math.min(minX, q[0]);
+    minY = Math.min(minY, q[1]);
+    maxX = Math.max(maxX, q[0]);
+    maxY = Math.max(maxY, q[1]);
+  }
   return {
-    minX: Math.min(...p.map((p) => p[0])) - pad,
-    minY: Math.min(...p.map((p) => p[1])) - pad,
-    maxX: Math.max(...p.map((p) => p[0])) + pad,
-    maxY: Math.max(...p.map((p) => p[1])) + pad,
+    minX: minX - pad,
+    minY: minY - pad,
+    maxX: maxX + pad,
+    maxY: maxY + pad,
   };
 }
 function overlaps(a: Bounds, b: Bounds) {
@@ -179,13 +192,27 @@ class PolygonIndex {
     return [...ids].map((id) => this.polygons[id]);
   }
   contains(level: string, p: Point): boolean {
-    return this.query(level, bounds([p])).some((poly) =>
-      poly.points.every(
-        (a, i) =>
-          cross(sub(poly.points[(i + 1) % poly.points.length], a), sub(p, a)) >=
-          -EPS,
-      ),
-    );
+    // Each curb probe belongs to a single cell. No deduplication or result
+    // array is necessary and the first containing polygon settles the query.
+    const key = `${level}:${Math.floor(p[0] / this.cell)},${Math.floor(p[1] / this.cell)}`;
+    const ids = this.buckets.get(key);
+    if (!ids) return false;
+    const box = { minX: p[0], maxX: p[0], minY: p[1], maxY: p[1] };
+    for (const id of ids) {
+      if (!overlaps(this.bounds[id], box)) continue;
+      const points = this.polygons[id].points;
+      if (
+        points.every((a, i) => {
+          const b = points[(i + 1) % points.length];
+          return (
+            (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >=
+            -EPS
+          );
+        })
+      )
+        return true;
+    }
+    return false;
   }
 }
 function strip(a: Point, b: Point, lo: number, hi: number): Point[] {

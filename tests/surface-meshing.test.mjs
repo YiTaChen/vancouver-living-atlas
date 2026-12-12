@@ -67,10 +67,10 @@ test('neighbouring triangles share identical relief samples along their grid-cut
         Array.from({ length: m.positions.length / 3 }, (_, i) =>
           m.positions.slice(i * 3, i * 3 + 3),
         )
-          .filter(([x, y, z]) => Math.abs(x - z) < 1e-7)
+          .filter(([x, , z]) => Math.abs(x - z) < 1e-7)
           .map((p) => p.map((n) => n.toFixed(6)).join(',')),
       ),
-    ].sort();
+    ].sort((left, right) => left.localeCompare(right));
   assert.deepEqual(edge(a), edge(b));
 });
 test('extra T-junction vertices cannot split the shared piecewise-planar height', () => {
@@ -119,5 +119,26 @@ test('curb splits match every height-plane boundary', () => {
       b = points[i],
       m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     assert(Math.abs(h(...m) - (h(...a) + h(...b)) / 2) < 1e-7);
+  }
+});
+
+test('height cache samples each signed grid vertex once across distant cells', () => {
+  const sampled = new Set();
+  const height = gridHeightField((x, z) => {
+    const key = `${x},${z}`;
+    assert.ok(!sampled.has(key));
+    sampled.add(key);
+    return x * 2 + z;
+  }, 1);
+  for (const x of [-65536, 0, 65536]) {
+    for (const z of [-1, 0, 65536]) {
+      for (const [u, v] of [
+        [0, 0],
+        [0.25, 0.75],
+        [0.75, 0.25],
+        [0, 0],
+      ])
+        assert.equal(height(x + u, z + v), 2 * (x + u) + z + v);
+    }
   }
 });

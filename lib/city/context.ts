@@ -141,5 +141,6 @@ export function makeContext(e: CityEngine) {
     }),
   );
   mesh.receiveShadow = true;
+  mesh.userData.regionalTerrain = true;
   e.scene.add(mesh);
 }

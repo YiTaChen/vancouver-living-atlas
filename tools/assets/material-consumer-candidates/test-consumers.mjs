@@ -11,6 +11,7 @@ import {createHash} from 'node:crypto';
 import {assertProtectedSources,projectBeforeCharacter,projectBeforeSeating} from './adapters/seating-source-compatibility.mjs';
 import {reviewedWaterfrontConsumerFixture} from './adapters/waterfront-authority-source-compatibility.mjs';
 import {projectBeforeLibrary} from './adapters/library-source-compatibility.mjs';
+import {projectBeforeWinterStreets} from './adapters/winter-streets-source-compatibility.mjs';
 import {projectBeforeStanleyPark} from './adapters/stanley-park-source-compatibility.mjs';
 import {projectBeforeStreetPilot} from './adapters/street-pilot-source-compatibility.mjs';
 
@@ -145,7 +146,10 @@ test('Both seated-source fixtures and the original pre-seating navigation fixtur
   const path = 'lib/city/navigation.ts';
   const current = assertProtectedSources(sources, baseline).compatibility.find(row => row.path === path);
   assert(current.reviewed.includes('Central Library navigation'));
-  assert(current.reviewed.every(label => label === 'Stanley Park obstacle navigation' || label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
+  assert.deepEqual(current.reviewed.slice(0, 3), [
+    'Winter streets navigation', 'Stanley Park obstacle navigation', 'Central Library navigation',
+  ]);
+  assert(current.reviewed.slice(1).every(label => label === 'Stanley Park obstacle navigation' || label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
     'the current seated-source fixture must preserve all seating and curb code');
   const curbDelta = `        // Only explicit, static curb chunks from the source road group. Keep
         // them out of placement raycasts and navigation height sampling.
@@ -209,9 +213,54 @@ test('Camera compatibility rejects altered, missing or duplicated camera changes
   }
 });
 
-test('Park rail projection rejects altered height or substep limits and restores the exact library release', () => {
+test('Winter streets projects only the exact fleet and pursuit integration onto the protected park source', () => {
   const { baseline, sources } = protectedSources();
   const path = 'lib/city/navigation.ts', source = sources[path];
+  const prior = projectBeforeWinterStreets(path, source);
+  assert.deepEqual(prior.reviewed, ['Winter streets navigation']);
+  assert.equal(createHash('sha256').update(prior.source).digest('hex'),
+    '307028ae84b4c8e09e3571f276f73409e80cb543c9f3abc90431a105e0a3e368');
+  assert.deepEqual(projectBeforeWinterStreets(path, prior.source), { source: prior.source, reviewed: [] });
+  assert.deepEqual(projectBeforeWinterStreets('lib/city/driver-camera.ts', source), { source, reviewed: [] });
+  const oldAudit = assertProtectedSources({ ...sources, [path]: prior.source }, baseline);
+  const newAudit = assertProtectedSources(sources, baseline);
+  const oldRow = oldAudit.compatibility.find(row => row.path === path);
+  const newRow = newAudit.compatibility.find(row => row.path === path);
+  assert.equal(oldRow.projectedHash, baseline[path]);
+  assert.equal(newRow.projectedHash, baseline[path]);
+  assert.deepEqual(newRow.reviewed, [...prior.reviewed, ...oldRow.reviewed]);
+  // Do not normalize changes to reviewed hooks or unrelated movement/rail code.
+  const profile = '      const profile=this.streetVehicle?.profile;\n';
+  for (const [before, after] of [
+    ["import type { makeStreetCar, streetCar } from './street-fleet';\n", ''],
+    ['this.condition.massKg=profile.mass', 'this.condition.massKg=1550'],
+    ['this.streetVehicle.profile.eyeHeight', '1.45'],
+    ['if (this.e?.pursuit?.active) return;', ''],
+    ['this.e.neighbourhoodDetails?.blocked(', 'this.e.neighbourhoodDetails?.blocked( '],
+    ['this.e?.pursuit?.abandon();', ''],
+    ['this.e.pursuit?.abandon();', 'this.e.pursuit?.abandon(); this.e.pursuit?.abandon();'],
+    ['if (!this.e?.pursuit?.active) this.trafficStop?.update(dt);', 'this.trafficStop?.update(dt);'],
+    [profile, profile + profile],
+    [profile + '      this.speed = THREE.MathUtils.clamp(\n', '      this.speed = THREE.MathUtils.clamp(\n' + profile],
+    ['profile?.acceleration ??', ''],
+    ['profile?.speed ??', ''],
+    ['profile?.handling??1', 'profile?.handling??2'],
+    ['this.streetVehicle.model.update(this.wheelDistance, this.steering)', 'this.streetVehicle.model.update(0, 0)'],
+    ['this.streetVehicle.model.dispose();', ''],
+    ['nearParkBarrier ? 0.15', 'nearParkBarrier ? 1.5'],
+    ['ROADSTER_TOP_SPEED : 21', 'ROADSTER_TOP_SPEED : 22'],
+    ["pressed('shift') ? 12 : 4", "pressed('shift') ? 12 : 5"],
+  ]) {
+    assert(source.includes(before), 'missing winter navigation test anchor: ' + before);
+    const mutated = source.replace(before, after);
+    assert.throws(() => assertProtectedSources({ ...sources, [path]: mutated }, baseline),
+      /reviewed Winter streets navigation/, 'unreviewed navigation mutation: ' + before);
+  }
+});
+
+test('Park rail projection rejects altered height or substep limits and restores the exact library release', () => {
+  const { baseline, sources } = protectedSources();
+  const path = 'lib/city/navigation.ts', source = projectBeforeWinterStreets(path, sources[path]).source;
   const prior = projectBeforeStanleyPark(path, source);
   assert.deepEqual(prior.reviewed, ['Stanley Park obstacle navigation']);
   assert.equal(projectBeforeStanleyPark(path, prior.source).reviewed.length, 0);

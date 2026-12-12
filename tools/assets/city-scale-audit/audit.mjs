@@ -19,7 +19,10 @@ export const PACKAGE = 'tools/assets/city-scale-audit';
 export const digest = (v) => createHash('sha256').update(v).digest('hex');
 // The supplemental contour sampler and its raster are current GIS inputs.
 const liveContourSampler = 'lib/city/prospect-bluff.ts';
-const historicalConsumer = (file) => file !== liveContourSampler && file.startsWith('lib/city/') && /\.(?:ts|js)$/.test(file);
+// These two consumers did not exist at the recorded base. Pin their live
+// bytes in the evidence alongside the new time-routing checks.
+const liveTraffic = new Set(['lib/city/traffic-flow.ts', 'lib/city/bus-world-service.ts']);
+const historicalConsumer = (file) => file !== liveContourSampler && !liveTraffic.has(file) && file.startsWith('lib/city/') && /\.(?:ts|js)$/.test(file);
 /** The recorded consumer is immutable history; every GIS/model/config input stays live. */
 export function readAuditInput(file, revision, readCurrent = (name) => fs.readFileSync(path.join(ROOT, name)), readHistorical = (name, ref) => {
   try {
@@ -668,8 +671,20 @@ function auditClock(rules) {
     'this.navigation?.update((time - this.lastTime) / 1000)',
   ]);
   sourceTokens('lib/city/environment.ts', [
-    '(time * r.speed) / r.length',
+    'traffic.flow.update(time, obstacles, (index) =>',
+    'traffic.flow?.phase,',
     'updateBuses(',
+  ]);
+  // Route progression is now integrated across connected lanes. Keep the
+  // live timing guard on both ends of the engine-to-traffic handoff.
+  sourceTokens('lib/city/traffic-flow.ts', [
+    'Math.min(0.1, time - this.lastTime)',
+    'car.speed * dt,',
+    'car.station += move;',
+  ]);
+  sourceTokens('lib/city/bus-world-service.ts', [
+    'this.elapsed += h;',
+    'this.relief?.update(',
   ]);
   sourceTokens('lib/city/railway.ts', [
     'rail.elapsed += dt',

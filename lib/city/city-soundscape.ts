@@ -351,6 +351,17 @@ export class CitySoundscape {
       context.currentTime,
       0.18,
     );
+    // Share the opt-in noise buffer and the existing five-source budget. Rain
+    // takes the last distant train's slot when every loop is already in use.
+    const rain = soundClamp(frame.rainIntensity ?? 0);
+    if (rain && !this.loops.has('rain') && this.loops.size >= 5) {
+      const farTrain = Array.from(this.loops.keys()).reverse().find((id) => id.startsWith('train:'));
+      if (farTrain) this.stopLoop(farTrain, this.loops.get(farTrain)!);
+    }
+    this.updateLoop(
+      'rain', rain * this.outdoorFactor * (0.095 + 0.009 * Math.sin(frame.now * 0.002)),
+      1900 + 2100 * rain, 0, frame.now,
+    );
     // Gentle shore swell is presentation time, never replayed after suspension.
     this.updateLoop(
       'waves',

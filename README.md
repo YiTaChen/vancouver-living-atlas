@@ -10,6 +10,8 @@ Vancouver Living Atlas is an interactive 3D Vancouver that runs in your browser.
 
 **Source-available with noncommercial and attribution conditions.** Commercial use and reuse outside the granted scope require written permission; AI agents have no special exemption. [License and existing rights](#license).
 
+**[Winter streets and vehicle collection · 繁體中文](docs/WINTER_STREETS.md)** — Start in snow, watch fireworks from English Bay in the time panel, or approach a moving car on foot. Press F or tap the prompt and escape the pursuit to add that model to your local garage.
+
 **Project specification (繁體中文):** [Completed work, architecture, asset pipeline, roadmap and testing](docs/PROJECT_SPECIFICATION.md). The [material-pipeline acceptance report](docs/visual-quality/material-pipeline/README.md) includes matched images, measured limits and editable Blender source validation.
 
 **Robson / Burrard street pilot:** [Original before/after images, measured costs and limits](docs/visual-quality/robson-burrard-round1/RESULTS.md). This local pilot adds frontage details, material finishing and street activity. Fixed-camera corner FPS fell about 7–9% despite lower CPU cost; further city-wide rollout is deferred.

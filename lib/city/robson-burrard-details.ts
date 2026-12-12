@@ -631,6 +631,9 @@ export class RobsonBurrardDetails {
     disposed: false,
   };
   private disposed = false;
+  private direction = new THREE.Vector3();
+  private lastDirection = new THREE.Vector3();
+  private selectedAt = -Infinity;
   private last = new THREE.Vector3(Infinity, Infinity, Infinity);
   private quality = '';
   private matrix = new THREE.Matrix4();
@@ -859,8 +862,16 @@ export class RobsonBurrardDetails {
       streetShowcaseWeight(this.e.camera.position.x, this.e.camera.position.z) >
         0;
     const state = `${q}:${active}`;
+    this.e.camera.getWorldDirection(this.direction);
+    this.direction.y = 0;
+    this.direction.normalize();
+    // Re-evaluate on a turn, with a cooldown for pointer / touch look.
+    const turned = active && this.direction.lengthSq() > 0 &&
+      this.lastDirection.dot(this.direction) < Math.cos(Math.PI / 7) &&
+      performance.now() - this.selectedAt > 150;
     if (
       !force &&
+      !turned &&
       state === this.quality &&
       this.last.distanceToSquared(this.e.camera.position) <
         BUDGET.selectionMoveM ** 2
@@ -878,33 +889,40 @@ export class RobsonBurrardDetails {
     const work = () => {
       const start = performance.now();
       this.last.copy(this.e.camera.position);
+      this.lastDirection.copy(this.direction);
+      this.selectedAt = start;
       this.quality = state;
       const range = high ? BUDGET.highRangeM : BUDGET.balancedRangeM;
       const chosen: StreetShowcaseBay[] = [];
       let boxes = 0;
       if (active) {
-        const candidates = this.bays
-          .map((bay) => ({
-            bay,
-            distance: Math.hypot(
-              bay.center[0] - this.last.x,
-              bay.center[1] - this.last.z,
-            ),
-          }))
-          .filter((p) => p.distance < range)
-          .sort(
-            (a, b) =>
-              a.distance - b.distance || a.bay.id.localeCompare(b.bay.id),
-          );
+        const camera = this.e.camera;
+        const halfFov = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect);
+        const edge = Math.cos(halfFov + 0.24);
+        const candidates = this.bays.map((bay) => {
+          const dx = bay.center[0] - this.last.x;
+          const dz = bay.center[1] - this.last.z;
+          const distance = Math.hypot(dx, dz);
+          const dot = (dx * this.direction.x + dz * this.direction.z) / Math.max(.01, distance);
+          return { bay, distance, ahead: dot >= edge, score: distance };
+        }).filter(p => p.distance < range)
+          .sort((a,b) => a.distance - b.distance || a.bay.id.localeCompare(b.bay.id));
+        // Keep the six closest off-axis bays warm for reversals. Remaining
+        // slots favour visible shopfronts, including an allowance at the edge.
+        let retained = 0;
+        for (const p of candidates) {
+          if (!p.ahead && retained++ >= 6) p.score += range;
+        }
+        candidates.sort((a, b) => a.score - b.score);
         for (const { bay } of candidates) {
           if (
             chosen.length >=
               (high
                 ? BUDGET.maxVisibleBays
-                : Math.floor(BUDGET.maxVisibleBays * 0.55)) ||
-            boxes + bay.boxes.length > BUDGET.maxVisibleBoxes
+                : Math.floor(BUDGET.maxVisibleBays * 0.55))
           )
             break;
+          if (boxes + bay.boxes.length > BUDGET.maxVisibleBoxes) continue;
           chosen.push(bay);
           boxes += bay.boxes.length;
         }

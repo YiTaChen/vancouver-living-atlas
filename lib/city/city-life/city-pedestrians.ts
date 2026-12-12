@@ -5,6 +5,9 @@ import { GroundSurfaceIndex } from '../ground-surface';
 import { project } from '../geo';
 import { streetShowcaseWeight } from '../street-quality-profile';
 import { PathActor } from './actor-state';
+import { PedestrianUmbrellas, hasUmbrella } from './pedestrian-umbrellas';
+import { SidewalkReactions, underAwning } from './sidewalk-reactions';
+import type { WorldBusFrame } from '../bus-route-runtime';
 import { SimulationClock } from './simulation-clock';
 import {
   PopulationSelector,
@@ -84,6 +87,7 @@ interface Walker {
   phase: number;
   delta: number;
   yaw: number;
+  response: SidewalkReactions;
 }
 interface SourceWindow {
   edge: RoadEdge;
@@ -137,6 +141,13 @@ function windowDistance2(window: SidewalkStationWindow, x: number, z: number) {
  */
 export class CityPedestrians {
   readonly renderer: PedestrianRenderer;
+  private umbrellas: PedestrianUmbrellas | null = null;
+  private nearbyBuses: readonly WorldBusFrame[] = [];
+  private readonly coverAt = (point: readonly [number, number, number]) =>
+    underAwning(this.e.streetShowcase?.meshes.get('canopy'), point) ??
+    (this.e.settings.trees !== false
+      ? (this.trunks?.coverAt(point[0], point[2]) ?? null)
+      : null);
   readonly clock = new SimulationClock();
   private selector: PopulationSelector;
   private quality: string;
@@ -371,10 +382,12 @@ export class CityPedestrians {
             const id = `${route.routeId}:${seed}`,
               pose = sampleSidewalkRoute(route, station);
             births.push(pose.position);
+            const identitySeed = edge.id * 2 + window.windowIndex * 7 + seed;
             this.walkers.set(id, {
               actor: new PathActor(id, route, station, seed * 0.4),
               route,
-              seed: edge.id * 2 + window.windowIndex * 7 + seed,
+              seed: identitySeed,
+              response: new SidewalkReactions(identitySeed),
               previous: station,
               current: station,
               movementAt: this.clock.time,
@@ -395,6 +408,7 @@ export class CityPedestrians {
       this.reselectingQuality = true;
       this.lastSelection = -Infinity;
     }
+    const rain = this.e.weather?.rainIntensity ?? 0;
     this.clock.advance(elapsed, (dt, time) => {
       if (time - this.lastSelection >= 0.2 - 1e-7) {
         this.lastSelection = time;
@@ -422,6 +436,14 @@ export class CityPedestrians {
           return;
         }
         this.prepareNearby();
+        this.nearbyBuses = this.e.settings.traffic
+          ? (this.e.busWorldService?.frames.filter(
+              (bus) =>
+                bus.stop &&
+                (bus.x - this.center.x) ** 2 + (bus.z - this.center.z) ** 2 <
+                  42 ** 2,
+            ) ?? [])
+          : [];
         const nav = this.e.navigation;
         const centers: PopulationCenter[] = [
           {
@@ -510,22 +532,53 @@ export class CityPedestrians {
         const before = w.actor.snapshot(),
           nav = this.e.navigation;
         const position = sampleSidewalkRoute(w.route, before.stationM).position;
-        const nearPlayer =
+        const groundPlayer =
           nav &&
           nav.surface === 'ground' &&
           (nav.surfaceId ?? 'ground') === 'ground' &&
           (nav.surfaceLayer ?? 0) === 0 &&
-          this.e.settings.mode !== 'orbit' &&
+          (this.e.settings.mode === 'walk' ||
+            this.e.settings.mode === 'drive') &&
+          !this.e.skyTrainTravel?.active &&
+          !this.e.busVisit?.aboard &&
+          Math.abs(position[1] - nav.position.y) < 1.8
+            ? nav.position
+            : null;
+        const nearPlayer =
+          groundPlayer &&
+          nav &&
           Math.hypot(
             position[0] - nav.position.x,
             position[1] - nav.position.y,
             position[2] - nav.position.z,
           ) < 1.4;
+        const close =
+          (position[0] - this.center.x) ** 2 +
+            (position[1] - this.center.y) ** 2 +
+            (position[2] - this.center.z) ** 2 <
+          30 ** 2;
+        if (close)
+          w.response.decide(
+            time,
+            w.actor,
+            w.route,
+            before.stationM,
+            position,
+            w.yaw,
+            groundPlayer,
+            this.nearbyBuses,
+            rain,
+            this.coverAt,
+          );
+        const hurry =
+          rain > 0 && !hasUmbrella(w.seed, rain)
+            ? rain * 0.39 + (close && w.response.hurrying ? 0.47 : 0)
+            : 0;
         w.previous = before.stationM;
         w.phase = before.animationPhase;
         const after = w.actor.update(
           Math.min(1, time - w.movementAt),
-          1.1 + (w.seed % 5) * 0.08,
+          1.1 + (w.seed % 5) * 0.08 + hurry,
           nearPlayer ? 0 : Infinity,
         );
         w.current = after.stationM;
@@ -550,23 +603,34 @@ export class CityPedestrians {
           Math.cos(pose.yawRadians - w.yaw),
         ) * Math.min(1, Math.max(0, elapsed) * 8);
       const state = w.actor.snapshot();
+      const distanceM = Math.hypot(
+        pose.position[0] - this.center.x,
+        pose.position[1] - this.center.y,
+        pose.position[2] - this.center.z,
+      );
+      w.response.animate(now, elapsed, distanceM, rain);
       poses.push({
         actorId: selected.actorId,
         position: pose.position,
         yawRadians: w.yaw,
         phaseRadians: (w.phase + (w.delta * t) / 1.4) * Math.PI * 2,
+        lookYawRadians: w.response.lookYaw,
+        yieldWeight: state.activity === 'yield' ? 1 : 0,
+        umbrellaOpen: w.response.umbrellaOpen,
+        umbrellaSeed: w.seed,
         walkWeight: state.activity === 'walk' ? 1 : 0,
         variant: PEDESTRIAN_VARIANTS[w.seed % 4],
-        distanceM: Math.hypot(
-          pose.position[0] - this.center.x,
-          pose.position[1] - this.center.y,
-          pose.position[2] - this.center.z,
-        ),
+        distanceM,
       });
     }
     this.rendered = poses.length;
     this.renderedIds = poses.map((p) => p.actorId);
     this.renderer.update(poses);
+    if (!this.umbrellas && poses.some((p) => (p.umbrellaOpen ?? 0) > 0.02)) {
+      this.umbrellas = new PedestrianUmbrellas(this.renderer.capacity);
+      this.renderer.group.add(this.umbrellas.mesh);
+    }
+    this.umbrellas?.update(poses);
   }
   /** QA observation only: copies of selected physical poses, never a placement,
    * spawn or authority operation. The observer may aim a camera at these IDs. */
@@ -588,6 +652,10 @@ export class CityPedestrians {
         layer: w.route.layer,
         position: [...pose.position] as [number, number, number],
         yawRadians: w.yaw,
+        activity: w.actor.snapshot().activity,
+        rainCover: w.response.shelterUntil > now,
+        umbrellaOpen: w.response.umbrellaOpen,
+        lookYaw: w.response.lookYaw,
         movementHz: selected.movementHz,
         decisionHz: selected.decisionHz,
         rendered: this.renderedIds.includes(selected.actorId),
@@ -600,6 +668,7 @@ export class CityPedestrians {
       streetVisible: this.streetVisible,
       selected: this.selected.length,
       rendered: this.rendered,
+      umbrellas: this.umbrellas?.mesh.count ?? 0,
       routes: this.routes.size,
       actorStates: this.walkers.size,
       attemptedRoutes: this.attempted.size,
@@ -617,6 +686,8 @@ export class CityPedestrians {
     if (this.disposed) return;
     this.disposed = true;
     this.selector.clear();
+    this.umbrellas?.dispose();
+    this.umbrellas = null;
     this.renderer.dispose();
     this.renderer.group.removeFromParent();
     this.routes.clear();

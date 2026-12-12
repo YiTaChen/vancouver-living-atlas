@@ -305,7 +305,7 @@ export function lowerRoadSurface(
           for (const p of pieces) {
             const inner = G.intersect(p, c.path.points);
             if (!inner.length) next.push(p);
-            else next.push(inner, ...G.subtract(p, c.path.points));
+            else next.push(inner, ...G.subtract(p, c.path.points, inner));
           }
           pieces = next;
         }

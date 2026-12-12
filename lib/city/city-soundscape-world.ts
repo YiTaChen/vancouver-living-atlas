@@ -183,6 +183,7 @@ export class CitySoundscapeWorld {
         e.camera.matrixWorld.elements[10],
       ),
       ...this.environment,
+      rainIntensity: e.weather?.rainIntensity ?? 0,
       trains,
       footsteps: steps,
     };

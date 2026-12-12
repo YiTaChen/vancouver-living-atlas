@@ -1,0 +1,245 @@
+.vla-chase,
+.vla-garage-button,
+.vla-result {
+  position: absolute;
+  z-index: 22;
+  color: #f3fbfc;
+  background: #10242df0;
+  font-size: 13px;
+  line-height: 1.45;
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.vla-chase {
+  top: 165px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 224px;
+  padding: 10px 14px;
+  pointer-events: none;
+}
+.vla-chase-title,
+.vla-meter,
+.vla-garage-button,
+.vla-drive {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.vla-chase-title {
+  justify-content: space-between;
+}
+.vla-chase-title strong {
+  color: #ffca78;
+  font-size: 17px;
+  letter-spacing: 4px;
+}
+.vla-meter {
+  display: grid;
+  grid-template-columns: 14px 52px minmax(44px, 1fr) 25px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.vla-meter progress {
+  width: 100%;
+  height: 9px;
+}
+.vla-garage-button {
+  top: 101px;
+  left: 30px;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid #ffffff38;
+  color: #ebf6ac;
+}
+.atlas[data-travel-mode='orbit'] .vla-garage-button {
+  top: auto;
+  left: auto;
+  bottom: 105px;
+  right: 310px;
+}
+.vla-meter progress {
+  border: none;
+  appearance: none;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #ffffff26;
+}
+.vla-meter progress::-webkit-progress-bar {
+  background: transparent;
+}
+.vla-meter progress::-webkit-progress-value {
+  background: currentColor;
+  border-radius: 5px;
+}
+.vla-meter progress::-moz-progress-bar {
+  background: currentColor;
+  border-radius: 5px;
+}
+.atlas:not(.touch-ui):has(.vla-chase) .travel-camera-card {
+  display: none;
+}
+.atlas:not(.touch-ui) .vla-chase {
+  left: auto;
+  right: 96px;
+  transform: none;
+  top: 166px;
+}
+@media (max-width: 1110px) {
+  .atlas:not(.touch-ui) .vla-garage-button {
+    top: auto;
+    bottom: 98px;
+    left: 42%;
+    right: auto;
+  }
+}
+
+.vla-result {
+  bottom: 105px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  pointer-events: none;
+  padding: 12px 22px;
+}
+.vla-garage {
+  margin: auto;
+  position: fixed;
+  width: min(720px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid #8cb1ae50;
+  background: linear-gradient(135deg, #1c3842, #0f2029 70%);
+  color: #e6f0ed;
+  padding: clamp(14px, 3vw, 26px);
+  border-radius: 22px;
+  box-shadow: 0 24px 90px #09172466;
+}
+.vla-garage::backdrop {
+  background: #071c28a8;
+  backdrop-filter: blur(6px);
+}
+.vla-garage header,
+.vla-garage button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.vla-garage header {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.vla-garage header span {
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  font-size: 11px;
+  color: #b1c8c5;
+}
+.vla-garage h2,
+.vla-garage h3 {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 5px 0;
+}
+.vla-garage p {
+  color: #b9d0ce;
+  font-size: 13px;
+  margin: 4px 0 14px;
+}
+.vla-garage button {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid #a0c7c522;
+  background: #76999915;
+  color: inherit;
+}
+.vla-garage button:hover,
+.vla-garage button[aria-pressed='true'] {
+  background: #c3dfd526;
+  border-color: #cfeaaa;
+}
+.vla-shelf i {
+  height: 15px;
+  width: 15px;
+  border-radius: 50%;
+  border: 1px solid #ffffff45;
+}
+.vla-garage-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(185px, 31%);
+  gap: 22px;
+}
+.vla-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow: auto;
+}
+.vla-garage button.vla-drive {
+  background: #e1eca8;
+  color: #122b32;
+  font-weight: 600;
+  width: 100%;
+  justify-content: center;
+}
+.atlas.touch-ui .vla-garage-button {
+  top: auto;
+  bottom: 8px;
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.atlas.touch-ui .vla-chase {
+  top: calc(112px + env(safe-area-inset-top));
+  padding: 5px 10px;
+  min-width: 200px;
+  font-size: 12px;
+}
+@media (max-width: 620px) {
+  .vla-garage-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .vla-shelf {
+    max-height: 180px;
+  }
+  .vla-result {
+    bottom: 24%;
+    width: max-content;
+    max-width: 90vw;
+  }
+}
+@media (max-height: 520px) {
+  .atlas.touch-ui .vla-chase {
+    top: 5px;
+    left: 50%;
+    min-width: 185px;
+  }
+  .vla-meter {
+    margin-top: 0;
+  }
+  .vla-result {
+    bottom: 60px;
+  }
+}
+
+.vla-bay {
+  display: block;
+  width: 100%;
+  padding: 12px 8px;
+  color: #e6f2ad;
+  background: #92b6ae1c;
+  border: 1px solid #c0dcac48;
+  border-radius: 12px;
+  cursor: pointer;
+  margin-top: 10px;
+}
+.vla-bay:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

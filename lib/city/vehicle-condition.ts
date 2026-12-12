@@ -28,7 +28,7 @@ export class VehicleCondition {
   constructor(
     readonly e: CityEngine,
     readonly root: THREE.Group,
-    readonly massKg: number,
+    public massKg: number,
     readonly modelOffsetY = 0,
   ) {
     this.visuals = new VehicleDamageVisuals(root, {

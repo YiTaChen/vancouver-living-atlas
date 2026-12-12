@@ -25,6 +25,8 @@ export class LibraryVisit {
   private disposed = false;
   private retryAfter = 0;
   private level: number | null | undefined;
+  private pendingFloors = 0;
+  private lastDetailFrame = -1;
   private chase = new LibraryChaseCamera();
   constructor(
     private city: CityEngine,
@@ -32,8 +34,11 @@ export class LibraryVisit {
   ) {}
 
   isFloorVisible(level: number) {
-    return this.city.settings.buildings && this.group?.visible === true &&
-      typeof this.level === 'number' && Math.abs(level - this.level) <= 1;
+    return (
+      this.city.settings.buildings &&
+      this.group?.visible === true &&
+      this.interior?.libraryFloorVisible(this.group, level) === true
+    );
   }
 
   constrainCamera(
@@ -99,7 +104,13 @@ export class LibraryVisit {
       distance < (this.group?.visible ? 205 : 175) &&
       Math.abs(eye.y - placement.baseY) < 115;
     if (this.group) this.group.visible = nearby;
-    if (!nearby) return;
+    if (!nearby) {
+      if (this.level != null && this.group && this.interior)
+        this.interior.setLibraryInteriorLevel(this.group, null, true);
+      this.pendingFloors = 0;
+      this.level = undefined;
+      return;
+    }
     if (!this.interior) {
       void this.prepare();
       return;
@@ -123,10 +134,34 @@ export class LibraryVisit {
             9,
           )
         : null;
+    const budget = this.city.detailWorkBudget;
     if (level !== this.level) {
-      this.interior.setLibraryInteriorLevel(this.group, level);
+      // useLibraryLift calls this synchronously before moving the camera. Always
+      // serve that floor, even if optional scenery has consumed all admissions.
+      this.pendingFloors = this.interior.setLibraryInteriorLevel(
+        this.group,
+        level,
+        true,
+      );
+      this.lastDetailFrame = budget?.stats.frames ?? -1;
       this.level = level;
+      return;
     }
+    if (
+      !this.pendingFloors ||
+      this.city.sceneryMotion?.allowNewDetails === false
+    )
+      return;
+    if (budget && this.lastDetailFrame === budget.stats.frames) return;
+    const model = this.group,
+      interior = this.interior;
+    const next = () => {
+      this.lastDetailFrame = budget?.stats.frames ?? -1;
+      this.pendingFloors = interior.advanceLibraryFurnishings(model);
+      this.chase.invalidateGeometry();
+    };
+    if (budget) budget.run(next, { admission: true });
+    else next();
   }
 
   async prepare() {
@@ -153,5 +188,8 @@ export class LibraryVisit {
     // Attached meshes and their shared sign atlas are released by CityEngine's
     // scene teardown. A pending import must never attach to that released scene.
     this.disposed = true;
+    this.pendingFloors = 0;
+    this.interior = null;
+    this.group = null;
   }
 }

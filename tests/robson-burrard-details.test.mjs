@@ -362,6 +362,18 @@ test('renderer keeps six reusable pools, clears outside/high above pilot, and pr
     if (m.count)
       assert(m.boundingSphere && Number.isFinite(m.boundingSphere.radius));
   }
+  // Look behind without translating. Keep the old set during fast pointer
+  // motion, then re-rank without allocating a new mesh or exceeding budget.
+  r.selectedAt = performance.now();
+  const beforeTurn = r.stats.updates;
+  host.camera.rotation.y += Math.PI;
+  r.update();
+  assert.equal(r.stats.updates, beforeTurn);
+  r.selectedAt -= 200;
+  r.update();
+  assert.equal(r.stats.updates, beforeTurn + 1);
+  assert(r.stats.visibleBoxes <= STREET_SHOWCASE_DETAIL_BUDGET.maxVisibleBoxes);
+  assert.equal(r.stats.drawBatches <= 6, true);
   host.camera.position.y = 200;
   r.update(true);
   assert.equal(r.stats.visibleBays, 0);

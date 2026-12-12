@@ -31,7 +31,10 @@ type Footprint = {
   height: number;
 };
 /** Read final visible triangle positions, respecting transformations/drawRange. */
-export function residentialSurfaceTriangles(mesh: THREE.Mesh): Triangle[] {
+export function residentialSurfaceTriangles(
+  mesh: THREE.Mesh,
+  coverage?: ResidentialSpatialIndex<{ bounds: Bounds }>,
+): Triangle[] {
   const out: Triangle[] = [],
     geometry = mesh.geometry,
     position = geometry.getAttribute('position'),
@@ -43,18 +46,19 @@ export function residentialSurfaceTriangles(mesh: THREE.Mesh): Triangle[] {
       index?.count ?? position.count,
       start + geometry.drawRange.count,
     );
-  const p = new THREE.Vector3();
+  const p = new THREE.Vector3(),
+    flat: number[] = [];
   for (let i = start; i + 2 < end; i += 3) {
-    const flat: number[] = [];
     for (let k = 0; k < 3; k++) {
       p.fromBufferAttribute(
         position,
         index ? index.getX(i + k) : i + k,
       ).applyMatrix4(mesh.matrixWorld);
-      flat.push(p.x, p.y, p.z);
+      p.toArray(flat, k * 3);
     }
     const triangle = g.triangle(flat, 0);
-    if (triangle) out.push(triangle);
+    if (triangle && (!coverage || coverage.intersects(triangle.bounds)))
+      out.push(triangle);
   }
   return out;
 }
@@ -95,17 +99,6 @@ export function createResidentialGround(e: CityEngine) {
     }
   }
   const buildings = new ResidentialSpatialIndex(footprints);
-  const roadTriangles: Triangle[] = [];
-  e.roads.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.userData.walkSurface)
-      roadTriangles.push(...residentialSurfaceTriangles(o));
-  });
-  const roads = new ResidentialSpatialIndex(roadTriangles);
-  const terrainMesh = e.terrain.children[0] as THREE.Mesh;
-  const ground = new GroundSurfaceIndex([terrainMesh]);
-  const terrain = new ResidentialSpatialIndex(
-    residentialSurfaceTriangles(terrainMesh),
-  );
   const profiles = e.data.buildingProfiles as Map<string, Profile>;
   const parts = new Map<string, number>();
   for (const f of footprints) parts.set(f.key, (parts.get(f.key) ?? 0) + 1);
@@ -121,6 +114,26 @@ export function createResidentialGround(e: CityEngine) {
     .sort(
       (a, b) => hashId(a.key) - hashId(b.key) || a.key.localeCompare(b.key),
     );
+  // Every bed sits along a candidate wall, at most wallGapM + depthM
+  // away. Index only road and terrain triangles whose bounds can reach one
+  // of those envelopes. Keep exact overlap, support and height tests below.
+  const pad = limits.wallGapM + limits.depthM + 1e-6;
+  const coverage = new ResidentialSpatialIndex(
+    candidates.map(({ bounds: [x0, z0, x1, z1] }) => ({
+      bounds: [x0 - pad, z0 - pad, x1 + pad, z1 + pad] as Bounds,
+    })),
+  );
+  const roadTriangles: Triangle[] = [];
+  e.roads.traverse((o) => {
+    if (o instanceof THREE.Mesh && o.userData.walkSurface)
+      roadTriangles.push(...residentialSurfaceTriangles(o, coverage));
+  });
+  const roads = new ResidentialSpatialIndex(roadTriangles);
+  const terrainMesh = e.terrain.children[0] as THREE.Mesh;
+  const ground = new GroundSurfaceIndex([terrainMesh]);
+  const terrain = new ResidentialSpatialIndex(
+    residentialSurfaceTriangles(terrainMesh, coverage),
+  );
   const batches = new Map<string, { positions: number[]; colors: number[] }>();
   const report = {
     candidates: candidates.length,

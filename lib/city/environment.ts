@@ -34,7 +34,8 @@ import type { Feature } from './types';
 import { lakeSurfaces } from './water-world';
 import { roadDecorations } from './road-decorations';
 import { trimRoad } from './road-trim';
-import { TrafficVehicleAssets } from './traffic-vehicles';
+import { TrafficVehicleAssets, type TrafficRoute } from './traffic-vehicles';
+import { TrafficFlow, streetUser, type StreetObstacle } from './traffic-flow';
 import {
   NightStreetLighting,
   type NightStreetLamp,
@@ -58,13 +59,8 @@ export interface Traffic {
   lampPoles: THREE.InstancedMesh;
   /** Stable streetLampPoints index; no restoration until a new city session. */
   breakLamp: (index: number) => boolean;
-  routes: {
-    a: number[];
-    b: number[];
-    length: number;
-    speed: number;
-    phase: number;
-  }[];
+  routes: TrafficRoute[];
+  flow: TrafficFlow;
   boats: THREE.Group[];
   buses: THREE.InstancedMesh;
   busRoutes: BusRoute[];
@@ -204,7 +200,11 @@ export function createNature(e: CityEngine) {
     );
     if (surface.id === 'lake-24705947-0') {
       finishBeaverLakeSurface(mesh, surface);
-      e.terrain.add(createBeaverLakePlants(surface, e.data.paths, (x, z) => e.elevation(x, z)));
+      e.terrain.add(
+        createBeaverLakePlants(surface, e.data.paths, (x, z) =>
+          e.elevation(x, z),
+        ),
+      );
       (e.data.solidWaterFootprints ??= []).push(BEAVER_LODGE_FOOTPRINT);
     }
     mesh.userData.waterId = surface.id;
@@ -311,7 +311,8 @@ export function createNature(e: CityEngine) {
   let drapedPaths = 0;
   for (const f of e.data.paths.features) {
     // Lowden’s Lookout is a filled walkable terrace in addProspectLookout.
-    if (Number(f.properties.sourceId ?? f.properties.id) === 1158086219) continue;
+    if (Number(f.properties.sourceId ?? f.properties.id) === 1158086219)
+      continue;
     if (coastalPathIds.has(Number(f.properties.sourceId ?? f.properties.id)))
       continue;
     if (
@@ -333,7 +334,10 @@ export function createNature(e: CityEngine) {
         original.dispose();
         drapedPaths++;
       }
-      e.prospectBluff?.alignShorePath(Number(f.properties.sourceId ?? f.properties.id), mesh.geometry);
+      e.prospectBluff?.alignShorePath(
+        Number(f.properties.sourceId ?? f.properties.id),
+        mesh.geometry,
+      );
       const crossing = conformStanleyNorthboundCrossing(e, f, mesh.geometry);
       if (crossing !== mesh.geometry) {
         mesh.geometry.dispose();
@@ -418,8 +422,10 @@ export function createNature(e: CityEngine) {
     }
   // Broad-canopy cells from the regional survey share the existing tree LODs.
   for (const tree of deadmanCanopy()) {
-    if (e.onLand(tree.x, tree.z) &&
-      !e.data.travelSurfaces?.overlapsDisk(tree.x, tree.z, tree.h * 0.3 + 1))
+    if (
+      e.onLand(tree.x, tree.z) &&
+      !e.data.travelSurfaces?.overlapsDisk(tree.x, tree.z, tree.h * 0.3 + 1)
+    )
       trees.push(tree);
   }
   const conifer = createCanopyGeometry(true),
@@ -532,15 +538,24 @@ export function createStreetDetails(e: CityEngine): Traffic {
       (x, z) => e.onLand(x, z),
     ),
     lampPoints = reconciled.lampPoints,
-    routes: Traffic['routes'] = [],
+    flow = new TrafficFlow(e.data.roadGraph, (x, z) => e.onLand(x, z)),
+    routes = flow.routes,
     busRoutes: BusRoute[] = [];
   e.data.streetLampPoints = lampPoints;
   e.data.stanleyStreetLamps = reconciled;
   e.data.streetGeometry.lamps = lampPoints.length;
   const dummy = new THREE.Object3D();
-  for (let k = 0; k < roads.length; k++) {
+  // Retain only the bounded fallback bus pool until GTFS service loads.
+  for (let k = 0; k < roads.length && busRoutes.length < 28; k++) {
     const f = roads[k],
       w = e.data.roadWidths?.get(f) ?? f.properties.width ?? 10;
+    if (
+      w < 10 ||
+      !/ROBSON|BURRARD|GRANVILLE|GEORGIA|DAVIE|DENMAN|PENDER|HASTINGS/i.test(
+        f.properties.name || '',
+      )
+    )
+      continue;
     for (const [part, line] of lines(f).entries()) {
       const sourceIndex = e.data.roads.features.indexOf(f);
       for (const ps of trimRoad(
@@ -551,12 +566,12 @@ export function createStreetDetails(e: CityEngine): Traffic {
           const a = ps[i],
             b = ps[i + 1],
             len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          if (len < 25) continue;
+          if (len <= 110 || busRoutes.length >= 28) continue;
           const dx = (b[0] - a[0]) / len,
             dz = (b[1] - a[1]) / len,
             px = dz,
             pz = -dx;
-          if (len > 55 && hash(k * 23 + i) > 0.6) {
+          if (hash(k * 23 + i) > 0.6) {
             const direction = hash(k + 7) > 0.5 ? 1 : -1;
             const aa = [
                 a[0] + px * w * (w < 10 ? 0.21 : 0.23) * direction,
@@ -567,15 +582,7 @@ export function createStreetDetails(e: CityEngine): Traffic {
                 b[1] + pz * w * (w < 10 ? 0.21 : 0.23) * direction,
               ];
             if (e.onLand((aa[0] + bb[0]) / 2, (aa[1] + bb[1]) / 2))
-              (w >= 10 &&
-              len > 110 &&
-              busRoutes.length < 28 &&
-              /ROBSON|BURRARD|GRANVILLE|GEORGIA|DAVIE|DENMAN|PENDER|HASTINGS/i.test(
-                f.properties.name || '',
-              )
-                ? busRoutes
-                : routes
-              ).push({
+              busRoutes.push({
                 a: direction > 0 ? aa : bb,
                 b: direction > 0 ? bb : aa,
                 length: len,
@@ -689,7 +696,12 @@ export function createStreetDetails(e: CityEngine): Traffic {
   const buses = createBuses(busRoutes.length);
   buses.count = 0;
   e.trafficGroup.add(buses);
-  const vehicleAssets = new TrafficVehicleAssets(routes, e.trafficGroup);
+  const vehicleAssets = new TrafficVehicleAssets(
+    routes,
+    e.trafficGroup,
+    undefined,
+    true,
+  );
   const busAssets = new CityBusAssets(busRoutes, e.trafficGroup, {
     interiorVersion: 'v2',
     exteriorVersion: 'hybrid',
@@ -769,6 +781,7 @@ export function createStreetDetails(e: CityEngine): Traffic {
     lamps: lightCaps,
     lampPoles: lamps,
     breakLamp,
+    flow,
     routes,
     boats,
     buses,
@@ -817,8 +830,7 @@ export function updateTraffic(e: CityEngine, traffic: Traffic, time: number) {
     roadHeight: (x, z) => nightAsphaltHeight(e, x, z),
   });
   if (e.busWorldService?.ready) {
-    // Source-backed service owns every bus body. Leave car traffic and its
-    // admission/performance policy unchanged; never double-render random buses.
+    // The source-backed service owns every bus body once ready.
     traffic.busAssets.setExcludedRoutes(
       new Set(traffic.busRoutes.map((_, i) => i)),
     );
@@ -876,6 +888,24 @@ export function updateTraffic(e: CityEngine, traffic: Traffic, time: number) {
       traffic.buses.getMatrixAt(i, nightPose);
       traffic.nightLights.addVehicle('bus-fallback', nightPose);
     }
+  if (traffic.flow) {
+    const obstacles: StreetObstacle[] = [];
+    if (e.busWorldService?.ready) {
+      for (const bus of e.busWorldService.frames)
+        obstacles.push({
+          x: bus.x,
+          z: bus.z,
+          yaw: bus.yaw,
+          halfWidth: 1.4,
+          halfLength: 6.2,
+        });
+    }
+    const user = streetUser(e);
+    if (user) obstacles.push(user);
+    traffic.flow.update(time, obstacles, (index) =>
+      traffic.vehicleAssets.isTaken(index),
+    );
+  }
   const loaded = traffic.vehicleAssets.update(
     time,
     e.camera.position,
@@ -886,6 +916,7 @@ export function updateTraffic(e: CityEngine, traffic: Traffic, time: number) {
     (model, matrix) => traffic.nightLights.addVehicle(model, matrix),
     undefined,
     true,
+    traffic.flow?.phase,
   );
   traffic.mesh.visible = traffic.cabins.visible = !loaded;
   if (loaded) {
@@ -893,7 +924,13 @@ export function updateTraffic(e: CityEngine, traffic: Traffic, time: number) {
     return;
   }
   traffic.routes.forEach((r, i) => {
-    const t = (r.phase + (time * r.speed) / r.length) % 1,
+    if (traffic.vehicleAssets.isTaken(i)) {
+      dummy.matrix.makeScale(0, 0, 0);
+      traffic.mesh.setMatrixAt(i, dummy.matrix);
+      traffic.cabins.setMatrixAt(i, dummy.matrix);
+      return;
+    }
+    const t = r.phase,
       x = THREE.MathUtils.lerp(r.a[0], r.b[0], t),
       z = THREE.MathUtils.lerp(r.a[1], r.b[1], t);
     dummy.position.set(

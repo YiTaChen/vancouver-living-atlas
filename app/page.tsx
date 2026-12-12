@@ -84,7 +84,9 @@ import type { DiscoveryRoute } from '@/lib/city/discovery-routes';
 import { placeDiscoveryStart } from '@/lib/city/discovery-runtime';
 import { placeLightLabStart } from '@/lib/city/light-lab-runtime';
 import { SkyControls } from '@/components/sky-controls';
-import type { AtmosphereMode } from '@/lib/city/atmosphere';
+import { winterText } from '@/lib/i18n/winter';
+import { WeatherControl } from '@/components/weather-control';
+import { PursuitHUD } from '@/components/pursuit-hud';
 import {
   DEFAULT_SKY,
   normalizeSky,
@@ -110,7 +112,6 @@ import {
 import {
   Select,
   SelectTrigger,
-  SelectValue,
   SelectContent,
   SelectItem,
 } from '@/components/ui/select';
@@ -286,6 +287,7 @@ function Home() {
     [locale],
   );
   const number = (value: number) => value.toLocaleString(locale);
+  const winter = winterText(locale);
   const language = LANGUAGES.find((item) => item.id === locale)!;
   const chooseLocale = (value: unknown) => {
     const next = resolveLocale(value);
@@ -309,6 +311,7 @@ function Home() {
   const cabinActiveChange = useCallback((active: boolean) => {
     engine.current?.setCabinDisplayActive(active);
   }, []);
+  const [activeCity, setActiveCity] = useState<CityEngine | null>(null);
   const [ready, setReady] = useState(false),
     [error, setError] = useState<ReturnType<
       typeof startupErrorMessageKey
@@ -317,7 +320,7 @@ function Home() {
     [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS),
     [panel, setPanel] = useState<'layers' | 'time' | null>(null),
     [skySettings, setSkySettings] = useState<SkySettings>({ ...DEFAULT_SKY }),
-    [atmosphere, setAtmosphere] = useState<AtmosphereMode>('clear'),
+    [holiday, setHoliday] = useState(true),
     [hideTime, setHideTime] = useState(false),
     [about, setAbout] = useState(false),
     [tour, setTour] = useState(false),
@@ -466,6 +469,7 @@ function Home() {
             },
             () => {
               if (stopped) return;
+              setActiveCity(engine.current);
               setReady(true);
               if (engine.current) setSettings({ ...engine.current.settings });
               engine.current?.setLocale(localeRef.current);
@@ -475,6 +479,7 @@ function Home() {
             },
             (message) => {
               if (stopped) return;
+              setActiveCity(null);
               setError(startupErrorMessageKey(message));
               setReady(false);
             },
@@ -1104,6 +1109,33 @@ function Home() {
       data-travel-mode={settings.mode}
       className={`atlas ${clean ? 'clean' : ''} ${settings.mode !== 'orbit' ? 'street-mode' : ''} ${placing || flight.placing || rocket.placing || rocketChoosing ? 'placement-mode' : ''} ${flight.placing ? 'flight-placement-mode' : ''} ${settings.mode === 'flight' ? 'flight-mode' : ''} ${settings.mode === 'tesla' ? 'tesla-mode' : ''} ${rocket.placing || rocketChoosing ? 'rocket-placement-mode' : ''} ${settings.mode === 'rocket' ? 'rocket-mode' : ''} ${touchUI ? 'touch-ui' : ''} ${hudHidden ? 'hud-hidden' : ''} ${collapsedPanels.tools ? 'tools-collapsed' : ''} ${collapsedPanels.map ? 'map-collapsed' : ''} ${mobilePanel ? `mobile-${mobilePanel}-open` : ''}`}
     >
+      {ready && activeCity && (
+        <PursuitHUD
+          city={activeCity}
+          locale={locale}
+          visible={
+            !clean &&
+            !hudHidden &&
+            !about &&
+            !panel &&
+            !mobilePanel &&
+            !discoveryModal &&
+            !placing &&
+            !flight.placing &&
+            !rocket.placing &&
+            !rocketChoosing &&
+            !skyTrainActive &&
+            !stats.busVisit?.aboard &&
+            (settings.mode === 'drive' ||
+              settings.mode === 'walk' ||
+              settings.mode === 'orbit')
+          }
+          onChoose={() => {
+            if (settings.mode !== 'drive' && !switchInScene('drive'))
+              beginPlacement('drive');
+          }}
+        />
+      )}
       {teslaPreparing && (
         <output className="tesla-preparing glass ui-chrome">
           <FlyingCarIcon size={19} /> {teslaText(locale, 'preparing')}
@@ -1273,6 +1305,7 @@ function Home() {
         locale={locale}
         visible={
           ready &&
+          !activeCity?.pursuit?.active &&
           !skyTrainActive &&
           !rocket.active &&
           !clean &&
@@ -1356,6 +1389,7 @@ function Home() {
         locale={locale}
         visible={
           ready &&
+          !activeCity?.pursuit?.active &&
           !clean &&
           !about &&
           !panel &&
@@ -1544,7 +1578,12 @@ function Home() {
                     {(['classic', 'roadster'] as const).map((model) => (
                       <button
                         key={model}
-                        aria-pressed={carModel === model}
+                        disabled={!!activeCity?.pursuit?.active}
+                        aria-pressed={
+                          !activeCity?.navigation?.streetVehicle &&
+                          (activeCity?.navigation?.carModel ?? carModel) ===
+                            model
+                        }
                         onClick={() => {
                           engine.current?.navigation?.setCarModel(model);
                           setCarModel(model);
@@ -1642,7 +1681,12 @@ function Home() {
                 {(['classic', 'roadster'] as const).map((model) => (
                   <button
                     key={model}
-                    aria-pressed={carModel === model}
+                    disabled={!!activeCity?.pursuit?.active}
+                    aria-pressed={
+                      !activeCity?.navigation?.streetVehicle &&
+                      (activeCity?.navigation?.carModel ?? carModel) ===
+                        model
+                    }
                     onClick={() => {
                       engine.current?.navigation?.setCarModel(model);
                       setCarModel(model);
@@ -2384,37 +2428,40 @@ function Home() {
             <br />
             {tr('timeDayLength', { minutes: number(1440 / clock.rate) })}
           </p>
-          <label className="clock-field-label" htmlFor="atmosphere-mode">
-            {tr('atmosphereTitle')}
+          <WeatherControl weather={activeCity?.weather} locale={locale} />
+          <label className="layer-row time-flow-switch">
+            <span>{winter.holiday}</span>
+            <Switch
+              checked={holiday}
+              onCheckedChange={(value) => {
+                setHoliday(value);
+                if (engine.current?.events)
+                  engine.current.events.holiday = value;
+              }}
+            />
           </label>
-          <Select
-            value={atmosphere}
-            onValueChange={(value) => {
-              if (value !== 'clear' && value !== 'overcast') return;
-              setAtmosphere(value);
-              engine.current?.setAtmosphere(value);
+          <button
+            type="button"
+            className="vla-bay"
+            disabled={
+              settings.mode !== 'orbit' || !!placing || !ready || skyTrainActive
+            }
+            onClick={() => {
+              const city = engine.current;
+              if (!city?.events || city.settings.mode !== 'orbit') return;
+              setTour(false);
+              setLocalOrbit(false);
+              setView('english');
+              change({ autoRotate: false });
+              changeClock({ hour: 22 });
+              city.events.watchBay();
+              setPanel(null);
+              setMobilePanel(null);
             }}
           >
-            <SelectTrigger
-              id="atmosphere-mode"
-              aria-label={tr('atmosphereTitle')}
-            >
-              <SelectValue>
-                {tr(
-                  atmosphere === 'clear'
-                    ? 'atmosphereClear'
-                    : 'atmosphereOvercast',
-                )}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="clear">{tr('atmosphereClear')}</SelectItem>
-              <SelectItem value="overcast">
-                {tr('atmosphereOvercast')}
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <p className="settings-note">{tr('atmosphereHint')}</p>
+            {winter.watch}
+          </button>
+          <p className="settings-note">{winter.bayHint}</p>
           <SkyControls
             value={skySettings}
             tr={tr}
@@ -2764,7 +2811,8 @@ function Home() {
             <div className="street-title">
               <span>
                 {settings.mode === 'drive'
-                  ? tr('streetDrive')
+                  ? (activeCity?.navigation?.streetVehicle?.profile.name ??
+                    tr('streetDrive'))
                   : settings.mode === 'boat'
                     ? tr('streetBoat')
                     : tr('streetWalk')}
@@ -2792,6 +2840,9 @@ function Home() {
               <MapPin size={16} />
               {tr('placementChange')}
             </button>
+            {settings.mode === 'walk' && settings.traffic && (
+              <p>{winter.takeHint}</p>
+            )}
             <div className="street-shortcuts">
               {(settings.mode === 'boat'
                 ? [

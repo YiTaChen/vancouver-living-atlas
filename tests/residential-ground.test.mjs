@@ -248,3 +248,47 @@ test('source selection is deterministic and capped at 500 plots with local batch
   assert.deepEqual(e.data.residentialGround.sourceIds, ids);
   dispose(e);
 });
+
+test('garden coverage keeps world-space edge contacts across negative grid cells', () => {
+  const windows = new ResidentialSpatialIndex([
+    { bounds: [-34, -4, -32, 4] },
+    { bounds: [63, 4, 66, 8] },
+  ]);
+  const mesh = surface(0, 0, 3, 3);
+  mesh.position.set(-32, 5, -1);
+  mesh.geometry.setIndex([0, 1, 2, 3, 4, 5]);
+  const triangles = residentialSurfaceTriangles(mesh);
+  assert.equal(triangles.length, 2);
+  assert.deepEqual(residentialSurfaceTriangles(mesh, windows), triangles);
+  mesh.position.x += 0.01;
+  assert.deepEqual(residentialSurfaceTriangles(mesh, windows), []);
+  for (const bounds of [
+    [-100, 0, 100, 1], // crosses a window without any corner inside
+    [-32, 4, -32, 4],
+    [-31.95, -10, 62.95, 10],
+    [64, 4, 65, 5],
+  ]) {
+    assert.equal(windows.intersects(bounds), windows.query(bounds).length > 0);
+  }
+  mesh.geometry.attributes.position.setY(0, NaN);
+  assert.throws(() => residentialSurfaceTriangles(mesh, windows), /Non-finite/);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('thin paths outside the facade footprint still block the outermost edge of a bed', () => {
+  const e = fixture();
+  for (const path of [
+    surface(-10, -6.055, 10, -6.045),
+    surface(-10, 6.045, 10, 6.055),
+    surface(-9.055, -8, -9.045, 8),
+    surface(9.045, -8, 9.055, 8),
+  ]) {
+    path.userData.walkSurface = true;
+    e.roads.add(path);
+  }
+  createResidentialGround(e);
+  assert.equal(e.data.residentialGround.candidates, 1);
+  assert.equal(e.data.residentialGround.plots, 0);
+  dispose(e);
+});
