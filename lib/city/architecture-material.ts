@@ -48,6 +48,11 @@ varying vec3 vArchitectureWorld;
 varying vec3 vArchitectureNormal;
 ${STREET_SHOWCASE_GLSL}
 float architectureHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+// Width and distance are fractions of a bay or storey. Analytic coverage
+// avoids growing fine metalwork to a full pixel as the camera moves away.
+float architectureLine(float d,float halfWidth,float footprint){
+  return clamp((halfWidth+footprint-abs(d))/(2.0*footprint),0.0,min(1.0,halfWidth/footprint));
+}
 float architectureNoise(vec2 p){
   vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
   return mix(mix(architectureHash(i),architectureHash(i+vec2(1,0)),f.x),
@@ -72,46 +77,143 @@ float architectureNoise(vec2 p){
       (vFacade.y-vBaseWindow.x)/max(.1,vBaseWindow.y-vBaseWindow.x)),0.0,1.0),lowerPane);
     vec3 wallNormal=normalize(vArchitectureNormal);
     vec3 toEye=normalize(cameraPosition-vArchitectureWorld);
-    vec3 alongWall=normalize(cross(vec3(0,1,0),wallNormal));
-    float facing=max(.24,abs(dot(toEye,wallNormal)));
-    vec2 shift=vec2(dot(toEye,alongWall),toEye.y)*(.17/facing);
-    vec2 room=clamp(paneUV-shift,0.0,1.0);
-    float roomSeed=architectureHash(cellId+vFacade.ww);
-    vec3 roomColor=mix(vec3(.054,.067,.065),vec3(.20,.158,.108),roomSeed*.72);
-    float sideWall=smoothstep(.02,.15,room.x)*(1.0-smoothstep(.83,.98,room.x));
-    float ceiling=smoothstep(.025,.22,1.0-room.y);
-    roomColor*=mix(.58,1.0,sideWall)*mix(.45,1.0,ceiling);
-    float floorMask=1.0-smoothstep(.15,.28,room.y);
-    roomColor=mix(roomColor,vec3(.20,.164,.118)*(0.8+roomSeed*.3),floorMask*.45);
-    float curtain=step(.71,roomSeed)*(1.0-smoothstep(.2,.38,room.x));
-    roomColor=mix(roomColor,vec3(.32,.31,.26),curtain*.7);
-    float furnishing=(1.0-smoothstep(.13,.16,abs(room.x-(.30+roomSeed*.35))))
-      *(1.0-smoothstep(.30,.35,room.y))*step(.11,room.y);
-    roomColor*=1.0-furnishing*.42;
+    vec3 alongWall=cross(wallNormal,vec3(0,1,0));
+    float facing=max(.22,abs(dot(toEye,wallNormal)));
     float fresnel=pow(1.0-min(1.0,facing),3.0);
-    // Sky radiance belongs to reflection, not a dark diffuse pigment that is
-    // illuminated a second time. It still follows the actual sky at night.
-    vec3 skyTint=mix(uAtlasSkyHorizon,uAtlasSkyZenith,smoothstep(.04,.95,paneUV.y));
-    vec3 enrichedGlass=roomColor;
-    architectureGlassReflection=skyTint*(.18+fresnel*.34);
-    enrichedGlass*=.85+roomSeed*.28;
-    float reveal=smoothstep(.0,.075,paneUV.x)*smoothstep(.0,.065,1.0-paneUV.y);
-    enrichedGlass*=mix(.48,1.0,reveal);
-    architectureGlassReflection*=mix(.8,1.0,reveal);
-    float divider=1.0-smoothstep(.009,.018+max(.002,fwidth(paneUV.x)),abs(paneUV.x-.5));
-    enrichedGlass=mix(enrichedGlass,vec3(.09,.12,.12),divider*step(1.5,float(facadeStyle))*.45);
-    architectureGlassReflection*=1.0-divider*step(1.5,float(facadeStyle))*.45;
-    // Large scale weathering, masonry variation and concrete joints. Noise is
-    // deliberately low contrast; material scale remains in metres, not pixels.
-    float weather=architectureNoise(vFacade.xy*vec2(.23,.11)+vFacade.ww);
-    vec3 enrichedWall=wall*(.89+weather*.17);
-    float footStain=(1.0-smoothstep(vLayout.w+.1,vLayout.w+2.4,vFacade.y));
-    enrichedWall*=1.0-footStain*.12;
-    if(facadeStyle>1 && facadeStyle<5){
-      vec2 panel=fract(vFacade.xy/vec2(1.7,pattern.x));
-      vec2 seamAA=max(fwidth(vFacade.xy/vec2(1.7,pattern.x)),vec2(.002));
-      float panelSeam=1.0-smoothstep(.0,.009+seamAA.x,min(panel.x,1.0-panel.x));
-      enrichedWall*=1.0-panelSeam*.13;
+    bool curtainWall=facadeStyle==4;
+    bool modern=facadeStyle>=2 && facadeStyle<=4;
+    float detail=1.0-smoothstep(.045,.21,max(aa.x,aa.y));
+    vec2 paneAA=aa/max(vec2(.25),bounds.yw-bounds.xz);
+
+    // The reflected vault spans the entire wall. Intersect the reflected ray
+    // with an imaginary opposite frontage 38 m away. A soft, irregular skyline
+    // provides parallax without a cubemap pass or a hard daytime mirror.
+    vec3 ray=reflect(-toEye,wallNormal);
+    vec3 skyTint=mix(uAtlasSkyHorizon,uAtlasSkyZenith,smoothstep(.015,.70,ray.y));
+    vec2 opposite=vec2(vFacade.x,vFacade.y)+vec2(dot(ray,alongWall),ray.y)*(38.0/facing);
+    float block=opposite.x/(18.0+mod(buildingSeed,14.0))+mod(buildingSeed,13.0);
+    float blockSeed=architectureHash(vec2(floor(block),buildingSeed));
+    float skyline=10.0+blockSeed*(modern?48.0:24.0);
+    float softEdge=smoothstep(.0,.055+blockSeed*.12,min(fract(block),1.0-fract(block)));
+    float silhouette=(1.0-smoothstep(skyline-4.0,skyline+4.0,opposite.y))*softEdge;
+    float skylineDetail=1.0-smoothstep(.025,.30,fwidth(block));
+    float streetBounce=1.0-smoothstep(-12.0,9.0,opposite.y);
+    float occlusion=mix(.25*(1.0-smoothstep(8.0,58.0,opposite.y)),
+      silhouette*(.32+.24*blockSeed),skylineDetail);
+    vec3 reflectedSky=skyTint*(1.0-max(occlusion,streetBounce*.46));
+    reflectedSky*=mix(glazingTint,vec3(1.0),fresnel*.75);
+    // Adjacent faces see different sections of the vault. Shade the lower
+    // floors of towers where nearby blocks screen most of the sky.
+    float upperFloor=smoothstep(3.0,max(30.0,vTop*.82),vFacade.y);
+    float aspect=.5+.5*dot(wallNormal.xz,vec2(.88,-.475));
+    float paneCoating=mix(.63,1.09,mod(buildingSeed,17.0)/16.0);
+    float openSky=mix(.53,1.0,upperFloor)*mix(.70,1.17,aspect);
+    reflectedSky*=mix(paneCoating*openSky,1.0,.58*uNight);
+    // Slight differences in pane alignment break up broad reflections.
+    // A storey shares a coating batch, independent of room occupancy.
+    float coating=architectureHash(vec2(buildingSeed,cellId.y));
+    float lean=architectureHash(vec2(buildingSeed,cellId.x));
+    reflectedSky*=1.0+bayDetail*(.21*(coating-.5)+.20*(lean-.5));
+    if(modern && (vFacade.z-float(facadeStyle))<.1){
+      float finish=mod(buildingSeed,11.0);
+      vec3 tint=finish<3.0 ? vec3(.78,1.14,1.01) : finish<5.0 ?
+        vec3(1.21,1.0,.80) : vec3(.91,1.0,1.10);
+      reflectedSky*=mix(tint,vec3(1.0),uNight*.74);
+    }
+    // A larger share of the dusk vault remains visible on unlit panes.
+    architectureGlassReflection=reflectedSky*((curtainWall?.36:.255)+.35*fresnel+.44*uNight)
+      *(1.0+(variation-.5)*.12*bayDetail);
+
+    // Each pane can reveal a room, a lowered shade or a curtain. Use separate
+    // stable values for furnishing, shade height and occupancy so lit rooms
+    // do not all have the same decor. Parallax remains behind the metalwork.
+    float decor=fract(variation*17.0+.37);
+    float shadeHeight=fract(variation*43.0+.23);
+    vec2 shift=vec2(dot(toEye,alongWall),toEye.y)*(.20/facing);
+    vec2 room=clamp(paneUV-shift,0.0,1.0);
+    float sideWall=smoothstep(.0,.12,min(room.x,1.0-room.x));
+    float ceiling=smoothstep(.78,.96,room.y);
+    float floorMask=1.0-smoothstep(.08,.25,room.y);
+    float furniture=(1.0-smoothstep(.09,.14,abs(room.x-(.18+decor*.62))))
+      *(1.0-smoothstep(.21,.26,room.y-shadeHeight*.13))*smoothstep(.05,.10,room.y)
+      *step(.32,shadeHeight);
+    vec3 roomColor=mix(vec3(.066,.092,.102),vec3(.18,.157,.125),decor);
+    roomColor*=mix(.63,1.0,sideWall)*(1.0-.37*furniture);
+    roomColor=mix(roomColor,vec3(.21,.205,.18),ceiling*.65);
+    roomColor=mix(roomColor,vec3(.19,.154,.123),floorMask*.56);
+    float shade=step(.54,decor)*smoothstep(-paneAA.y,paneAA.y,
+      paneUV.y-(.17+.76*shadeHeight)-shift.y*.08);
+    float curtain=step(decor,.25)*(1.0-smoothstep(.06,.14+.22*shadeHeight,
+      min(room.x,1.0-room.x)));
+    float fabric=max(shade,curtain);
+    roomColor=mix(roomColor,vec3(.32,.31,.27),fabric*.8);
+    float slats=architectureLine(fract(paneUV.y*21.0)-.5,.12,paneAA.y*21.0);
+    float blindShadow=shade*slats*(1.0-smoothstep(.009,.023,paneAA.y));
+    roomColor*=1.0-.30*blindShadow;
+    vec3 enrichedGlass=mix(vec3(.135,.152,.157),roomColor,bayDetail)*glazingTint;
+
+    // Slim gasket, shadowed head and brighter sill. Subdivide wide modern
+    // bays; leave the small domestic panes free of commercial transoms.
+    vec2 edge=min(paneUV,1.0-paneUV);
+    float reveal=detail*(1.0-smoothstep(.0,.105,min(edge.x,1.0-paneUV.y)));
+    float divider=architectureLine(paneUV.x-.5,curtainWall?.012:.018,paneAA.x);
+    float transom=architectureLine(paneUV.y-.78,.012,paneAA.y);
+    float gasket=max(architectureLine(edge.x,.021,paneAA.x),
+      architectureLine(edge.y,.022,paneAA.y));
+    float frame=detail*max(gasket,max(divider*(modern?1.0:lowerPane),
+      transom*((curtainWall || facadeStyle==0)?1.0:lowerPane)));
+    float bevel=architectureLine(paneUV.x-.49,.005,paneAA.x)
+      +architectureLine(edge.y-.015,.005,paneAA.y);
+    vec3 aluminium=vec3(.11,.135,.15)+min(1.0,bevel)*vec3(.28,.30,.31);
+    enrichedGlass=mix(enrichedGlass*(1.0-.39*reveal),aluminium,frame);
+    architectureGlassReflection*=(1.0-.8*frame)*(1.0-.43*reveal);
+
+    // The street lighting pass can still dim occupied rooms late at night.
+    // At subpixel scale retain their average energy, not isolated bright dots.
+    float occupied=step(.66,variation);
+    float lightLevel=(.21+.38*shadeHeight)*(1.0-.41*fabric-.38*furniture-.14*blindShadow)
+      *mix(.57,1.0,sideWall)*(1.0-.38*floorMask)*(1.0-.50*reveal)*(1.0-frame);
+    lightLevel*=.74+.35*smoothstep(.12,.75,room.y)-.32*ceiling;
+    facadeLamp=mix(vec3(1.0,.54,.24),vec3(.86,.89,.83),
+      mix(.28,decor*(curtainWall?.94:.56),bayDetail));
+    facadeLit=facadePane*uNight*mix(.10,occupied*lightLevel,bayDetail);
+
+    // Preserve the material atlas. Give slab edges continuous shadow lines,
+    // narrow sill highlights and a building-specific cadence of deeper piers.
+    float weather=architectureNoise(vFacade.xy*vec2(.23,.11)+buildingSeed);
+    vec3 enrichedWall=wall*(.90+weather*.20);
+    enrichedWall*=mix(.84,1.04,upperFloor);
+    // Fine precast panel breaks and drip marks interrupt blank jambs.
+    if (facadeStyle >= 1 && facadeStyle <= 4) {
+      float jointX=architectureLine(min(grid.x,1.0-grid.x),.004,aa.x);
+      float jointY=architectureLine(min(grid.y,1.0-grid.y),.004,aa.y);
+      float castTint=architectureHash(vec2(cellId.x+buildingSeed,cellId.y));
+      enrichedWall*=(1.0-.33*max(jointX,jointY))*(1.0+(castTint-.5)*.105*bayDetail);
+    }
+    float footStain=1.0-smoothstep(vLayout.w+.1,vLayout.w+2.4,vFacade.y);
+    enrichedWall*=1.0-footStain*.09;
+    float slab=step(pattern.y,vFacade.y)*bayDetail;
+    float joint=architectureLine(min(grid.y,1.0-grid.y),.018,aa.y);
+    enrichedWall*=1.0-joint*slab*(modern?.27:.085);
+    if(modern){
+      float pierPitch=2.0+mod(buildingSeed,3.0);
+      float pierDistance=abs(mod(cell.x+.5*pierPitch,pierPitch)-.5*pierPitch);
+      float pier=architectureLine(pierDistance,curtainWall?.05:.092,aa.x)*bayDetail;
+      float spandrel=smoothstep(bounds.w-aa.y,bounds.w+aa.y,grid.y)
+        +1.0-smoothstep(bounds.z-aa.y,bounds.z+aa.y,grid.y);
+      float soffit=smoothstep(.89,1.0,grid.y);
+      float sill=architectureLine(grid.y-bounds.z+.035,.025,aa.y);
+      enrichedWall*=1.0+slab*(sill*.21-soffit*.24);
+      if(curtainWall){
+        // Opaque insulated glass below each row reflects the same skyline
+        // more faintly, softening the concrete grid around taller towers.
+        float panel=slab*min(1.0,spandrel)*(1.0-pier);
+        enrichedWall=mix(enrichedWall,enrichedWall*vec3(.55,.68,.73)
+          +reflectedSky*.085,panel*.83);
+      }
+      enrichedWall*=1.0+pier*.15;
+      float seam=architectureLine(grid.x-.5,.006,aa.x);
+      enrichedWall*=1.0-seam*.18*detail;
     }
     if(facadeStyle==5){
       // The Blender-authored cedar tile already contains the lap courses.
@@ -137,7 +239,7 @@ float architectureNoise(vec2 p){
       vec2 door=vec2(abs(vFacade.x-vBaseWindow.x),vFacade.y+vBaseWindow.y+1.0);
       vec2 doorAA=max(fwidth(vFacade.xy),vec2(.006));
       float panel=(1.0-smoothstep(.43-doorAA.x,.43+doorAA.x,door.x))*smoothstep(-doorAA.y,doorAA.y,door.y)*(1.0-smoothstep(2.15-doorAA.y,2.15+doorAA.y,door.y));
-      vec3 paint=mix(vec3(.10,.15,.14),vec3(.23,.19,.145),mod(vFacade.w,3.0)/2.0);
+      vec3 paint=mix(vec3(.10,.15,.14),vec3(.23,.19,.145),mod(buildingSeed,3.0)/2.0);
       float recess=smoothstep(.02,.06,door.x)*smoothstep(.03,.10,door.y)*(1.0-smoothstep(2.05,2.13,door.y));
       diffuseColor.rgb=mix(diffuseColor.rgb,paint*mix(.7,1.0,recess),panel);
       facadePane*=1.0-panel; facadeLit*=1.0-panel;
@@ -149,7 +251,7 @@ float architectureNoise(vec2 p){
   const roof = `
     if(vFacade.x<0.0){
       vec2 roofUv=cityMetres;
-      float roofSeed=architectureHash(vec2(vFacade.w,18.0));
+      float roofSeed=architectureHash(vec2(floor(vFacade.w+.5),18.0));
       float roofWeather=architectureNoise(roofUv*.13);
       vec3 roofColor=cityFinish.color;
       if(vFacade.y>= -1.5){

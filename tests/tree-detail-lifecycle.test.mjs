@@ -693,3 +693,75 @@ test('active candidate disposal releases dormant baseline leaf/depth while scene
     counts.trunk > 0 && counts.candidateLeaf > 0 && counts.candidateDepth > 0,
   );
 });
+
+test('tufts use a full leaf mask inside the correct species cell and keep the original sprays', async () => {
+  const { projectTuftLeaves } = await import(cityModule('detailed-trees'));
+  const { createTreeGeometry } = await import(
+    cityModule('assets/tree-geometry')
+  );
+  for (const tier of ['medium', 'ultra'])
+    for (const conifer of [true, false])
+      for (let variant = 0; variant < 3; variant++) {
+        const { trunk, foliage } = createTreeGeometry(conifer, variant, tier);
+        const { uv, aSolid } = foliage.attributes;
+        const old = uv.clone();
+        projectTuftLeaves(foliage);
+        let count = 0;
+        for (let i = 0; i < aSolid.count; i += 3) {
+          for (let j = i; j < i + 3; j++) {
+            if (!aSolid.getX(i)) {
+              assert.equal(uv.getX(j), old.getX(j));
+              assert.equal(uv.getY(j), old.getY(j));
+            } else {
+              assert.equal(
+                Math.floor(uv.getX(j) * 2),
+                Math.floor(old.getX(j) * 2),
+              );
+              assert.equal(
+                Math.floor(uv.getY(j) * 2),
+                Math.floor(old.getY(j) * 2),
+              );
+            }
+          }
+          if (!aSolid.getX(i)) continue;
+          const x = (j) => uv.getX(i + j) - uv.getX(i),
+            y = (j) => uv.getY(i + j) - uv.getY(i);
+          assert.ok(
+            Math.abs(x(1) * y(2) - x(2) * y(1)) > 0.001,
+            'no one-texel solid diamonds',
+          );
+          count++;
+        }
+        assert.ok(count > 0);
+        foliage.dispose();
+        trunk.dispose();
+      }
+});
+test('High color and shadow passes both cut out the core, with live winter and rain uniforms', () => {
+  const { d, e } = setup();
+  e.uniforms = { night: { value: 0 } };
+  d.update();
+  settle('leaf');
+  settle('bark');
+  d.update();
+  const mesh = d.pools[0].foliage;
+  const shaders = [mesh.material, mesh.customDepthMaterial].map((m, i) => {
+    const shader = {
+      ...(i ? THREE.ShaderLib.depth : THREE.ShaderLib.standard),
+      uniforms: {},
+    };
+    m.onBeforeCompile(shader);
+    assert.ok(shader.fragmentShader.includes('diffuseColor.a *= coverage;'));
+    assert.doesNotMatch(shader.fragmentShader, /vSolid/);
+    return shader;
+  });
+  const { uniforms } = shaders[0];
+  assert.equal(uniforms.uLeafSnow.value, 0);
+  e.weather = { snowCover: 1, wetness: 0 };
+  assert.equal(uniforms.uLeafSnow.value, 1);
+  e.weather = { snowCover: 0.05, wetness: 0.83 };
+  assert.equal(uniforms.uLeafSnow.value, 0.05);
+  assert.equal(uniforms.uLeafWet.value, 0.83);
+  assert.equal(uniforms.uLeafNight, e.uniforms.night);
+  d.dispose();
+});

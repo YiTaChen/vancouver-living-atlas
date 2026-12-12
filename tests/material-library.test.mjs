@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
@@ -17,22 +17,20 @@ const { createBuildingBodies } = await import(cityModule('building-bodies'));
 const { unproject } = await import(cityModule('geo'));
 
 function withLoader(run) {
-  const old = THREE.TextureLoader.prototype.load;
   const pending = [];
-  THREE.TextureLoader.prototype.load = function (
-    url,
-    onLoad,
-    _progress,
-    onError,
-  ) {
-    const texture = new THREE.Texture();
-    pending.push({ url, onLoad, onError, texture });
-    return texture;
-  };
+  const load = mock.method(
+    THREE.TextureLoader.prototype,
+    'load',
+    (url, onLoad, _progress, onError) => {
+      const texture = new THREE.Texture();
+      pending.push({ url, onLoad, onError, texture });
+      return texture;
+    },
+  );
   try {
     return run(pending);
   } finally {
-    THREE.TextureLoader.prototype.load = old;
+    load.mock.restore();
   }
 }
 
@@ -270,7 +268,11 @@ test('building PBR keeps source walls, pane attributes and pitched roof envelope
       extraTextures: new Set(),
       elevation: () => 10.4,
       buildings: new THREE.Group(),
-      uniforms: { night: { value: 0 } },
+      uniforms: {
+        night: { value: 0 },
+        skyHorizon: { value: new THREE.Color(0xbad5e2) },
+        skyZenith: { value: new THREE.Color(0x6596bf) },
+      },
       stats: {},
       renderer: { shadowMap: { needsUpdate: false } },
       geometry(position, normal, color, uv) {
@@ -317,7 +319,25 @@ test('building PBR keeps source walls, pane attributes and pitched roof envelope
       shader.fragmentShader,
       /citySurfaceNormal\(cityFinish,-vViewPosition,normal,.72\*\(1.0-facadePane\)\)/,
     );
-    assert.match(shader.fragmentShader, /skyTint=mix\(uAtlasSkyHorizon/);
+    // Weather updates must reach the already-compiled shared mesh. Sky
+    // elevation follows the reflected view, never the local height of a pane.
+    assert.equal(shader.uniforms.uAtlasSkyHorizon, host.uniforms.skyHorizon);
+    assert.equal(shader.uniforms.uAtlasSkyZenith, host.uniforms.skyZenith);
+    assert.equal(shader.uniforms.uNight, host.uniforms.night);
+    assert.match(shader.fragmentShader, /ray=reflect\(-toEye,wallNormal\)/);
+    assert.match(
+      shader.fragmentShader,
+      /skyTint=mix\(uAtlasSkyHorizon,uAtlasSkyZenith,[^;]*ray\.y/,
+    );
+    assert.match(
+      shader.fragmentShader,
+      /mix\(valid\*glazedArea,facadePane,bayDetail\)/,
+    );
+    assert.match(shader.fragmentShader, /facadeLit=facadePane\*uNight/);
+    assert.match(
+      shader.fragmentShader,
+      /totalEmissiveRadiance\+=facadeLamp\*facadeLit/,
+    );
     assert.match(
       shader.fragmentShader,
       /roughnessFactor=mix\(cityFinish.roughness,pattern.w,facadePane\)/,

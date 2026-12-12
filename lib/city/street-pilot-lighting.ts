@@ -28,13 +28,13 @@ export const STREET_PILOT_BASELINE_LIGHTING: StreetPilotLightingMultipliers =
  * sky reflection. It does not change the sky texture, fog, shadows or passes. */
 export const STREET_PILOT_LIGHTING_TARGETS = Object.freeze({
   dayClear: Object.freeze({
-    ambientIntensity: 0.62,
+    ambientIntensity: 0.79,
     sunIntensity: 1.14,
     environmentIntensity: 2.2,
     exposure: 0.98,
   }),
   dayOvercast: Object.freeze({
-    ambientIntensity: 0.75,
+    ambientIntensity: 0.90,
     sunIntensity: 1.1,
     environmentIntensity: 2,
     exposure: 0.98,

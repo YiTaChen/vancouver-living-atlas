@@ -102,7 +102,11 @@ export class CityWeather {
     );
     if (!force && next === this.active) return;
     this.active = next;
-    this.city.setAtmosphere(next === 'clear' ? 'clear' : 'overcast', true);
+    this.city.setAtmosphere(
+      next === 'clear' ? 'clear' : 'overcast',
+      true,
+      next,
+    );
     this.publish();
   }
   private sheltered() {
@@ -154,8 +158,13 @@ export class CityWeather {
           ? 0.11 + 0.89 * mountainView
           : 0.08 + 0.92 * mountainView;
       const overhead = Math.min(1, 5000 / Math.max(1, p.y));
+      // The marine layer stays near the water. A constant street density
+      // would obscure the entire peninsula in the arrival view from 6 km.
+      const aerial = THREE.MathUtils.smoothstep(p.y, 550, 4800);
+      const thinAir = Math.min(this.baseFog, 0.000048);
       this.lastFog = fog.density =
-        this.baseFog + this.state.haze * height * overhead;
+        THREE.MathUtils.lerp(this.baseFog, thinAir, aerial) +
+        this.state.haze * height * overhead;
     }
     this.surfaces.update(this.state);
     this.precipitation.update(

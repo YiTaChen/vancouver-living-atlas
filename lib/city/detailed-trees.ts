@@ -31,6 +31,39 @@ export function registerTree(
   (t.slots ||= []).push({ mesh, index, matrix: matrix.clone() });
 }
 
+/** The internal tufts use a single anchor texel per species. Project their
+ * radial normals onto the dominant face plane once at pool creation so the
+ * same cut-out atlas can form leafy edges on both sides of every tuft.
+ * Existing sprays and the QA variant's aSolid metadata stay intact. */
+export function projectTuftLeaves(foliage: THREE.BufferGeometry) {
+  const { aSolid, normal, uv } = foliage.attributes;
+  if (!aSolid) return;
+  const a = new THREE.Vector3(),
+    b = new THREE.Vector3(),
+    c = new THREE.Vector3();
+  for (let i = 0; i < aSolid.count; i += 3) {
+    if (aSolid.getX(i) < 0.5) continue;
+    a.fromBufferAttribute(normal, i);
+    b.fromBufferAttribute(normal, i + 1).sub(a);
+    c.fromBufferAttribute(normal, i + 2).sub(a);
+    const face = b.cross(c);
+    const x = Math.abs(face.x),
+      y = Math.abs(face.y),
+      z = Math.abs(face.z);
+    const axis = x > y && x > z ? 0 : y > z ? 1 : 2;
+    const u = Math.floor(uv.getX(i) * 2) * 0.5 + 0.25;
+    const v = Math.floor(uv.getY(i) * 2) * 0.5 + 0.25;
+    for (let j = i; j < i + 3; j++) {
+      a.fromBufferAttribute(normal, j);
+      uv.setXY(
+        j,
+        u + (axis === 0 ? a.z : a.x) * 0.235,
+        v + (axis === 1 ? a.z : a.y) * 0.235,
+      );
+    }
+  }
+}
+
 /** A bounded near-camera pool; distant instances keep their inexpensive geometry. */
 export class DetailedTrees {
   group = new THREE.Group();
@@ -135,13 +168,6 @@ export class DetailedTrees {
     const mask = (
       shader: Parameters<THREE.MeshStandardMaterial['onBeforeCompile']>[0],
     ) => {
-      shader.vertexShader =
-        'attribute float aSolid; varying float vSolid;\n' + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSolid=aSolid;',
-      );
-      shader.fragmentShader = 'varying float vSolid;\n' + shader.fragmentShader;
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -149,14 +175,44 @@ export class DetailedTrees {
  vec3 leafRGB = sampledDiffuseColor.rgb;
  float matte = min(leafRGB.r,min(leafRGB.g,leafRGB.b));
  float coverage = 1.0-matte;
- vec3 unmatte = max(vec3(0.),leafRGB-vec3(matte))/max(coverage,.001);
- diffuseColor.rgb *= mix(unmatte/max(leafRGB,vec3(.001)),vec3(1.),vSolid);
- diffuseColor.a *= mix(coverage,1.,vSolid);
+ vec3 unmatte = max(vec3(0.),leafRGB-vec3(matte*0.85))/max(coverage,.001);
+ diffuseColor.rgb *= unmatte/max(leafRGB,vec3(.001));
+ diffuseColor.a *= coverage;
 #endif`,
       );
     };
-    leafMat.onBeforeCompile = mask;
-    leafMat.customProgramCacheKey = () => 'atlas-neutral-matte-leaf-v2';
+    const city = this.e;
+    leafMat.onBeforeCompile = (shader) => {
+      mask(shader);
+      shader.uniforms.uLeafSnow = {
+        get value() {
+          return city.weather?.snowCover ?? 0;
+        },
+      };
+      shader.uniforms.uLeafWet = {
+        get value() {
+          return city.weather?.wetness ?? 0;
+        },
+      };
+      shader.uniforms.uLeafNight = city.uniforms.night;
+      shader.fragmentShader =
+        'uniform float uLeafSnow, uLeafWet, uLeafNight;\n' +
+        shader.fragmentShader.replace(
+          '#include <lights_physical_fragment>',
+          `
+          // Keep shaded leaves legible through skylight and transmission.
+          float leafTone = smoothstep(0.02,0.36,diffuseColor.g);
+          vec3 leafTint = mix(vec3(0.072,0.135,0.050),vec3(0.23,0.33,0.13),leafTone);
+          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(1.25,1.03,1.30),leafTint,0.44);
+          float leafUp = inverseTransformDirection(normal,viewMatrix).y;
+          float leafFrost = uLeafSnow * smoothstep(-0.22,0.92,leafUp+0.62*leafTone);
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.68,0.76,0.83),leafFrost*0.73);
+          roughnessFactor = mix(0.92,0.5,uLeafWet*(1.0-leafFrost));
+          totalEmissiveRadiance += diffuseColor.rgb * (0.15-0.12*uLeafNight);
+          #include <lights_physical_fragment>`,
+        );
+    };
+    leafMat.customProgramCacheKey = () => 'atlas-weather-leaf-v3';
     const depth = new THREE.MeshDepthMaterial({
       map: atlas,
       alphaTest: 0.4,
@@ -164,7 +220,7 @@ export class DetailedTrees {
       depthPacking: THREE.RGBADepthPacking,
     });
     depth.onBeforeCompile = mask;
-    depth.customProgramCacheKey = () => 'atlas-neutral-matte-depth-v2';
+    depth.customProgramCacheKey = () => 'atlas-porous-leaf-depth-v3';
     this.materials = { trunk: trunkMat, leaf: leafMat, depth };
   }
   /** Explicit QA opt-in. A failed or superseded load keeps the baseline; changing
@@ -249,6 +305,7 @@ export class DetailedTrees {
       local % 3,
       detail ? 'ultra' : 'medium',
     );
+    projectTuftLeaves(geometry.foliage);
     const trunk = new THREE.InstancedMesh(
       geometry.trunk,
       this.materials.trunk,

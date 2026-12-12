@@ -236,3 +236,23 @@ test('wipers remain attached to the chosen cockpit and the physical Roadster gla
   assert.equal(city.navigation.roadster.group.children.length, 0);
   weather.dispose();
 });
+
+test('snow haze thins at flight altitude and returns to its original street density on descent', () => {
+  const { city, weather } = fixture();
+  weather.setMode('snow');
+  const fog = city.scene.fog;
+  fog.density = 0.000129;
+  weather.update(50);
+  const street = fog.density;
+  city.camera.position.y = 6400;
+  weather.update(100);
+  const flight = fog.density;
+  assert(flight < 0.000055 && flight < street * 0.4);
+  weather.update(150);
+  assert.equal(fog.density, flight);
+  city.camera.position.y = 10;
+  weather.update(200);
+  assert.equal(fog.density, street);
+  weather.dispose();
+  assert.equal(fog.density, 0.000129);
+});

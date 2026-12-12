@@ -390,6 +390,7 @@ export function createBuildingBodies(e: CityEngine) {
       if(${SKYTRAIN_GUIDEWAY_CONDITION_GLSL}) discard;
       float facadePane=0.0, facadeLit=0.0, facadeNormal=0.0;
       vec3 architectureGlassReflection=vec3(0.0);
+      vec3 facadeLamp=vec3(0.0);
       int facadeStyle=int(clamp(floor(vFacade.z+.5),0.0,${facadeTemplates.length - 1}.0));
       vec4 pattern=uPattern[facadeStyle], bounds=uPaneBounds[facadeStyle];
       // Original metre-scale PBR surfaces share one atlas with street details.
@@ -414,31 +415,30 @@ export function createBuildingBodies(e: CityEngine) {
         float lowerPane=(smoothstep(.08-aa.x,.08+aa.x,grid.x)-smoothstep(.92-aa.x,.92+aa.x,grid.x))
           *(smoothstep(vBaseWindow.x-groundAA,vBaseWindow.x+groundAA,vFacade.y)-smoothstep(vBaseWindow.y-groundAA,vBaseWindow.y+groundAA,vFacade.y))
           *step(.1,vBaseWindow.y-vBaseWindow.x)*step(0.0,cellId.x)*step(cellId.x,vLayout.z-1.0);
-        facadePane=max(facadePane,lowerPane);
+        // Blend towards the actual glazed area as bays approach a pixel.
+        // Take derivatives before fract() so each edge has the same footprint.
+        float bayDetail=1.0-smoothstep(.14,.64,max(aa.x,aa.y));
+        float glazedArea=(bounds.y-bounds.x)*(bounds.w-bounds.z);
+        facadePane=max(mix(valid*glazedArea,facadePane,bayDetail),lowerPane);
         if(facadeStyle==5 && vBaseWindow.y<-.5){
           float entryBay=floor((vBaseWindow.x-vLayout.y)/vLayout.x);
           facadePane*=1.0-step(abs(cellId.x-entryBay),.1)*step(abs(cellId.y),.1);
         }
-        float variation=fract(sin(dot(cellId+vFacade.w,vec2(127.1,311.7)))*43758.5453);
+        // Interpolating even a constant large integer can introduce small
+        // rounding errors. Quantize before hashing to avoid flickering rooms.
+        float buildingSeed=floor(vFacade.w+.5);
+        vec2 orientation=floor(vArchitectureNormal.xz*11.0+.5);
+        float variation=architectureHash(cellId+buildingSeed+orientation);
         // The representative building palette owns both hue and reflectance.
         // Authored maps provide variation around their catalogue mean, so the
         // finish is applied once instead of replacing every wall's brightness.
         vec3 wall=diffuseColor.rgb*cityFinish.color/max(uCityAverageColor[int(citySlot)],vec3(.025));
-        wall*=mix(.94,1.06,mod(vFacade.w,29.0)/28.0);
-        float band=(1.0-smoothstep(.025,.055,grid.y))*step(pattern.y,vFacade.y);
-        wall*=1.0-band*(facadeStyle==4?.13:.055);
-        vec3 glass=mix(vec3(.075,.14,.165),vec3(.19,.29,.32),smoothstep(.1,.9,grid.y));
-        // The fractional tag selects only the mapped Coal Harbour facades.
-        // Keep the shared atlas, illumination, reflections and night windows.
-        if(fract(vFacade.z)>.1){
-          glass=diffuseColor.rgb*mix(vec3(.47,.55,.61),vec3(.92,.98,1.04),smoothstep(.1,.9,grid.y));
-        }
-        glass*=mix(.9,1.12,variation);
-        float blind=step(.79,variation)*(1.0-smoothstep(.34,.7,grid.y));
-        glass=mix(glass,vec3(.35,.345,.30),blind*.45);
-        diffuseColor.rgb=mix(wall,glass,facadePane);
-        diffuseColor.rgb*=mix(.88,1.0,smoothstep(0.0,12.0,vFacade.y));
-        facadeLit=facadePane*step(.66,variation)*uNight;
+        wall*=mix(.94,1.06,mod(buildingSeed,29.0)/28.0);
+        // Keep the mapped Coal Harbour tower tints in the final glass, even
+        // on quality tiers where the near-field physical frames are absent.
+        vec3 glazingTint=(vFacade.z-float(facadeStyle))>.1
+          ? clamp(diffuseColor.rgb*1.65+vec3(.28),vec3(.55),vec3(1.13))
+          : mix(vec3(.71,.93,.95),vec3(.87,.93,1.06),mod(buildingSeed,7.0)/6.0);
         facadeNormal=uBrickWeights[facadeStyle]*(1.0-facadePane);
       }
     `,
@@ -461,13 +461,13 @@ export function createBuildingBodies(e: CityEngine) {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
-      totalEmissiveRadiance+=vec3(1.0,.66,.32)*facadeLit*.8;`,
+      totalEmissiveRadiance+=facadeLamp*facadeLit;`,
     );
     installArchitectureSurface(s, e.uniforms);
     installCityMaterialLibrary(s, materialLibrary);
   };
   material.customProgramCacheKey = () =>
-    'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers';
+    'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers-glazing-v2';
   const geometry = e.geometry(positions, normals, colors, uv);
   geometry.setAttribute('aStyle', new THREE.Float32BufferAttribute(styles, 1));
   geometry.setAttribute(

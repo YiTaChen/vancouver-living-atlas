@@ -2,6 +2,7 @@ import { updateOriginalCarFinish, disposeOriginalCarFinish } from './assets/orig
 import { NeighbourhoodDetails } from './neighbourhood-details';
 import { StreetPursuit } from './street-pursuit';
 import { CityWeather } from './weather';
+import type { WeatherKind } from './weather-policy';
 import { CityEvents } from './city-events';
 import { streetShowcaseWeight } from './street-quality-profile';
 import { addProspectLookout } from './prospect-lookout';
@@ -178,6 +179,7 @@ export class CityEngine {
   environmentTarget: THREE.WebGLRenderTarget | null = null;
   private environmentCache: AtmosphereEnvironment | null = null;
   atmosphere: AtmosphereMode = 'clear';
+  private lightWeather: WeatherKind = 'clear';
   extraTextures = new Set<THREE.Texture>();
   contextLost = false;
   compatibleGraphics = false;
@@ -1132,7 +1134,6 @@ export class CityEngine {
     const sizeAO = this.ssao.setSize.bind(this.ssao);
     this.ssao.setSize = (w, h) =>
       sizeAO(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
-    this.ssao.maxDistance = 0.005;
     // Match the two-sided road/deck surfaces used in the beauty pass.
     this.ssao.normalMaterial.side = THREE.DoubleSide;
     const restorePedestrianNormals = installPedestrianOverrideMaterial(
@@ -1281,9 +1282,17 @@ export class CityEngine {
     if (ao) this.ensureSSAO();
     if (this.ssao) {
       this.ssao.enabled = ao;
-      this.ssao.kernelRadius = this.settings.mode === 'orbit' ? 7 : 2;
-      this.ssao.minDistance =
-        this.settings.mode === 'orbit' ? 0.00001 : 0.000002;
+      // The AO shader compares orthographic depths. Bound contact in metres
+      // so a tree no longer casts a dark outline on an unrelated distant wall.
+      const orbit = this.settings.mode === 'orbit'
+        ? THREE.MathUtils.smoothstep(
+            this.camera.position.distanceTo(this.controls.target), 80, 650,
+          )
+        : 0;
+      const depthRange = Math.max(1, this.camera.far - this.camera.near);
+      this.ssao.kernelRadius = 1.75 + 5.25 * orbit;
+      this.ssao.minDistance = (0.085 + 0.36 * orbit) / depthRange;
+      this.ssao.maxDistance = (3.5 + 10.5 * orbit) / depthRange;
       const su = this.ssao.ssaoMaterial.uniforms;
       su.cameraNear.value = this.camera.near;
       su.cameraFar.value = this.camera.far;
@@ -2014,10 +2023,20 @@ export class CityEngine {
     this.stats.clock = this.clock.snapshot();
     this.onStats({ ...this.stats });
   }
-  setAtmosphere(mode: AtmosphereMode, fromWeather = false) {
+  setAtmosphere(
+    mode: AtmosphereMode,
+    fromWeather = false,
+    weather?: WeatherKind,
+  ) {
     const next = normalizeAtmosphere(mode);
     if (!fromWeather) this.weather?.setFixedAtmosphere(next);
-    if (next === this.atmosphere || this.disposed || this.contextLost) return;
+    const kind = weather ?? next;
+    if (
+      (next === this.atmosphere && this.lightWeather === kind) ||
+      this.disposed ||
+      this.contextLost
+    ) return;
+    this.lightWeather = kind;
     this.atmosphere = next;
     this.updateLighting(true);
   }
@@ -2060,7 +2079,7 @@ export class CityEngine {
     const hour = this.clock.hour;
     this.lastLightHour = hour;
     this.lastLightUpdate = time;
-    const lighting = sampleAtmosphere(hour, this.atmosphere),
+    const lighting = sampleAtmosphere(hour, this.atmosphere, this.lightWeather),
       { angle: a, night } = lighting;
     this.pilotBaseLighting = lighting;
     this.uniforms.night.value = night;
@@ -2129,6 +2148,7 @@ export class CityEngine {
     });
     try {
       this.uniforms.time.value = time / 1000;
+      this.sky.material.uniforms.time.value = this.uniforms.time.value;
       this.tickClock(time);
       if (this.transition) {
         const t = THREE.MathUtils.clamp(

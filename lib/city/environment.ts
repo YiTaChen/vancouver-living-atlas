@@ -26,7 +26,11 @@ import {
   type TreeRoadSurface,
   type TreeRoadPolygon,
 } from './park-tree-road-clearance';
-import { createCanopyGeometry } from './assets/tree-canopy';
+import {
+  createCanopyGeometry,
+  createTreeTrunkGeometry,
+} from './assets/tree-canopy';
+import { createTreeSurfaces } from './tree-surface';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityEngine } from './engine';
 import { project, rings, lines, inPolygon, hash } from './geo';
@@ -432,18 +436,7 @@ export function createNature(e: CityEngine) {
     leaf = createCanopyGeometry(false),
     lowLeaf = createCanopyGeometry(false, 'distant');
   reconcileParkRoadTrees(e, trees);
-  const mats = [
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      vertexColors: true,
-    }),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      vertexColors: true,
-    }),
-  ];
+  const { crown, depth, trunk } = createTreeSurfaces(e);
   const cells = new Map<string, typeof trees>();
   for (const t of trees) {
     const key = Math.floor(t.x / 350) + ',' + Math.floor(t.z / 350);
@@ -451,18 +444,18 @@ export function createNature(e: CityEngine) {
     cells.get(key)!.push(t);
   }
   const dummy = new THREE.Object3D(),
-    trunkGeo = new THREE.CylinderGeometry(0.13, 0.2, 0.64, 5),
-    trunkMat = new THREE.MeshStandardMaterial({
-      color: 0x695745,
-      roughness: 1,
-    });
+    trunkGeo = createTreeTrunkGeometry();
   for (const cell of cells.values()) {
-    for (const [list, geo, mat] of [
-      [cell.filter((t) => t.conifer), conifer, mats[0]],
-      [cell.filter((t) => !t.conifer), leaf, mats[1]],
-    ] as [typeof trees, THREE.BufferGeometry, THREE.MeshStandardMaterial][]) {
+    for (const [list, geo] of [
+      [cell.filter((t) => t.conifer), conifer],
+      [cell.filter((t) => !t.conifer), leaf],
+    ] as [typeof trees, THREE.BufferGeometry][]) {
       if (!list.length) continue;
-      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      const mesh = new THREE.InstancedMesh(geo, crown, list.length);
+      // The normal override fills the gaps in an alpha-cut crown. Keep the
+      // real sun shadow, but don't let an opaque proxy darken nearby walls.
+      mesh.customDepthMaterial = depth;
+      mesh.userData.alphaFoliage = true;
       for (let i = 0; i < list.length; i++) {
         const t = list[i];
         dummy.position.set(t.x, e.elevation(t.x, t.z), t.z);
@@ -472,12 +465,12 @@ export function createNature(e: CityEngine) {
         mesh.setMatrixAt(i, dummy.matrix);
         registerTree(t, mesh, i, dummy.matrix);
         const c = t.conifer
-          ? new THREE.Color(0x315e48).lerp(
-              new THREE.Color(0x6d8651),
+          ? new THREE.Color(0x416753).lerp(
+              new THREE.Color(0x809467),
               hash(t.seed + 3) * 0.6,
             )
-          : new THREE.Color(0x527849).lerp(
-              new THREE.Color(0x9cad67),
+          : new THREE.Color(0x567b52).lerp(
+              new THREE.Color(0x9da972),
               hash(t.seed + 3) * 0.6,
             );
         mesh.setColorAt(i, c);
@@ -486,7 +479,7 @@ export function createNature(e: CityEngine) {
       mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
       if (geo === leaf) {
-        const low = new THREE.InstancedMesh(lowLeaf, mat, list.length);
+        const low = new THREE.InstancedMesh(lowLeaf, crown, list.length);
         low.instanceMatrix = mesh.instanceMatrix;
         low.instanceColor = mesh.instanceColor;
         low.castShadow = false;
@@ -497,16 +490,21 @@ export function createNature(e: CityEngine) {
         lod.position.copy(center);
         mesh.position.copy(center).negate();
         low.position.copy(mesh.position);
+        // Hide the parent during the normal pass so automatic LOD updates
+        // cannot re-enable a crown while traversing the scene.
+        lod.userData.alphaFoliage = true;
+        low.userData.alphaFoliage = true;
         lod.addLevel(mesh, 0);
         lod.addLevel(low, 500);
         e.vegetation.add(lod);
       } else e.vegetation.add(mesh);
     }
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, cell.length);
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunk, cell.length);
     for (let i = 0; i < cell.length; i++) {
       const t = cell[i];
-      dummy.position.set(t.x, e.elevation(t.x, t.z) + t.h * 0.31, t.z);
-      dummy.scale.set(t.h * 0.065, t.h, t.h * 0.065);
+      dummy.position.set(t.x, e.elevation(t.x, t.z), t.z);
+      dummy.scale.setScalar(t.h);
+      dummy.rotation.set(0, hash(t.seed) * Math.PI, 0);
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
       registerTree(t, trunks, i, dummy.matrix);

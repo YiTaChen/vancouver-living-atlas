@@ -53,9 +53,13 @@ function makeChopTexture() {
       const v = (2 * Math.PI * y) / size;
       const bend = 1.2 * Math.sin(u - v) + 0.8 * Math.sin(2 * u + v);
       heights[y * size + x] =
-        0.6 * Math.sin(3 * u + 7 * v + bend) +
-        0.28 * Math.sin(2 * u - 4 * v + bend) +
-        0.16 * Math.sin(6 * u + 11 * v - bend);
+        0.35 * Math.sin(3 * u + 7 * v + bend) +
+        0.23 * Math.sin(2 * u - 4 * v + bend) +
+        0.16 * Math.sin(6 * u + 11 * v - bend) +
+        0.18 * Math.sin(9 * u - 3 * v + 1.7 * bend) +
+        0.15 * Math.sin(4 * u - 12 * v - 0.6 * bend) +
+        0.1 * Math.sin(13 * u + 8 * v + 2.4 * bend) +
+        0.085 * Math.sin(15 * v - 7 * u - bend);
     }
   }
   const at = (x: number, y: number) =>
@@ -100,11 +104,17 @@ const surfaceNormals = `
                  * (1.0 - smoothstep(vec3(.7), vec3(3.0), fwidth(phases)));
   vec2 swell = vec2(dot(waveSlope, vec3(.14, -.11, .64)), dot(waveSlope, vec3(.09, .29, .30)));
   vec2 drift = uWaveTime * vec2(-.023, .017);
-  vec2 broadChop = texture2D(uSeaChop, seaPoint * .027 + drift * .35).rg * 2.0 - 1.0;
+  // Crosswind breaks up repeating bands in the distance. Keep the
+  // displaced hull waves and short-range analytical normal in phase.
+  float offshore = smoothstep(80.0,520.0,length(vViewPosition));
+  vec2 gust = texture2D(uSeaChop,seaPoint*.0047 + drift*.08).rg*2.0-1.0;
+  vec2 broadChop = texture2D(uSeaChop,seaPoint*.027+drift*.35+gust*.12).rg*2.0-1.0;
+  swell = mix(swell, .26*swell + .054*gust, offshore);
   vec2 rotated = vec2(.8 * seaPoint.x - .6 * seaPoint.y, .6 * seaPoint.x + .8 * seaPoint.y);
   vec2 fineChop = texture2D(uSeaChop, rotated * .15 - drift + broadChop * .13).rg * 2.0 - 1.0;
   // Rotate the fine tangent slopes back to the world basis.
-  vec2 chop = .20 * broadChop + .12 * vec2(dot(fineChop, vec2(.8,.6)), dot(fineChop, vec2(-.6,.8)));
+  vec2 chop = (.16 + .07*uSeaWeather.x) * broadChop +
+              (.13 + .15*uSeaWeather.x) * vec2(dot(fineChop, vec2(.8,.6)), dot(fineChop, vec2(-.6,.8)));
   vec3 seaNormal = normalize(vec3(-swell.x - chop.x, 1.0, -swell.y - chop.y));
   normal = normalize(mat3(viewMatrix) * seaNormal);
 `;
@@ -117,7 +127,7 @@ const compatibleNormals = `
   float phase = dot(p, vec2(.14, .09)) - 1.15 * uWaveTime;
   float swell = .24 * cos(phase) * (1.0 - smoothstep(.7, 3.0, fwidth(phase)));
   vec2 wind = texture2D(uSeaChop, p * .074 + uWaveTime * vec2(-.013,.009)).rg * 2.0 - 1.0;
-  vec2 slope = swell * vec2(.14,.09) + wind * .22;
+  vec2 slope = swell * vec2(.14,.09) + wind * (.19+.08*uSeaWeather.x);
   vec3 seaNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
 `;
 
@@ -127,6 +137,8 @@ const reflectedSky = `
   vec3 toEye = normalize(cameraPosition - vSeaWorld);
   vec3 reflected = reflect(-toEye, seaNormal);
   vec3 seaSky = mix(uSeaHorizon, uSeaZenith, smoothstep(0.0, .55, reflected.y));
+  float seaMist = .24*uSeaWeather.y+.16*uSeaWeather.x;
+  seaSky=mix(seaSky,uSeaHorizon,seaMist);
   float grazing = 1.0 - clamp(dot(toEye, seaNormal), 0.0, 1.0);
   float fresnel = .022 + .90 * pow(grazing, 5.0);
   float skyVisible = smoothstep(-.055, .105, reflected.y);
@@ -146,7 +158,8 @@ const compatibleLight = `
   vec3 totalSpecular = uSeaSunTint * uSeaSun.w * glitter * 2.7;
 `;
 const combineWaterLight = `
-  outgoingLight = mix(totalDiffuse, seaSky, fresnel * skyVisible) + totalSpecular * (1.0 - .8 * max(coast.r, coast.g));
+  vec3 seaDepth=mix(totalDiffuse,totalDiffuse.b*vec3(.50,.78,.96),seaMist);
+  outgoingLight = mix(seaDepth, seaSky, fresnel * skyVisible) + totalSpecular * (1.0 - .8 * max(coast.r, coast.g));
 `;
 
 /** Only sailing needs displaced vertices. All views sample the same world-space
@@ -157,6 +170,7 @@ export function addSailingWaves(e: CityEngine) {
     time = { value: 0 },
     planePose = { value: new THREE.Vector4(0, 0, 0, -1) },
     sun = { value: new THREE.Vector4() },
+    weather = { value: new THREE.Vector2() },
     chop = { value: makeChopTexture() },
     coastline = { value: makeCoalHarbourHorizon() };
   e.extraTextures.add(chop.value);
@@ -185,6 +199,7 @@ export function addSailingWaves(e: CityEngine) {
       s.uniforms.uWaveTime = time;
       s.uniforms.uFloatplanePose = planePose;
       s.uniforms.uSeaChop = chop;
+      s.uniforms.uSeaWeather = weather;
       s.uniforms.uCoalHarbourHorizon = coastline;
       s.uniforms.uSeaHorizon = e.uniforms.skyHorizon;
       s.uniforms.uSeaZenith = e.uniforms.skyZenith;
@@ -204,6 +219,7 @@ export function addSailingWaves(e: CityEngine) {
         `
         uniform vec4 uSeaMoon;
         uniform sampler2D uSeaChop;
+        uniform vec2 uSeaWeather;
         uniform vec3 uSeaHorizon, uSeaZenith;
       ` +
         (compatible
@@ -231,7 +247,7 @@ export function addSailingWaves(e: CityEngine) {
       );
     };
     mat.customProgramCacheKey = () =>
-      `harbour-${patch ? 'wave-patch' : 'sea'}-${compatible ? 'compatible' : 'lit'}-3`;
+      `harbour-${patch ? 'wave-patch' : 'sea'}-${compatible ? 'compatible' : 'lit'}-4`;
     mat.needsUpdate = true;
   };
   decorate(sea, false);
@@ -265,6 +281,10 @@ export function addSailingWaves(e: CityEngine) {
           direction.y > 0 ? e.sun.intensity : 0,
         );
       }
+      weather.value.set(
+        e.weather?.rainIntensity ?? 0,
+        e.weather?.snowCover ?? 0,
+      );
       active.value = on ? 1 : 0;
       mesh.visible = Boolean(on);
       // Shared simulation time keeps bow/stern response locked to visible crests.
