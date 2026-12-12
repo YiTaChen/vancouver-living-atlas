@@ -3,7 +3,8 @@ import type { CityEngine } from './engine';
 import type { InteractionCandidate } from './proximity-interactions';
 import { project } from './geo';
 import { BEAVER_LAKE_ARRIVAL } from './beaver-lake-wetland';
-import { buildStreetBody, applyStreetFinish } from './assets/street-car';
+import { applyStreetFinish } from './assets/street-car';
+import { buildCloseCar, closeGeometry } from './assets/street-close';
 import { streetCar, type StreetCarId } from './street-car-specs';
 import {
   TRADES,
@@ -15,6 +16,25 @@ import {
   type Trade,
   type Range,
 } from './assets/neighbourhood';
+
+// The close traffic template uses white paint and a separate instance tint.
+// Static meshes have no instance colour, so tint only the masked vertices and
+// retain the baked occlusion on the panels. Wheels stay in their parked pose.
+function parkedGeometry(id: StreetCarId) {
+  const packet = buildCloseCar(id);
+  const tint = new THREE.Color(streetCar(id).paint);
+  for (let i = 0; i < packet.color.length; i += 3) {
+    if (!packet.fleetFinish[i]) continue;
+    packet.color[i] *= tint.r;
+    packet.color[i + 1] *= tint.g;
+    packet.color[i + 2] *= tint.b;
+  }
+  const geometry = closeGeometry(packet);
+  geometry.deleteAttribute('trafficWheel');
+  return geometry;
+}
+const parkedFinish = () =>
+  applyStreetFinish(new THREE.MeshStandardMaterial({ vertexColors: true }));
 
 /** Front midpoints extracted from public/data/buildings.geojson. Each row uses the
  * source structure ID, local east/south metres, and yaw of the street-facing normal.
@@ -350,18 +370,24 @@ export class NeighbourhoodDetails {
     }
   }
 
+  // TrafficStop owns this separate mesh. Keep the model dependency out of
+  // the navigation controller and allocate only as a stop becomes imminent.
+  createStopPatrol() {
+    const mesh = new THREE.Mesh(parkedGeometry('patrol'), parkedFinish());
+    mesh.name = 'Harbour Unit · traffic stop';
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
   private park(index: number) {
     const [, x, z, yaw, id] = CURB_SLOTS[index],
       spec = streetCar(id);
-    this.carFinish ??= applyStreetFinish(
-      new THREE.MeshStandardMaterial({ vertexColors: true }),
-    );
+    this.carFinish ??= parkedFinish();
     const car = new THREE.Mesh(
-      this.cache('parked:' + id, () =>
-        buildStreetBody(spec, 'near', spec.paint),
-      ),
+      this.cache('parked:' + id, () => parkedGeometry(id)),
       this.carFinish,
     );
+    car.receiveShadow = true;
     const sample = (offset: number) => {
       const a = x + Math.sin(yaw) * offset,
         b = z + Math.cos(yaw) * offset;

@@ -1,3 +1,4 @@
+import { updateOriginalCarFinish, disposeOriginalCarFinish } from './assets/original-car-finish';
 import { NeighbourhoodDetails } from './neighbourhood-details';
 import { StreetPursuit } from './street-pursuit';
 import { CityWeather } from './weather';
@@ -1247,6 +1248,7 @@ export class CityEngine {
     }
     this.streetShowcase?.update();
     this.neighbourhoodDetails?.update();
+    updateOriginalCarFinish(this);
     this.weather?.update(this.uniforms.time.value * 1000);
     this.events?.update(this.uniforms.time.value * 1000);
     this.streetscapeKit?.update();
@@ -2544,6 +2546,7 @@ export class CityEngine {
     this.skyTrainTravel = null;
     this.busVisit = null;
     this.navigation?.destroy();
+    disposeOriginalCarFinish(this);
     this.placement?.destroy();
     this.controls?.dispose();
     this.landmarkDetails.forEach((l) => l.disposePending());

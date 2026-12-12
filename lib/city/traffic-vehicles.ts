@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash } from './geo';
+import {
+  buildCloseCar,
+  closeGeometry,
+  type CloseCar,
+} from './assets/street-close';
 import { applyStreetFinish, buildStreetBody } from './assets/street-car';
 import {
   STREET_FLEET,
@@ -63,6 +68,9 @@ export type TrafficVehiclePoseVisitor = (
   routeIndex: number,
 ) => void;
 
+const CLOSE_CARS = 3;
+const CLOSE_MODELS = 6;
+const CLOSE_DISTANCE = 14;
 const roles = ['paint', 'glass', 'rubber'] as const;
 type Role = (typeof roles)[number];
 const palette = [0xdeddd4, 0x424e58, 0x83877d, 0x983f34, 0xcfb476, 0x314a57];
@@ -293,6 +301,8 @@ export class TrafficVehicleAssets {
     triangles: 0,
     drawCalls: 0,
     renderedActors: 0,
+    closeActors: 0,
+    closeModels: 0,
     culledActors: 0,
     poseCacheBytes: 0,
     textures: 0,
@@ -307,6 +317,12 @@ export class TrafficVehicleAssets {
   private readonly models: ('sedan' | 'suv')[];
   private readonly streetActors: StreetActor[];
   private readonly actorBatches: Batch[][] = [];
+  private readonly closeBatches = new Map<StreetCarId, Batch>();
+  private readonly closest = new Int32Array(CLOSE_CARS);
+  private readonly closeDistances = new Float64Array(CLOSE_CARS);
+  private closeWorker: Worker | null | undefined;
+  private pendingClose: StreetCarId | null = null;
+  private fleetMaterial?: THREE.Material;
   private readonly taken = new Set<number>();
   private readonly returning = new Set<number>();
   private hadView = false;
@@ -440,6 +456,7 @@ export class TrafficVehicleAssets {
       this.stats.actors = this.stats.triangles = this.stats.drawCalls = 0;
       this.stats.renderedActors = this.stats.culledActors = 0;
       this.stats.lodCounts.fill(0);
+      this.stats.closeActors = 0;
     }
     return true;
   }
@@ -504,6 +521,7 @@ export class TrafficVehicleAssets {
     if (this.streetActors.length) {
       const material = applyStreetFinish(vehicleMaterial('paint'));
       material.name = 'Street fleet shared body, trim and wheels';
+      this.fleetMaterial = material;
       this.materials.push(material);
       for (const spec of civilian) {
         const count = this.streetActors.filter((a) => a.spec === spec).length;
@@ -567,6 +585,119 @@ export class TrafficVehicleAssets {
       (geometry.index?.count ?? geometry.getAttribute('position').count) / 3;
     batch.meshes.push(mesh);
     this.group.add(mesh);
+  }
+
+  private addCloseModel(id: StreetCarId, packet: CloseCar) {
+    if (this.disposed || !this.fleetMaterial) return;
+    if (this.closeBatches.size >= CLOSE_MODELS) {
+      // The visible candidates have just moved to the end of the LRU list.
+      const oldest = this.closeBatches.keys().next().value!;
+      const removed = this.closeBatches.get(oldest)!;
+      this.closeBatches.delete(oldest);
+      this.batches.splice(this.batches.indexOf(removed), 1);
+      const mesh = removed.meshes[0];
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
+    const batch: Batch = { model: id, lod: 0, meshes: [], triangles: 0 };
+    this.addMesh(
+      batch,
+      closeGeometry(packet),
+      this.fleetMaterial,
+      CLOSE_CARS,
+      'close',
+    );
+    this.closeBatches.set(id, batch);
+    this.batches.push(batch);
+    this.stats.closeModels = this.closeBatches.size;
+  }
+
+  /** Build at most one template at a time. Until it arrives the existing
+   * near model stays visible, including after a camera cut or fast pickup. */
+  private requestClose(id: StreetCarId) {
+    if (this.pendingClose) return;
+    if (this.closeWorker === undefined && typeof Worker !== 'undefined') {
+      try {
+        const worker = new Worker(
+          new URL('./assets/street-close.worker.ts', import.meta.url),
+          {
+            type: 'module',
+            name: 'Atlas close vehicles',
+          },
+        );
+        this.closeWorker = worker;
+        worker.onmessage = ({ data }: MessageEvent<CloseCar>) => {
+          const requested = this.pendingClose;
+          this.pendingClose = null;
+          if (requested) this.addCloseModel(requested, data);
+        };
+        worker.onerror = () => {
+          worker.terminate();
+          this.closeWorker = null;
+          this.pendingClose = null;
+        };
+      } catch {
+        this.closeWorker = null;
+      }
+    }
+    if (this.closeWorker) {
+      this.pendingClose = id;
+      this.closeWorker.postMessage(id);
+    } else {
+      // Headless QA and hosts without module workers use the same template.
+      this.addCloseModel(id, buildCloseCar(id));
+    }
+  }
+
+  private inView(offset: number) {
+    this.actorBounds.center.set(
+      this.poseMatrices[offset + 12] + this.poseMatrices[offset + 4],
+      this.poseMatrices[offset + 13] + this.poseMatrices[offset + 5],
+      this.poseMatrices[offset + 14] + this.poseMatrices[offset + 6],
+    );
+    return this.frustum.intersectsSphere(this.actorBounds);
+  }
+
+  /** A bounded nearest-first selection on the final camera, independent of
+   * route order. No extra road samples, vehicle advances or light visits. */
+  private selectClose(camera: THREE.Camera) {
+    const eye = camera.matrixWorld.elements;
+    const poses = this.poseMatrices;
+    this.closeDistances.fill(CLOSE_DISTANCE ** 2);
+    for (let i = 0; i < this.streetActors.length; i++) {
+      // A full near quota can leave a physically closer car in the mid
+      // tier. Both tiers already have a four-contact pose and wheel travel.
+      if (this.taken.has(i) || this.lastLod[i] === 2) continue;
+      const k = i * 16;
+      const dy = poses[k + 13] - eye[13];
+      if (Math.abs(dy) > 5) continue;
+      const dist =
+        (poses[k + 12] - eye[12]) ** 2 +
+        dy * dy +
+        (poses[k + 14] - eye[14]) ** 2;
+      if (dist >= this.closeDistances[CLOSE_CARS - 1] || !this.inView(k))
+        continue;
+      let j = CLOSE_CARS - 1;
+      while (j > 0 && dist < this.closeDistances[j - 1]) {
+        this.closest[j] = this.closest[j - 1];
+        this.closeDistances[j] = this.closeDistances[j - 1];
+        j--;
+      }
+      this.closest[j] = i;
+      this.closeDistances[j] = dist;
+    }
+    let missing: StreetCarId | undefined;
+    for (const index of this.closest) {
+      if (index < 0) break;
+      const id = this.streetActors[index].spec.id;
+      const batch = this.closeBatches.get(id);
+      if (batch) {
+        this.closeBatches.delete(id);
+        this.closeBatches.set(id, batch);
+      } else missing ??= id;
+    }
+    if (missing) this.requestClose(missing);
   }
 
   /** Return false until the installed fleet is usable, retaining the city fallback. */
@@ -679,6 +810,8 @@ export class TrafficVehicleAssets {
     this.stats.triangles = 0;
     this.stats.drawCalls = 0;
     this.stats.renderedActors = this.stats.culledActors = 0;
+    this.stats.closeActors = 0;
+    this.closest.fill(-1);
     this.hadView = !!viewCamera;
     if (viewCamera) {
       viewCamera.updateMatrixWorld();
@@ -687,26 +820,24 @@ export class TrafficVehicleAssets {
         viewCamera.matrixWorldInverse,
       );
       this.frustum.setFromProjectionMatrix(this.viewProjection);
+      if (this.streetActors.length) this.selectClose(viewCamera);
     }
     for (let i = 0; i < this.routes.length; i++) {
       const offset = i * 16;
       if (this.taken.has(i)) continue;
       // These actors do not cast shadows. Only instance packing is culled;
       // the earlier simulation already visited every unchanged physical pose.
-      if (viewCamera) {
-        this.actorBounds.center.set(
-          this.poseMatrices[offset + 12] + this.poseMatrices[offset + 4],
-          this.poseMatrices[offset + 13] + this.poseMatrices[offset + 5],
-          this.poseMatrices[offset + 14] + this.poseMatrices[offset + 6],
-        );
-        if (!this.frustum.intersectsSphere(this.actorBounds)) {
-          this.stats.culledActors++;
-          continue;
-        }
+      if (viewCamera && !this.inView(offset)) {
+        this.stats.culledActors++;
+        continue;
       }
       this.stats.renderedActors++;
-      const lod = this.lastLod[i],
-        batch = this.actorBatches[i][lod],
+      const lod = this.lastLod[i];
+      const close = this.closest.includes(i)
+        ? this.closeBatches.get(this.streetActors[i].spec.id)
+        : undefined;
+      if (close) this.stats.closeActors++;
+      const batch = close ?? this.actorBatches[i][lod],
         slot = batch.meshes[0].count;
       this.dummy.matrix.fromArray(this.poseMatrices, offset);
       this.color.setHex(
@@ -756,6 +887,11 @@ export class TrafficVehicleAssets {
     this.materials.forEach((material) => material.dispose());
     this.batches = [];
     this.actorBatches.length = 0;
+    this.closeWorker?.terminate();
+    this.closeWorker = null;
+    this.pendingClose = null;
+    this.closeBatches.clear();
+    this.stats.closeActors = this.stats.closeModels = 0;
     this.taken.clear();
     this.returning.clear();
     this.group.clear();

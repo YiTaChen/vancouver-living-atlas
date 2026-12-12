@@ -8,7 +8,7 @@ import {
   STOP_DURATIONS,
 } from './traffic-stop-state';
 
-/** A small original patrol car and animated officer, allocated once and hidden while idle. */
+/** Original patrol and officer. Scripted stops load their chassis only on demand. */
 export class TrafficStop {
   state = new TrafficStopState();
   group = new THREE.Group();
@@ -17,6 +17,7 @@ export class TrafficStop {
   officer = makeWalker();
   lights: THREE.Mesh[] = [];
   private speaking = false;
+  private parkedPatrol?: THREE.Mesh;
   anchor = new THREE.Vector3();
   yaw = 0;
   age = 0;
@@ -42,54 +43,28 @@ export class TrafficStop {
       return mesh;
     };
     this.group.name = 'Traffic stop — original patrol car and officer';
-    if (patrol) {
-      // The pursuing unit uses the fleet chassis, with lights matching its roof bar.
-      this.car.add(patrol.group);
-      this.lights = [
-        box(
-          this.car,
-          [0.44, 0.15, 0.28],
-          [0.416, 1.655, -0.345],
-          0xff474d,
-          true,
-        ),
-        box(
-          this.car,
-          [0.44, 0.15, 0.28],
-          [-0.416, 1.655, -0.345],
-          0x399bff,
-          true,
-        ),
-      ];
-    } else {
-      box(this.car, [1.85, 0.55, 4.5], [0, 0.65, 0], 0x16202b);
-      box(this.car, [1.88, 0.38, 2.2], [0, 1, 0], 0xf2f3ec);
-      box(this.car, [1.55, 0.65, 2.05], [0, 1.48, -0.1], 0x263e4c);
-      box(this.car, [1.65, 0.08, 2.15], [0, 1.84, -0.1], 0x16202b);
-      for (const x of [-0.97, 0.97])
-        for (const z of [-1.4, 1.4]) {
-          const w = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.36, 0.36, 0.22, 16),
-            new THREE.MeshStandardMaterial({ color: 0x17191d }),
-          );
-          w.rotation.z = Math.PI / 2;
-          w.position.set(x, 0.38, z);
-          this.car.add(w);
-        }
-      for (const x of [-0.6, 0.6]) {
-        box(this.car, [0.4, 0.13, 0.08], [x, 0.92, 2.28], 0xffffdf, true);
-        box(this.car, [0.4, 0.13, 0.08], [x, 0.92, -2.28], 0xd51d2b, true);
-      }
-      this.lights = [
-        box(this.car, [0.55, 0.16, 0.3], [-0.33, 1.98, 0], 0xf32632, true),
-        box(this.car, [0.55, 0.16, 0.3], [0.33, 1.98, 0], 0x227aff, true),
-      ];
-      this.door.position.set(0.95, 0.95, 0.75);
-      box(this.door, [0.08, 0.8, 1.25], [0, 0.15, -0.6], 0xf0f2eb);
+    if (patrol) this.car.add(patrol.group);
+    else {
+      this.door.position.set(0.936, 0, 0.965);
       this.car.add(this.door);
-      for (const x of [-0.955, 0.955])
-        box(this.car, [0.02, 0.22, 0.65], [x, 1, 0], 0x183759);
     }
+    // Match the two lenses on the Harbour Unit's roof bar.
+    this.lights = [
+      box(
+        this.car,
+        [0.487, 0.095, 0.224],
+        [0.398, 1.629, -0.345],
+        0x399bff,
+        true,
+      ),
+      box(
+        this.car,
+        [0.487, 0.095, 0.224],
+        [-0.398, 1.629, -0.345],
+        0xff474d,
+        true,
+      ),
+    ];
     this.officer.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         const m = o.material as THREE.MeshStandardMaterial;
@@ -106,6 +81,62 @@ export class TrafficStop {
     this.group.add(this.car, this.officer.group);
     this.group.visible = false;
     nav.e.scene.add(this.group);
+  }
+  private preparePatrol() {
+    if (this.patrol || this.parkedPatrol) return;
+    const unit = this.nav.e.neighbourhoodDetails?.createStopPatrol();
+    if (!unit) return;
+    this.parkedPatrol = unit;
+    this.car.add(unit);
+
+    // Split out the actual driver-side livery, window and handle. Both parts
+    // reference the same vertex buffers. Only the animated panel needs another
+    // transform, and the closed chassis is drawn as a single indexed mesh.
+    const g = unit.geometry,
+      position = g.attributes.position,
+      index = g.index!.array;
+    const panel: number[] = [],
+      shell: number[] = [];
+    for (let i = 0; i < index.length; i += 3) {
+      const a = index[i],
+        b = index[i + 1],
+        c = index[i + 2];
+      const x = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
+      if (x > 0.7) {
+        const y = (position.getY(a) + position.getY(b) + position.getY(c)) / 3,
+          z = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3;
+        if (
+          y > 0.265 &&
+          y < 1.458 &&
+          z > -0.145 &&
+          z < 0.973 - Math.max(0, y - 1) * 1.07
+        ) {
+          panel.push(a, b, c);
+          continue;
+        }
+      }
+      shell.push(a, b, c);
+    }
+    g.setIndex(shell.concat(panel));
+    const leaf = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(g.attributes))
+      leaf.setAttribute(name, attribute);
+    leaf.setIndex(panel);
+    const door = new THREE.Mesh(leaf, unit.material);
+    door.position.copy(this.door.position).negate();
+    door.receiveShadow = true;
+    this.door.add(door);
+    this.door.visible = false;
+    this.closedCount = shell.length;
+  }
+  private closedCount = 0;
+  private poseDoor(angle: number) {
+    this.door.rotation.y = angle;
+    this.door.visible = angle !== 0;
+    this.parkedPatrol?.geometry.setDrawRange(
+      0,
+      angle !== 0 ? this.closedCount : Infinity,
+    );
   }
   get active() {
     return this.state.active;
@@ -128,7 +159,7 @@ export class TrafficStop {
     this.speaking = false;
     this.state.cancel();
     this.group.visible = false;
-    this.door.rotation.y = 0;
+    this.poseDoor(0);
   }
   world(x: number, z: number) {
     return new THREE.Vector3(
@@ -159,6 +190,7 @@ export class TrafficStop {
         n.surface === 'ground' &&
         inSpeedEnforcementArea(n.position.x, n.position.z),
     );
+    if (this.active || this.state.speeding >= 4) this.preparePatrol();
     if (!this.active) {
       if (previous !== 'idle') {
         n.speed = 0;
@@ -219,14 +251,15 @@ export class TrafficStop {
     this.lights.forEach(
       (l, i) => (l.visible = Math.floor(this.age * 5) % 2 === i),
     );
-    this.door.rotation.y =
+    this.poseDoor(
       phase === 'exit'
         ? -t * 1.15
         : phase === 'enter'
           ? -(1 - t) * 1.15
           : ['approach', 'talk', 'return'].includes(phase)
             ? -1.15
-            : 0;
+            : 0,
+    );
     this.officer.group.visible = [
       'exit',
       'approach',
