@@ -13,6 +13,14 @@
 
 三套指定節目各 54 秒。同一版本中重播同一套會保留時間、位置與軌跡。遊戲的天氣、視角與曝光仍會影響觀感。夜間自動事件沿用原本規則，每晚 20:30 到翌日 05:30 有一次抽選，機率 72%，候場 4 至 28 秒。開場後按前景遊玩秒數進行，暫停遊戲時鐘或調到隔天早上都會繼續，分頁隱藏時暫停。
 
+## English Bay 煙火駁船
+
+[2025 年的現場報導](https://dailyhive.com/vancouver/celebration-of-light-vancouver-fireworks-2025-yukon-photos-videos)記錄了 English Bay 海上的煙火駁船。遊戲造型參考 [VocalEye 2016 年的登船紀錄](https://www.vocaleye.ca/tour-fireworks-barge/)，將兩段平底駁船首尾相接，合計約長 122 公尺、寬 15 公尺。船艙、燈光與甲板配置為遊戲設計，沒有逐年還原現場。
+
+駁船會一直停在海灣。白天可駕船從兩端繞行，夜裡可看見甲板工作燈和水面的碎光。試播「鳳凰天幕」時，約第 40 秒可看到光束沿著船身依次升起，第 49 至 50 秒可看到整排扇形與高空花球同時展開。
+
+遊戲與離線編排室共用[駁船模型](../lib/city/bay-barge.ts)、[甲板座標](../lib/city/bay-stage.ts)及[光影效果](../lib/city/bay-stage-view.ts)。預設、隨機與匯入的節目都使用甲板上的九個煙火起點。高空花式保留編排指定的空中位置，低空花式從船上向外展開。甲板閃光、煙霧與模擬水面反光會隨播放進度同步更新，舊版節目檔可直接使用。
+
 ## 自訂順序
 
 1. 用啟用 WebGL 2 的瀏覽器開啟 English-Bay-Studio.html。離線編排室使用遊戲的煙火程式和獨立繪製的海岸背景，僅提供視覺預覽。可拖曳時間軸，或用左右鍵跳轉兩秒。
@@ -27,13 +35,13 @@
 | 空中花球 | 牡丹 `peony`、菊花 `chrysanthemum`、雙層花冠 `diadem` |
 | 下垂與長尾 | 垂柳 `willow`、金錦冠 `brocade`、棕櫚 `palm`、馬尾 `horsetail` |
 | 輪廓與變化 | 光環 `ring`、愛心 `heart`、閃星 `strobe`、十字分裂 `crossette` |
-| 水面上方 | 扇形 `fan`、彗星 `comet`、地湧花束 `mine` |
+| 甲板上方 | 扇形 `fan`、彗星 `comet`、地湧花束 `mine` |
 
 使用專案指定的 Node 版本並安裝依賴後，在儲存庫根目錄執行下列指令。獨立預覽檔不需要啟動遊戲伺服器。
 
 ```sh
 node tools/bay-studio/build.mjs ./English-Bay-Studio.html
-node --test tests/winter-streets.test.mjs tests/firework-programmes.test.mjs tests/bay-fireworks.test.mjs
+node --test tests/winter-streets.test.mjs tests/firework-programmes.test.mjs tests/bay-fireworks.test.mjs tests/barge-*.test.mjs tests/harbour.test.mjs
 ```
 
 - [city-events-state.ts](../lib/city/city-events-state.ts) 管理夜間排程、重播與檔案驗證。版本 1 的 JSON 上限為 16 KiB。必填欄位包括 `version`、`programme`、`duration`、`palette`、`order`、`seed` 和 `effects`。其中 `order` 為 14 個識別碼各一次的排列，`effects` 可重複，空陣列沿用指定或隨機節目。儲存的種子可以重現目前版本的編排，檔案不包含影片或完整時間軸。

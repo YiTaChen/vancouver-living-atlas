@@ -1,4 +1,5 @@
 import { type Cue, groundEffect, randomSource } from './bay-score';
+import { BARGE_WIDTH, PAD_X, PAD_Y, deckMark } from './bay-stage';
 import type { Burst } from './city-events-state';
 
 // Each path has a bright tip and a tapered, segmented afterimage. The CPU
@@ -397,8 +398,15 @@ export const effects: Record<Burst, Effect> = {
 export const STRIDE = 17;
 export function makeSparks(cues: readonly Cue[], seed: number) {
   const r = randomSource(seed);
-  const pages: { time: number; first: number; last: number; end: number }[] =
-    [];
+  const accent = randomSource(seed ^ 0x83ac57f1);
+  const pages: {
+    time: number;
+    first: number;
+    last: number;
+    end: number;
+    mark: number;
+    colour: number;
+  }[] = [];
   const chunks: Float32Array[] = [];
   let cursor = 0,
     buffer = new Float32Array(0),
@@ -481,17 +489,68 @@ export function makeSparks(cues: readonly Cue[], seed: number) {
     until = launch;
     const first = count(),
       depth = (r() - 0.5) * 33;
-    const p: XYZ = [x, low ? 3 : y, depth];
-    const base: XYZ = [x * 0.71, 2, depth];
+    const mark = deckMark(x);
+    const base: XYZ = [PAD_X[mark], PAD_Y, 0];
+    const p: XYZ = low ? base : [x, y, depth];
     start = 0;
+    // A separate accent stream keeps deck highlights from reseeding any
+    // existing aerial bloom. All positions are local to the same hull.
+    emit(base, [0, 2, 0], 0, 0.23, 0.75, 0, warm, Light.Flash, 21);
+    emit(base, [0, 5, 0], 0, 0.41, 0.55, 0, colour, Light.Flash, 37);
+    for (let j = 0; j < 3; j++) {
+      emit(
+        base,
+        [3 + accent() * 5, 6 + accent() * 8, -1 - accent() * 4],
+        0.055 * j,
+        1.45 + accent() * 0.8,
+        0.56,
+        0,
+        j ? 0xe0d5c7 : colour,
+        Light.Mist,
+        14 + accent() * 17,
+      );
+    }
+    for (let j = 0; j < 9; j++) {
+      const side = accent() - 0.5;
+      path(
+        base,
+        [side * 16 + x * 0.022, 8 + accent() * 18, (accent() - 0.5) * 6],
+        accent() * 0.075,
+        0.32 + accent() * 0.42,
+        j % 3 ? amber : white,
+        2.1 + accent() * 1.65,
+        1.28,
+        6.4,
+        3,
+        0.14,
+        Light.Glitter,
+        warm,
+      );
+    }
     if (!low) {
       const flight = 1.03 + (y - 115) * 0.0025;
       const f = (1 - Math.exp(-flight * 0.48)) / 0.48;
-      const v: XYZ = [(x - base[0]) / f, (y - 2 + 7 * flight * flight) / f, 0];
+      // Solve the same damped curve on all three axes. The rising point
+      // ends exactly at the authored air position, even off the centre line.
+      const v: XYZ = [
+        (x - base[0]) / f,
+        (y - base[1] + 7 * flight * flight) / f,
+        (depth - base[2]) / f,
+      ];
       path(base, v, 0, flight, warm, 5, 0.48, 7, 18, 0.62, Light.Pearl, amber);
       start = flight;
     }
-    effects[kind](cue, p, path, r);
+    // Keep the score's width above the barge. Low rows lean outwards
+    // rather than producing separate points of light out on the water.
+    const lean = Math.max(
+      -0.9,
+      Math.min(
+        0.9,
+        cue.lean * 0.65 +
+          x * (kind === 'fan' ? 0.00175 : kind === 'comet' ? 0.003 : 0.005),
+      ),
+    );
+    effects[kind](low ? { ...cue, lean } : cue, p, path, r);
     const still: XYZ = [0, 0, 0];
     emit(
       p,
@@ -517,9 +576,9 @@ export function makeSparks(cues: readonly Cue[], seed: number) {
     );
     for (let i = 0; i < (low ? 3 : 7); i++) {
       const q: XYZ = [
-        x + (r() - 0.5) * 52,
+        p[0] + (r() - 0.5) * (low ? 19 : 52),
         p[1] + r() * 33,
-        depth - 8 - r() * 16,
+        p[2] - 8 - r() * 16,
       ];
       emit(
         q,
@@ -536,7 +595,11 @@ export function makeSparks(cues: readonly Cue[], seed: number) {
     for (let j = 0; j < (low ? 76 : 154); j++) {
       const along = r() ** 0.73 * (low ? 105 : 196);
       const spread = (r() + r() - 1) * (14 + along * 0.159);
-      const q: XYZ = [x * (1 - along / 558) + spread, 0.62 + r() * 0.1, along];
+      const q: XYZ = [
+        p[0] * (1 - along / 558) + spread * (low ? 0.62 : 1),
+        0.62 + r() * 0.1,
+        along + BARGE_WIDTH / 2 + 1.8,
+      ];
       emit(
         q,
         still,
@@ -549,7 +612,14 @@ export function makeSparks(cues: readonly Cue[], seed: number) {
         5 + 15 * r(),
       );
     }
-    pages.push({ time: launch, first, last: count(), end: until });
+    pages.push({
+      time: launch,
+      first,
+      last: count(),
+      end: until,
+      mark,
+      colour,
+    });
   }
   const data = new Float32Array(count() * STRIDE);
   chunks.forEach((a, i) =>

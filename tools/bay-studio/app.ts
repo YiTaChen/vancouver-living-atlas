@@ -10,7 +10,9 @@ import {
   type Programme,
 } from '../../lib/city/city-events-state';
 import { scoreFor } from '../../lib/city/bay-score';
+import { BARGE_YAW } from '../../lib/city/bay-stage';
 import { coast } from './coast';
+import { createStudioStage } from './stage';
 import { labels, illustration, icon } from './art';
 
 const byId = (id: string) => document.getElementById(id)!;
@@ -35,6 +37,7 @@ const list = Array.from(
 const keys = list.map((x) => x.dataset.key as Programme);
 const schedule = new EventSchedule();
 let renderer: THREE.WebGLRenderer;
+let displayStage: ReturnType<typeof createStudioStage>;
 let show: Show,
   fx: BayFireworks | undefined,
   active: Burst[] = [];
@@ -92,6 +95,7 @@ function render(now: number) {
   }
   if (dirty) {
     fx.update(renderer.getPixelRatio());
+    displayStage.update(fx);
     renderer.render(scene, camera);
     control.value = String(show.elapsed);
     control.style.setProperty(
@@ -122,7 +126,11 @@ function resize() {
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   const d = Math.max(552, 854 / camera.aspect);
-  camera.position.set(0.746 * d, 128 + d * 0.05, -0.666 * d);
+  camera.position.set(
+    Math.sin(BARGE_YAW) * d,
+    128 + d * 0.05,
+    Math.cos(BARGE_YAW) * d,
+  );
   camera.lookAt(0, 128, 0);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2, 2350 / width));
   renderer.setSize(width, height, false);
@@ -425,6 +433,15 @@ try {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.13;
+  displayStage = createStudioStage(scene);
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted) return;
+    cancelAnimationFrame(frame);
+    fx?.dispose();
+    displayStage.dispose();
+    plate?.dispose();
+    renderer.dispose();
+  });
   setup();
 } catch (error) {
   byId('fallback').style.display = 'grid';

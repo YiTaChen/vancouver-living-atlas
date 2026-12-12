@@ -214,29 +214,6 @@ export function coast(
       }
     }
   }
-  // Low moored pontoons establish the scale of the middle distance.
-  for (const offset of [-212, -110, 0, 110, 212]) {
-    const x = w * 0.5 + (offset * h) / (distance * 0.79),
-      y = h * ground;
-    const s = h / (distance * 0.79);
-    ctx.globalCompositeOperation = 'source-over';
-    mark(x - s * 17, y - s * 2, s * 34, s * 2.5, '#01070f');
-    mark(x - s * 9, y - s * 3, s * 18, s, '#060910');
-    ctx.globalCompositeOperation = 'lighter';
-    for (const f of [-14, -10, 8, 14]) {
-      mark(x + s * f, y - s * 1.7, s, s * 0.6, '#ffcc88', 0.92);
-      halo(x + s * f, y - s * 1.7, 3 * s, '#ff8146', 0.46);
-      for (let i = 0; i < 7; i++)
-        mark(
-          x + s * (f + rand() * 4 - 2),
-          y + s * (1 + rand() * 8),
-          s * rand() * 3,
-          0.6 * s,
-          '#ff9249',
-          rand() * 0.35,
-        );
-    }
-  }
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
   const vignette = ctx.createRadialGradient(

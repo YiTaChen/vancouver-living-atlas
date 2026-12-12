@@ -4,7 +4,8 @@ import type { Burst, Show } from './city-events-state';
 import { scoreFor } from './bay-score';
 import { makeSparks, STRIDE } from './bay-sparks';
 
-export const BARGE: [number, number] = [-123.1514, 49.2822];
+import { BARGE, BARGE_YAW, PAD_X } from './bay-stage';
+export { BARGE } from './bay-stage';
 
 // Each point covers one projected segment (or tip). This keeps the trail
 // continuous when viewed from the beach and still works at a steep angle.
@@ -139,6 +140,9 @@ export class BayFireworks {
     depthWrite: false,
   });
   readonly dots = new THREE.Points(this.geometry, this.material);
+  // Re-evaluated from score time. A seek, replay or tab pause neither
+  // leaves phantom deck lights nor requires another animation clock.
+  readonly deckLights = PAD_X.map(() => new THREE.Color(0));
   private readonly pages: ReturnType<typeof makeSparks>['pages'];
   constructor(
     readonly show: Show,
@@ -146,7 +150,7 @@ export class BayFireworks {
   ) {
     const [x, z] = project(BARGE);
     this.dots.position.set(x, 0, z);
-    this.dots.rotation.y = 2.3;
+    this.dots.rotation.y = BARGE_YAW;
     this.dots.name = 'English Bay • festival of light';
     this.dots.userData.appearanceOnly = true;
     this.dots.raycast = () => {};
@@ -182,9 +186,19 @@ export class BayFireworks {
     const t = this.show.elapsed;
     let first = -1,
       last = 0;
+    for (const light of this.deckLights) light.setRGB(0, 0, 0);
     for (const page of this.pages) {
       if (page.time > t) break;
       if (page.end <= t) continue;
+      const age = t - page.time;
+      if (age < 0.72 && t < this.show.duration) {
+        const energy = (1 - age / 0.72) ** 3;
+        const light = this.deckLights[page.mark];
+        const c = page.colour;
+        light.r += energy * (0.58 + (0.75 * ((c >> 16) & 255)) / 255);
+        light.g += energy * (0.3 + (0.75 * ((c >> 8) & 255)) / 255);
+        light.b += energy * (0.1 + (0.75 * (c & 255)) / 255);
+      }
       if (first < 0) first = page.first;
       last = page.last;
     }

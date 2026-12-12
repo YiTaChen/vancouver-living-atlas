@@ -15,10 +15,11 @@ const { WaterWorld, lakeSurfaces, waveHeight } = await import(
 const { advanceBoat, initialBoatState } = await import(
   cityModule('boat-physics')
 );
-const { HarbourPath, harbourVisible } = await import(
-  cityModule('harbour-path')
-);
+const { harbourVisible } = await import(cityModule('harbour-path'));
 const { createHarbour, updateHarbour } = await import(cityModule('harbour'));
+const { BARGE, BARGE_YAW, BARGE_LENGTH, BARGE_WIDTH } = await import(
+  cityModule('bay-stage')
+);
 const { createLandmarks } = await import(cityModule('landmarks'));
 const { finishLocalMapTransition } = await import(
   cityModule('local-map-camera')
@@ -45,7 +46,9 @@ const methods = cls.members
   )
   .map((n) => n.getText(ast));
 const methodCode = ts.transpileModule(
-  `export class Methods {${methods.join('\n')}}`,
+  `export function loadMethods(THREE, unproject, updateHarbour, finishLocalMapTransition) {
+    return class Methods {${methods.join('\n')}}
+  }`,
   {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,
@@ -53,13 +56,10 @@ const methodCode = ts.transpileModule(
     },
   },
 ).outputText;
-const Methods = new Function(
-  'THREE',
-  'unproject',
-  'updateHarbour',
-  'finishLocalMapTransition',
-  methodCode.replace('export class Methods', 'return class Methods'),
-)(THREE, unproject, updateHarbour, finishLocalMapTransition);
+const { loadMethods } = await import(
+  'data:text/javascript;base64,' + Buffer.from(methodCode).toString('base64')
+);
+const Methods = loadMethods(THREE, unproject, updateHarbour, finishLocalMapTransition);
 const data = Object.fromEntries(
   ['land', 'context-land', 'context', 'buildings'].map((n) => [
     n,
@@ -211,6 +211,42 @@ test('whole-hull shore clearance blocks bow, sides, rotation and thin pier edges
   world.addObstacle(square(-0.05, -10, 0.05, 10));
   assert(!world.canOccupy(0, 0, 0, 'sea'));
   assert(!world.canOccupy(2, 0, Math.PI / 2, 'sea'));
+});
+test('English Bay display barge blocks water placement and moving boats while leaving a route around each end', () => {
+  const [x, z] = project(BARGE);
+  const world = e.waterWorld;
+  // Use Three's actual model transform, independently of the hull convention.
+  const at = (along, across) => {
+    const p = new THREE.Vector3(along, 0, across).applyAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      BARGE_YAW,
+    );
+    return [x + p.x, z + p.z];
+  };
+  const half = BARGE_LENGTH / 2,
+    beam = BARGE_WIDTH / 2;
+  for (const end of [-1, 1]) {
+    for (const side of [-1, 1]) {
+      const corner = at(end * (half - 0.2), side * (beam - 0.2));
+      assert.equal(world.at(...corner)?.id, 'sea');
+      assert(world.solidAt(...corner));
+      assert(!world.canOccupy(...corner, 0, 'sea'));
+    }
+    assert(world.canOccupy(...at(end * (half + 5), 0), BARGE_YAW, 'sea'));
+    assert(world.canOccupy(...at(0, end * (beam + 5)), BARGE_YAW, 'sea'));
+  }
+  const boat = new BoatController(e);
+  assert.equal(boat.start({ x, z, yaw: BARGE_YAW, waterId: 'sea' }), false);
+  const [sx, sz] = at(0, -beam - 15);
+  assert(boat.start({ x: sx, z: sz, yaw: BARGE_YAW, waterId: 'sea' }));
+  const state = simulate(boat.state, 8, input, world);
+  const clearance = () => Math.hypot(state.x - x, state.z - z) - beam;
+  assert(state.collided && state.speed === 0);
+  assert(clearance() > 3.5 && clearance() < 4);
+  simulate(state, 4, { ...input, thrust: -1 }, world);
+  assert(clearance() > 7, 'can back away from the anchored hull');
+  boat.stop();
+  e.scene.remove(boat.model, boat.wake);
 });
 test('boat propulsion coasts, has delayed steering, no pivoting at rest and stable frame-rate behaviour', () => {
   const states = [30, 60, 120].map((fps) =>

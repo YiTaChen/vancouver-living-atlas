@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityEngine } from './engine';
 import { project, rings, lines } from './geo';
+import { BARGE, BARGE_LENGTH, BARGE_WIDTH, BARGE_YAW } from './bay-stage';
 import { makeWake } from './wake';
 import { FloatplaneWake } from './floatplane-wake';
 import { waveHeight } from './water-world';
@@ -131,6 +132,16 @@ function rotor(model: THREE.Group, time: number) {
 }
 export function createHarbour(e: CityEngine): Harbour {
   addDocks(e);
+  // The stationary show deck runs along local X. Hull headings use local Z.
+  // Register it once with the docks, independently of show replays and traffic.
+  e.waterWorld.addObstacle(
+    hullPolygon(
+      ...project(BARGE),
+      BARGE_YAW + Math.PI / 2,
+      BARGE_LENGTH,
+      BARGE_WIDTH,
+    ),
+  );
   const pad = e.data['harbour-sites'].sites.find(
     (s: { kind: string; coordinate: number[] }) => s.kind === 'helipad',
   );

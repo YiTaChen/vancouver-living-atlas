@@ -2,7 +2,9 @@ import type { PedestrianRenderPose } from './city-life/pedestrian-renderer';
 import type { CityEngine } from './engine';
 import { VIEWS } from './types';
 import { EventSchedule, type Programme, type Show } from './city-events-state';
-import { BARGE, BayFireworks } from './bay-fireworks';
+import { BayFireworks } from './bay-fireworks';
+import { BARGE, BARGE_YAW } from './bay-stage';
+import { FestivalStage } from './bay-stage-view';
 import { HolidayLights } from './holiday-lights';
 
 import {
@@ -19,10 +21,12 @@ export class CityEvents {
   holiday = true;
   private last: number | null = null;
   private bay: BayFireworks | null = null;
+  private readonly stage = new FestivalStage();
   private lights: HolidayLights | null = null;
   private places: HolidayPlaces;
   constructor(private city: CityEngine) {
     this.places = new HolidayPlaces(city);
+    city.scene.add(this.stage.root);
   }
   holidayStop(stop: HolidayStop) {
     return this.holiday && visitHoliday(this.city, stop);
@@ -59,7 +63,7 @@ export class CityEvents {
       coord: BARGE,
       targetHeight: 128,
       distance: Math.max(552, 854 / city.camera.aspect),
-      azimuth: 2.3,
+      azimuth: BARGE_YAW,
       elevation: 0.05,
     });
     return true;
@@ -90,6 +94,12 @@ export class CityEvents {
       }
       this.bay.update(city.renderer.getPixelRatio());
     }
+    const nearBay =
+      city.camera.position.distanceToSquared(this.stage.root.position) <
+      4100 * 4100;
+    this.stage.root.visible = nearBay;
+    if (nearBay)
+      this.stage.update(this.bay, city.uniforms.night.value, now / 1000);
     if (!this.lights && this.holiday && city.detailedTrees) {
       this.lights = new HolidayLights(city);
     }
@@ -98,6 +108,7 @@ export class CityEvents {
   }
   dispose() {
     this.bay?.dispose();
+    this.stage.dispose();
     this.lights?.dispose();
     this.places.dispose();
   }
