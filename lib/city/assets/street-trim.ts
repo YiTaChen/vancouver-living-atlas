@@ -36,6 +36,8 @@ function doors(body: Coachwork, side: number) {
     cabin: [rearBase, , , front],
   } = spec;
   const limit = axle - cut - 0.027;
+  const behind = spec.axleOffset - limit,
+    ahead = spec.axleOffset + limit;
   const axis = [side, 0, 0];
   const rail = (
     f: Finish,
@@ -58,12 +60,26 @@ function doors(body: Coachwork, side: number) {
       axis,
     );
   };
-  const from = Math.max(-limit, rearBase + 0.12);
-  const to = Math.min(front - 0.105, limit);
-  const split =
-    id === 'van' || id === 'camper'
-      ? front - 1.195
-      : mix(rearBase, front, 0.523);
+  // The rear door sits partly above the wheel, whereas a two-door's
+  // trailing edge meets the rear quarter window or the side air intake.
+  const from =
+    id === 'sport'
+      ? -0.76
+      : id === 'coupe'
+        ? -0.72
+        : id === 'muscle'
+          ? -0.785
+          : id === 'pickup'
+            ? rearBase + 0.155
+            : id === 'van' || id === 'camper'
+              ? -1.457
+              : id === 'wagon' || id === 'suv'
+                ? -1.327
+                : id === 'hatch' || id === 'rally'
+                  ? -1.126
+                  : -1.291;
+  const to = Math.min(front - 0.071, ahead);
+  const split = body.doorPost;
   const sills =
     id === 'pickup' || id === 'suv'
       ? satin
@@ -73,13 +89,13 @@ function doors(body: Coachwork, side: number) {
           ? chrome
           : trim;
   const y = floor + (tall ? 0.096 : 0.046);
-  rail(sills, -limit, limit, y, tall ? 0.032 : 0.018);
+  rail(sills, behind, ahead, y, tall ? 0.032 : 0.018);
   if (full) {
-    if (tall) rail(trim, -limit, limit, y - 0.058, 0.056, 0, 0.012);
+    if (tall) rail(trim, behind, ahead, y - 0.058, 0.056, 0, 0.012);
     const seam = (at: number, rake: number, handle: boolean) => {
-      const a = at + rake;
+      const a = Math.max(behind + 0.024, at + rake);
       const low = y + 0.048;
-      const high = body.edge(at) - 0.019;
+      const high = body.edge(at) - 0.004;
       const gap = 0.009;
       p.patch(
         shut,
@@ -87,7 +103,7 @@ function doors(body: Coachwork, side: number) {
         steps(33),
         (u, q) => {
           const z =
-            mix(a, at, q) +
+            mix(a, at, at < behind ? q ** 3.2 : q) +
             0.021 * Math.sin(q * Math.PI) +
             0.038 * clamp((0.072 - q) / 0.072) ** 2;
           return body.side(side, z + u * gap * 0.5, mix(low, high, q), 0.004);
@@ -95,7 +111,7 @@ function doors(body: Coachwork, side: number) {
         axis,
       );
       if (!handle) return;
-      const z = at + 0.149,
+      const z = at + (at < behind ? 0.231 : 0.149),
         hy = body.edge(z) - 0.116;
       const [x] = body.side(side, z, hy, 0.006);
       const color =
@@ -117,13 +133,21 @@ function doors(body: Coachwork, side: number) {
           0.009,
         );
     };
-    seam(from, Math.min(0.131, -from * 0.15), true);
+    seam(from, id === 'sport' ? 0.23 : fast ? 0.075 : 0.088, true);
     seam(to, -0.054, false);
     if (!fast && id !== 'pickup') seam(split, 0.067, true);
-    rail(shut, from + 0.092, to - 0.019, y + 0.044, 0.008, 0.001, 0.008);
-    if (id === 'pickup') rail(trim, -limit, -0.497, h - 0.18, 0.036);
+    rail(
+      shut,
+      Math.max(behind + 0.04, from + (id === 'sport' ? 0.244 : 0.105)),
+      to - 0.019,
+      y + 0.044,
+      0.008,
+      0.001,
+      0.008,
+    );
+    if (id === 'pickup') rail(trim, behind, rearBase - 0.035, h - 0.18, 0.036);
     if (id === 'sedan' || id === 'wagon' || id === 'coupe' || id === 'muscle') {
-      rail(chrome, -limit, limit, h - 0.212, 0.012, -0.041, 0.006);
+      rail(chrome, behind, ahead, h - 0.212, 0.012, -0.041, 0.006);
       if (id === 'coupe' || id === 'muscle') {
         for (let j = 0; j < 3; j++)
           rail(dark, to - 0.17, to - 0.016, h - 0.281 - j * 0.04, 0.018, 0.039);
@@ -143,9 +167,12 @@ function doors(body: Coachwork, side: number) {
           steps(15, a, b),
           steps(7),
           (t, k) => {
-            const z = mix(-limit + 0.022, -0.17, t) + 0.083 * k;
-            const span = 0.32 * (1 - t ** 0.6) * q + 0.014;
-            const v = 0.446 - 0.176 * t + span * (k - 0.42);
+            const z =
+              mix(behind + 0.046, -0.352, t) +
+              0.063 * k -
+              0.025 * Math.sin(k * Math.PI);
+            const span = 0.266 * (1 - t ** 1.75) * q + 0.017;
+            const v = 0.443 - 0.16 * t + span * (k - 0.4);
             return body.side(side, z, v, dist + 0.014 * (1 - t) * (1 - t));
           },
           axis,
@@ -156,21 +183,21 @@ function doors(body: Coachwork, side: number) {
       for (let n = 0; n < 3; n++)
         rail(
           satin,
-          -limit + 0.107,
-          -limit + 0.284,
+          behind + 0.107,
+          behind + 0.284,
           0.4 + 0.049 * n,
           0.012,
           -0.032,
           0.034,
         );
-      rail(trim, -limit, limit, 0.172, 0.041, 0.032, 0.024);
+      rail(trim, behind, ahead, 0.172, 0.041, 0.032, 0.024);
     }
     if (['rally', 'pickup', 'suv'].includes(id)) {
       for (const end of both) {
         for (let i = 0; i < 6; i++) {
           const theta = 0.27 + i * 0.516;
           const dist = cut + 0.034;
-          const a = end * axle + dist * Math.cos(theta),
+          const a = spec.axleOffset + end * axle + dist * Math.cos(theta),
             b = spec.radius + dist * Math.sin(theta);
           const [x, , z] = body.side(side, a, b, 0.025);
           p.box(satin, x, b, z, 0.009, 0.014, 0.014);
@@ -182,13 +209,13 @@ function doors(body: Coachwork, side: number) {
     case 'patrol': {
       p.patch(
         cream,
-        steps(full ? 18 : 1, -limit, limit),
+        steps(full ? 18 : 1, behind, ahead),
         steps(full ? 16 : 1, y + 0.065, h - 0.12),
         (z, v) => body.side(side, z, v, 0.009),
         axis,
       );
-      rail(blue, -limit, limit, h - 0.474, 0.088, 0.072, 0.017);
-      rail(gold, -limit, limit, h - 0.382, 0.016, 0.072, 0.017);
+      rail(blue, behind, ahead, h - 0.474, 0.088, 0.072, 0.017);
+      rail(gold, behind, ahead, h - 0.382, 0.016, 0.072, 0.017);
       if (full)
         for (let i = 0; i < 6; i++) {
           const a = 0.062 + i * 0.076;
@@ -197,14 +224,14 @@ function doors(body: Coachwork, side: number) {
       break;
     }
     case 'taxi': {
-      if (mid) rail(trim, -limit, limit, h - 0.214, 0.087);
+      if (mid) rail(trim, behind, ahead, h - 0.214, 0.087);
       else
         for (let i = 0; i < 28; i++) {
           const dz = (2 * limit) / 28;
           rail(
             dark,
-            -limit + i * dz,
-            -limit + (i + 1) * dz,
+            behind + i * dz,
+            behind + (i + 1) * dz,
             h - (i % 2 ? 0.176 : 0.236),
             0.06,
             0,
@@ -215,14 +242,14 @@ function doors(body: Coachwork, side: number) {
       break;
     }
     case 'camper':
-      rail(cream, -limit, limit, h - 0.238, 0.118);
-      rail(orange, -limit, limit, h - 0.282, 0.03);
+      rail(cream, behind, ahead, h - 0.238, 0.118);
+      rail(orange, behind, ahead, h - 0.282, 0.03);
       break;
     case 'van':
-      rail([0x225679, 0.21, 0.28], -limit, limit, h - 0.24, 0.064);
+      rail([0x225679, 0.21, 0.28], behind, ahead, h - 0.24, 0.064);
       break;
     case 'hatch':
-      rail(satin, -limit, limit, y + 0.032, 0.029, 0.021);
+      rail(satin, behind, ahead, y + 0.032, 0.029, 0.021);
       break;
     case 'rally': {
       for (const [f, low, span] of [
@@ -236,7 +263,7 @@ function doors(body: Coachwork, side: number) {
           (u, v) =>
             body.side(
               side,
-              mix(-limit, limit, u),
+              mix(behind, ahead, u),
               low + 0.42 * (1 - u) ** 2 + span * v,
               0.017,
             ),
@@ -253,8 +280,9 @@ function doors(body: Coachwork, side: number) {
           axis,
         );
         // Competition number 17.
-        rail(dark, 0.229, 0.264, 0.516, 0.228, 0, 0.032, 1);
-        rail(dark, 0.047, 0.175, 0.711, 0.033, 0, 0.032, 1);
+        const number = (z: number) => center + (z - center) * side;
+        rail(dark, number(0.229), number(0.264), 0.516, 0.228, 0, 0.032, 1);
+        rail(dark, number(0.047), number(0.175), 0.711, 0.033, 0, 0.032, 1);
         p.patch(
           dark,
           [0, 1],
@@ -262,7 +290,7 @@ function doors(body: Coachwork, side: number) {
           (v, u) =>
             body.side(
               side,
-              0.046 + 0.092 * u + 0.038 * v,
+              number(0.046 + 0.092 * u + 0.038 * v),
               0.723 - 0.207 * u,
               0.033,
             ),
@@ -395,7 +423,7 @@ export function equipment(body: Coachwork) {
     case 'wagon':
     case 'suv': {
       if (id === 'hatch') {
-        p.box(cream, 0, t - 0.057, back - 0.04, 1.334, 0.048, 0.192);
+        p.box(cream, 0, t - 0.056, back - 0.061, 1.315, 0.036, 0.216);
         break;
       }
       rack();
@@ -440,25 +468,38 @@ export function equipment(body: Coachwork) {
       break;
     }
     case 'coupe':
-      p.box(carbon, 0, h + 0.016, -l + 0.165, 1.536, 0.049, 0.149);
+      p.box(carbon, 0, h + 0.016, -l + 0.19, 1.468, 0.044, 0.141);
       break;
     case 'sport':
     case 'rally': {
-      const z = -l + (id === 'sport' ? 0.247 : 0.196);
-      const top = h + (id === 'sport' ? 0.19 : 0.482);
+      const z = id === 'sport' ? -l + 0.247 : back - 0.243;
+      const top = id === 'sport' ? h + 0.153 : t + 0.008;
       for (const side of both) {
-        p.box(
-          carbon,
-          side * 0.507,
-          (h + top) / 2,
-          z,
-          0.044,
-          top - h + 0.033,
-          0.138,
-        );
-        p.box(carbon, side * 0.856, top, z, 0.031, 0.116, 0.255);
+        if (id === 'rally') {
+          // Tie the spoiler to the roof rail at the hatch, clear of the glass.
+          p.box(
+            carbon,
+            side * 0.596,
+            t - 0.056,
+            back - 0.129,
+            0.052,
+            0.124,
+            0.297,
+          );
+        } else {
+          p.box(
+            carbon,
+            side * 0.54,
+            (h + top) / 2,
+            z,
+            0.044,
+            top - h + 0.033,
+            0.098,
+          );
+        }
+        p.box(carbon, side * 0.821, top, z, 0.022, 0.084, 0.198);
       }
-      p.box(carbon, 0, top, z, 1.723, 0.044, 0.212);
+      p.box(carbon, 0, top, z, 1.651, 0.031, 0.178);
       if (id === 'rally') {
         p.box(paint, 0, t + 0.032, -0.135, 0.457, 0.089, 0.301);
         p.box(dark, 0, t + 0.036, 0.018, 0.358, 0.064, 0.019);
@@ -481,7 +522,7 @@ export function equipment(body: Coachwork) {
         const z = -l + 0.16;
         p.box(
           trim,
-          0.844 * side,
+          0.821 * side,
           h + 0.068,
           (z + rearBase) / 2,
           0.104,
@@ -491,7 +532,7 @@ export function equipment(body: Coachwork) {
         if (full)
           p.box(
             paint,
-            0.844 * side,
+            0.821 * side,
             h,
             (z + rearBase) / 2,
             0.106,
@@ -500,7 +541,16 @@ export function equipment(body: Coachwork) {
           );
       }
       p.box(trim, 0, h + 0.038, -l + 0.163, 1.712, 0.039, 0.081);
-      if (!full) p.box(dark, 0, h + 0.039, -1.3, 1.586, 0.027, 1.534);
+      if (!full)
+        p.box(
+          dark,
+          0,
+          h + 0.039,
+          (rearBase - l + 0.16) * 0.5,
+          1.586,
+          0.027,
+          l + rearBase - 0.16,
+        );
       break;
     }
     case 'van':
@@ -538,8 +588,8 @@ export function equipment(body: Coachwork) {
       break;
     }
     case 'muscle':
-      p.box(paint, 0, h + 0.075, 1.327, 0.498, 0.112, 0.58);
-      p.box(trim, 0, h + 0.083, 1.622, 0.434, 0.055, 0.013);
+      p.box(paint, 0, h + 0.047, 1.325, 0.454, 0.102, 0.576);
+      p.box(trim, 0, h + 0.063, 1.62, 0.402, 0.044, 0.013);
       break;
     case 'camper': {
       rack();

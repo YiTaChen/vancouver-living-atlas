@@ -97,11 +97,34 @@ test('the module worker transfers the player shell, untinted trim and four indep
       Math.abs(y - spec.radius) < 1e-6 &&
         Math.abs(y - anchors[4 * i + 3]) < 1e-6,
     );
-    assert.ok(Math.abs(Math.abs(x) - (spec.width / 2 - 0.093)) < 1e-6);
-    assert.ok(Math.abs(Math.abs(z) - spec.axle) < 1e-6);
+    assert.ok(Math.abs(Math.abs(x) - spec.track) < 1e-6);
+    assert.ok(Math.abs(Math.abs(z - spec.axleOffset) - spec.axle) < 1e-6);
     pivots.add(x + ',' + z);
   }
   assert.equal(pivots.size, 4);
+});
+
+test('offset axles hold every wheel on a slope while the body stays centred on its route', async (t) => {
+  const { fleet, routes } = await setup(
+    t,
+    Array.from({ length: 12 }, (_, i) => [i - 6, i + 3]),
+  );
+  const road = (x, z) => 4 + x * 0.075 - z * 0.16;
+  const poses = [];
+  fleet.update(0, new THREE.Vector3(), road, (_, matrix, index) => {
+    poses[index] = matrix.clone();
+  });
+  for (const [i, route] of routes.entries()) {
+    const car = fleet.carAt(i);
+    const { track, axle, axleOffset } = streetCar(car.id);
+    assert.deepEqual([car.x, car.z], route.a);
+    assert.ok(Math.abs(car.y - road(car.x, car.z)) < 1e-9);
+    for (const x of [-track, track])
+      for (const z of [axleOffset - axle, axleOffset + axle]) {
+        const patch = new THREE.Vector3(x, 0, z).applyMatrix4(poses[i]);
+        assert.ok(Math.abs(patch.y - road(patch.x, patch.z)) < 1e-9);
+      }
+  }
 });
 
 test('a final street camera admits three nearest visible cars at one new model per frame and no extra pose work', async (t) => {

@@ -20,17 +20,17 @@ const shaping: Record<
   readonly [number, number, number, number, number, number, number]
 > = {
   hatch: [0.036, 0.154, 0.146, 0.024, 0.147, 0.133, 0.156],
-  coupe: [0.068, 0.204, 0.172, 0.058, 0.192, 0.158, 0.129],
+  coupe: [0.061, 0.193, 0.169, 0.043, 0.192, 0.158, 0.129],
   wagon: [0.042, 0.169, 0.092, 0.029, 0.132, 0.126, 0.174],
-  pickup: [0.029, 0.116, 0.068, 0.012, 0.095, 0.093, 0.254],
+  pickup: [0.037, 0.124, 0.068, 0.015, 0.095, 0.093, 0.254],
   van: [0.017, 0.161, 0.063, 0.008, 0.06, 0.106, 0.202],
-  sport: [0.098, 0.215, 0.146, 0.092, 0.257, 0.177, 0.109],
+  sport: [0.102, 0.258, 0.177, 0.068, 0.233, 0.168, 0.109],
   rally: [0.058, 0.151, 0.122, 0.041, 0.133, 0.133, 0.177],
   suv: [0.025, 0.087, 0.062, 0.011, 0.075, 0.083, 0.269],
   taxi: [0.034, 0.167, 0.134, 0.026, 0.145, 0.126, 0.169],
-  muscle: [0.077, 0.116, 0.091, 0.055, 0.163, 0.091, 0.149],
+  muscle: [0.06, 0.141, 0.11, 0.034, 0.163, 0.091, 0.149],
   camper: [0.023, 0.164, 0.118, 0.019, 0.081, 0.105, 0.193],
-  sedan: [0.049, 0.166, 0.121, 0.035, 0.168, 0.152, 0.151],
+  sedan: [0.043, 0.181, 0.146, 0.024, 0.168, 0.152, 0.151],
   patrol: [0.041, 0.153, 0.132, 0.029, 0.141, 0.127, 0.179],
 };
 const gaussian = (x: number) => Math.exp(-x * x);
@@ -60,13 +60,33 @@ export class Coachwork {
     this.tall = ['van', 'camper', 'suv', 'pickup'].includes(spec.id);
     this.wide = ['suv', 'pickup', 'rally'].includes(spec.id);
     this.fast = ['sport', 'coupe', 'muscle'].includes(spec.id);
-    this.cut = spec.radius + (this.wide ? 0.062 : this.fast ? 0.032 : 0.044);
+    this.cut = spec.radius + (this.wide ? 0.067 : this.fast ? 0.033 : 0.046);
     this.floor = this.shape[6];
     this.full = detail === 'player';
     this.mid = detail === 'mid';
   }
+  /** Give each door and its window one shared longitudinal datum. */
+  get doorPost() {
+    const { id, cabin } = this.spec;
+    const span =
+      id === 'patrol'
+        ? 1.219
+        : id === 'hatch'
+          ? 1.115
+          : id === 'rally'
+            ? 1.175
+            : this.tall
+              ? 1.23
+              : 1.245;
+    return cabin[3] - span;
+  }
+  private axleDistance(z: number) {
+    return this.spec.axle + (z > 0 ? 1 : -1) * this.spec.axleOffset;
+  }
   private corner(z: number) {
-    const radius = Math.max(0.51, this.l - this.spec.axle - this.cut);
+    // Start turning the bumper only beyond the wheel opening, including on
+    // short overhangs. The arch itself stays centred over the contact patch.
+    const radius = this.l - this.axleDistance(z) - this.cut;
     const t = clamp(1 - (this.l - Math.abs(z)) / radius);
     return t * t;
   }
@@ -76,29 +96,50 @@ export class Coachwork {
     const radius = this.tall ? 0.037 : this.fast ? 0.084 : 0.065;
     const arc = tip * (0.335 * k + 0.665 * k ** 4);
     const roll = radius * (t ** 11 + 0.67 * (1 - t) ** 6);
-    // Constant plan-view sweep at the high shoulder, a rolled fascia below.
-    return (
-      z -
-      Math.sign(z) *
-        this.corner(z) *
-        (arc + roll * (1 - 0.84 * k) - (1 - k) * radius * 0.38)
-    );
+    // Tuck the lower valance in towards the wheels. A shorter return in
+    // front leaves a projecting chin, especially below the sport nose.
+    const tuck =
+      (z < 0 ? (this.tall ? 0.114 : 0.148) : this.fast ? 0.042 : 0.083) *
+      (1 - t) ** 3;
+    const rake = (this.fast ? 0.115 : this.tall ? 0.039 : 0.078) * t ** 4;
+    // A deep sweep over a very short overhang can fold the panel back
+    // through itself. Bound the longitudinal derivative and keep the
+    // transition tangent to the flank at the end of the wheel arch.
+    const room = this.l - this.axleDistance(z) - this.cut;
+    const sweep =
+      arc + tuck + rake + roll * (1 - 0.84 * k) - (1 - k) * radius * 0.38;
+    const curve = Math.max(0, 1 - (this.l - Math.abs(z)) / room);
+    const relief = room * 0.62;
+    const depth =
+      sweep < relief * 0.57
+        ? sweep
+        : relief * (1 - 0.43 * Math.exp((0.57 - sweep / relief) / 0.43));
+    return z - Math.sign(z) * curve ** 1.36 * depth;
+  }
+  private sillLift(z: number, t: number) {
+    const rise =
+      z < 0 ? (this.fast ? 0.057 : 0.093) : this.fast ? 0.018 : 0.055;
+    return rise * this.corner(z) * (1 - t) ** 3;
   }
   private swell(z: number) {
-    const q = (Math.abs(z) - this.spec.axle) / (this.fast ? 0.54 : 0.46);
+    const q = (Math.abs(z) - this.axleDistance(z)) / (this.fast ? 0.54 : 0.46);
     return gaussian(q);
   }
   height(z: number) {
-    const { belt: h, axle, id } = this.spec;
+    const { belt: h, id } = this.spec;
+    const axle = this.axleDistance(z);
     const t = clamp((Math.abs(z) - axle + 0.27) / (this.l - axle + 0.27));
-    const rise = this.shape[0] * this.swell(z) * (z < 0 ? 1 : 0.71);
+    const rise = this.shape[0] * this.swell(z) * (z < 0 ? 1 : 0.66);
+    const tilt =
+      (this.tall ? 0.016 : id === 'sport' ? 0.045 : 0.029) *
+      Math.sin((Math.PI * z) / this.spec.length);
     return (
-      h +
+      h -
+      tilt +
       rise * (1 - t * t) -
-      t * t * (z < 0 ? 0.02 : id === 'sport' ? 0.125 : 0.07) -
-      (id === 'sport' && z > 0 ? 0.073 : 0) *
-        ease((z - axle + 0.37) / 0.77) *
-        (1 - this.corner(z))
+      t *
+        t *
+        (z < 0 ? 0.049 : id === 'sport' ? 0.113 : this.tall ? 0.065 : 0.078)
     );
   }
   edge(z: number) {
@@ -109,11 +150,11 @@ export class Coachwork {
     const flare = this.swell(z);
     const taper = this.shape[3] * (1 - flare);
     const hip =
-      0.019 * gaussian((t - 0.784) / 0.095) -
-      0.024 * gaussian((t - 0.63) / 0.205);
-    const edge = 0.041 * t ** 12 + 0.039 * (1 - t) ** 5;
+      0.015 * gaussian((t - 0.802) / 0.119) -
+      0.018 * gaussian((t - 0.58) / 0.208);
+    const edge = 0.041 * t ** 12 + 0.056 * (1 - t) ** 4;
     const grade = this.tall ? 0.46 : this.fast ? 1 : 0.8;
-    const outer = this.w + 0.023 + 0.007 * flare - taper;
+    const outer = this.w + 0.006 + 0.008 * flare - taper;
     const skin = outer + (hip * grade - edge) * (1 - 0.36 * flare);
     const end =
       this.w * (this.fast ? 0.852 : this.tall ? 0.91 : 0.865) -
@@ -123,7 +164,11 @@ export class Coachwork {
   }
   side(sign: number, z: number, y: number, d = 0): P {
     const t = clamp((y - this.floor) / (this.edge(z) - this.floor));
-    return [sign * (this.width(t, z) + d), y, this.bend(1, z, t)];
+    return [
+      sign * (this.width(t, z) + d),
+      y + this.sillLift(z, t),
+      this.bend(1, z, t),
+    ];
   }
   deck(u: number, z: number, d = 0): P {
     const { id } = this.spec;
@@ -139,7 +184,7 @@ export class Coachwork {
       cut * (1 - t ** 9) +
       fender * (-0.61 + 0.68 * flank) +
       nose *
-        ((id === 'sport' ? -0.09 : id === 'coupe' ? -0.043 : 0) * (1 - t * t) +
+        ((id === 'sport' ? -0.067 : id === 'coupe' ? -0.039 : 0) * (1 - t * t) +
           0.021 * gaussian((t - 0.53) / 0.107)) +
       (id === 'muscle' ? 0.031 : 0.012) * nose * gaussian(t / 0.58);
     return [
@@ -157,13 +202,13 @@ export class Coachwork {
       Math.sin(Math.PI * t);
     return [
       end * u * this.width(t, this.l * end),
-      y,
+      y + this.sillLift(this.l * end, t),
       this.bend(u, this.l * end, t) + end * (d - bevel),
     ];
   }
   private lip(z: number) {
     const r = this.spec.radius;
-    const off = Math.abs(Math.abs(z) - this.spec.axle);
+    const off = Math.abs(Math.abs(z - this.spec.axleOffset) - this.spec.axle);
     if (off > this.cut + 0.000001) return this.floor;
     return r + Math.sqrt(Math.max(0, this.cut * this.cut - off * off));
   }
@@ -172,7 +217,7 @@ export class Coachwork {
     const { cut, l, full, mid } = this;
     const station = [-l];
     for (const end of [-1, 1]) {
-      const c = end * axle;
+      const c = this.spec.axleOffset + end * axle;
       if (full) {
         const a = station[station.length - 1];
         station.push(...steps(end < 0 ? 10 : 21, a, c - cut - 0.019).slice(1));
@@ -220,7 +265,7 @@ export class Coachwork {
       );
       if (!full) continue;
       for (const end of [-1, 1]) {
-        const c = spec.axle * end;
+        const c = spec.axleOffset + spec.axle * end;
         const ts = steps(32, 0, Math.PI);
         const section = (t: number, dist: number, d: number) => {
           const z = c - dist * Math.cos(t);
@@ -246,6 +291,24 @@ export class Coachwork {
             b = inset(ts[k]);
           p.quad(dark, a, b, [b[0], floor, b[2]], [a[0], floor, a[2]], axis);
         }
+        // Continue the lining below hub height. At a low camera angle
+        // the gap between the rolled fender and tyre exposes this return.
+        for (const edge of [-1, 1]) {
+          const z = c + edge * this.cut;
+          p.patch(
+            rubber,
+            [0, 1],
+            [0, 1],
+            (t, v) =>
+              this.side(
+                side,
+                z + edge * 0.019 * (1 - t),
+                mix(floor, spec.radius, t),
+                -0.31 * v,
+              ),
+            [0, 0, -edge],
+          );
+        }
         const lipWidth = this.wide ? 0.056 : this.tall ? 0.033 : 0.019;
         p.patch(
           this.wide ? trim : paint,
@@ -270,7 +333,7 @@ export class Coachwork {
       const limit = spec.axle - this.cut - 0.014;
       p.patch(
         this.fast ? trim : this.wide ? dark : paint,
-        steps(10, -limit, limit),
+        steps(10, spec.axleOffset - limit, spec.axleOffset + limit),
         [0, 0.12, 0.65, 0.9, 1],
         (z, t) =>
           this.side(
@@ -376,7 +439,7 @@ export class Coachwork {
         0,
         spec.width - 0.49,
         0.085,
-        spec.length - 0.232,
+        spec.length - 0.688,
       );
   }
 }

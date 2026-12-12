@@ -150,39 +150,46 @@ const halfWidth = (z: number) =>
   0.029 * (Math.abs(z) / 2.29) ** 4 -
   0.095 * (1 - Math.sqrt(Math.max(0, 1 - 0.98 * corner(z) ** 2)));
 const deck = (z: number) =>
-  1.049 - 0.057 * (Math.abs(z) / 2.29) ** 3 - 0.03 * corner(z) ** 4;
+  0.941 - 0.043 * (Math.abs(z) / 2.29) ** 3 - 0.022 * corner(z) ** 4;
 
 /** A two-tone four-door touring saloon. The flared wings follow the existing
  * axles, with actual openings and a recessed, dark wheel tub behind each tyre. */
 function classicBody(p: Coachwork) {
+  // Keep the rocker low and continuous past each wheel opening. The vertical
+  // ends of the arch let it follow the tyre instead of a stretched ellipse.
+  const sill = 0.194;
   const samples: [number, number][] = [];
   const endZ = [
     1.922, 2.021, 2.09, 2.135, 2.172, 2.206, 2.237, 2.263, 2.281, 2.29,
   ];
   for (const z of endZ.slice().reverse())
-    samples.push([-z, 0.325 + 0.04 * corner(z)]);
+    samples.push([-z, sill + 0.047 * corner(z)]);
   for (const axle of axles) {
+    const arch = 0.396;
+    samples.push([axle - arch - 0.017, sill]);
     for (let i = 0; i <= 20; i++) {
       const t = (i * Math.PI) / 20;
-      samples.push([axle - 0.415 * Math.cos(t), 0.325 + 0.47 * Math.sin(t)]);
+      samples.push([axle - arch * Math.cos(t), 0.36 + arch * Math.sin(t)]);
     }
-    if (axle < 0) samples.push([-0.8, 0.325], [0, 0.325], [0.8, 0.325]);
+    samples.push([axle + arch + 0.017, sill]);
+    if (axle < 0) samples.push([-0.8, sill], [0, sill], [0.8, sill]);
   }
-  for (const z of endZ) samples.push([z, 0.325 + 0.04 * corner(z)]);
+  for (const z of endZ) samples.push([z, sill + 0.047 * corner(z)]);
   for (const side of [-1, 1]) {
     const section = ([z, arch]: [number, number]): Point[] => {
       const w = halfWidth(z),
         h = deck(z);
+      const tuck = 0.042 * Math.max(0, (0.54 - arch) / (0.54 - sill));
       const at = (x: number, y: number): Point => [side * x, y, z];
       return [
         at(0.745, arch),
-        at(w - 0.013, arch),
-        at(w + 0.005, arch + 0.018),
-        at(w - 0.002, mix(arch + 0.018, 0.846, 0.38)),
-        at(w + 0.004, 0.844),
-        at(w + 0.008, 0.861),
-        at(w + 0.006, 0.874),
-        at(w - 0.002, 0.896),
+        at(w - tuck - 0.013, arch),
+        at(w - tuck + 0.005, arch + 0.012),
+        at(w - 0.002, mix(arch + 0.012, 0.774, 0.38)),
+        at(w + 0.004, 0.774),
+        at(w + 0.008, 0.785),
+        at(w + 0.006, 0.796),
+        at(w - 0.002, 0.807),
         at(w - 0.015, h - 0.047),
         at(w - 0.027, h - 0.025),
         at(w - 0.052, h - 0.007),
@@ -215,21 +222,36 @@ function classicBody(p: Coachwork) {
         (i, j) => sections[i][j],
         [side, 1, 0],
       );
-    p.box(dark, [side * 0.724, 0.555, 0], [0.043, 0.49, 4.5]);
-    p.box(chrome, [side * 0.956, 0.344, -0.025], [0.048, 0.036, 1.93]);
-    for (const z of [-0.895, 0.02, 0.897]) {
-      const point = (y: number): Point => [side * (halfWidth(z) + 0.01), y, z];
-      p.beam(
+    p.box(dark, [side * 0.724, 0.485, 0], [0.043, 0.578, 4.5]);
+    p.box(chrome, [side * 0.923, sill + 0.016, -0.025], [0.048, 0.032, 1.92]);
+    // Rear door wraps around the wheel and meets the quarter light.
+    for (const [foot, shoulder] of [
+      [-0.936, -1.21],
+      [-0.162, -0.162],
+      [0.847, 0.905],
+    ]) {
+      p.skin.patch(
         shadow,
-        point(Math.abs(z) < 0.2 ? 0.365 : 0.54),
-        point(0.85),
-        0.006,
+        [-0.004, 0.004],
+        steps(12),
+        (u, t) => {
+          const z = mix(foot, shoulder, t ** 2) + u,
+            y = mix(0.226, deck(z) - 0.008, t);
+          const tuck = 0.033 * Math.max(0, (0.42 - y) / 0.194);
+          const top = Math.max(0, (y - 0.848) / 0.085);
+          return [
+            side * (halfWidth(z) + 0.011 - tuck - top * top * 0.053),
+            y,
+            z,
+          ];
+        },
+        [side, 0, 0],
       );
     }
-    for (const z of [-0.714, 0.165]) {
-      const x = side * (halfWidth(z) + 0.022);
-      p.box(shadow, [x, 0.81, z], [0.018, 0.038, 0.174]);
-      p.box(chrome, [x + side * 0.014, 0.818, z], [0.026, 0.019, 0.136]);
+    for (const z of [-0.874, -0.004]) {
+      const x = side * (halfWidth(z) + 0.012);
+      p.box(shadow, [x, 0.734, z], [0.018, 0.038, 0.156]);
+      p.box(chrome, [x + side * 0.014, 0.742, z], [0.026, 0.019, 0.124]);
     }
   }
   for (const s of [-1, 1]) {
@@ -255,40 +277,40 @@ function classicBody(p: Coachwork) {
         [0, 0, s],
       );
     };
-    band(cherry, 0.852, 2.29, 0.661, 0.608, 0.006);
-    band(chrome, 0.952, 2.358, 0.461, 0.091, 0.191);
-    band(steel, 0.956, 2.363, 0.459, 0.019, 0.191);
+    band(cherry, 0.852, 2.29, 0.557, 0.64, 0.006);
+    band(chrome, 0.952, 2.358, 0.364, 0.091, 0.191);
+    band(steel, 0.956, 2.363, 0.362, 0.019, 0.191);
     for (const side of [-1, 1])
-      p.box(chrome, [side * 0.619, 0.477, s * 2.354], [0.048, 0.127, 0.079]);
-    plate(p, s, 0.565, 2.357);
+      p.box(chrome, [side * 0.619, 0.38, s * 2.354], [0.048, 0.127, 0.079]);
+    plate(p, s, 0.468, 2.357);
   }
-  p.box(chrome, [0, 0.76, 2.307], [1.69, 0.297, 0.046]);
-  p.box(dark, [0, 0.76, 2.323], [1.65, 0.259, 0.024]);
+  p.box(chrome, [0, 0.663, 2.307], [1.69, 0.297, 0.046]);
+  p.box(dark, [0, 0.663, 2.323], [1.65, 0.259, 0.024]);
   for (let i = -8; i <= 8; i++)
-    p.box(chrome, [i * 0.047, 0.76, 2.338], [0.013, 0.236, 0.021]);
-  p.box(chrome, [0, 0.759, 2.354], [0.805, 0.024, 0.025]);
-  p.box(enamel, [0, 0.764, 2.369], [0.105, 0.092, 0.016]);
-  p.box(chrome, [0, 0.753, -2.304], [1.746, 0.235, 0.043]);
-  p.box(shadow, [0, 0.753, -2.332], [1.69, 0.194, 0.015]);
-  p.box(chrome, [0, 0.796, -2.354], [0.736, 0.02, 0.024]);
+    p.box(chrome, [i * 0.047, 0.663, 2.338], [0.013, 0.236, 0.021]);
+  p.box(chrome, [0, 0.662, 2.354], [0.805, 0.024, 0.025]);
+  p.box(enamel, [0, 0.667, 2.369], [0.105, 0.092, 0.016]);
+  p.box(chrome, [0, 0.656, -2.304], [1.746, 0.235, 0.043]);
+  p.box(shadow, [0, 0.656, -2.332], [1.69, 0.194, 0.015]);
+  p.box(chrome, [0, 0.699, -2.354], [0.736, 0.02, 0.024]);
   for (const side of [-1, 1]) {
-    p.headlight(0.499 * side, 0.76);
-    p.headlight(0.712 * side, 0.76);
-    p.box(amber, [0.756 * side, 0.562, 2.318], [0.226, 0.045, 0.064]);
-    p.box(tail, [0.641 * side, 0.77, -2.35], [0.38, 0.131, 0.038]);
-    p.box(lens, [0.498 * side, 0.77, -2.372], [0.074, 0.089, 0.014]);
-    p.box(amber, [0.788 * side, 0.77, -2.372], [0.057, 0.097, 0.014]);
-    p.box(chrome, [0.659 * side, 0.769, -2.376], [0.35, 0.008, 0.011]);
-    p.box(steel, [side * 0.54, 0.311, -2.275], [0.159, 0.07, 0.152]);
-    p.box(dark, [side * 0.54, 0.311, -2.354], [0.133, 0.051, 0.012]);
+    p.headlight(0.499 * side, 0.663);
+    p.headlight(0.712 * side, 0.663);
+    p.box(amber, [0.756 * side, 0.465, 2.318], [0.226, 0.045, 0.064]);
+    p.box(tail, [0.641 * side, 0.673, -2.35], [0.38, 0.131, 0.038]);
+    p.box(lens, [0.498 * side, 0.673, -2.372], [0.074, 0.089, 0.014]);
+    p.box(amber, [0.788 * side, 0.673, -2.372], [0.057, 0.097, 0.014]);
+    p.box(chrome, [0.659 * side, 0.672, -2.376], [0.35, 0.008, 0.011]);
+    p.box(steel, [side * 0.54, 0.214, -2.275], [0.159, 0.07, 0.152]);
+    p.box(dark, [side * 0.54, 0.214, -2.354], [0.133, 0.051, 0.012]);
     p.beam(
       chrome,
-      [side * 0.848, 1.09, 0.804],
-      [side * 1.051, 1.168, 0.739],
+      [side * 0.84, 0.972, 0.736],
+      [side * 1.051, 1.05, 0.66],
       0.022,
     );
-    p.oval(chrome, [side * 1.042, 1.19, 0.722], [0.091, 0.071, 0.061], 4);
-    p.oval(mirror, [side * 1.042, 1.191, 0.674], [0.075, 0.056, 0.019], 4);
+    p.oval(chrome, [side * 1.042, 1.072, 0.642], [0.091, 0.071, 0.061], 4);
+    p.oval(mirror, [side * 1.042, 1.073, 0.594], [0.075, 0.056, 0.019], 4);
   }
   for (let i = 0; i < 10; i++) {
     const z = 1.14 + i * 0.11;
@@ -311,11 +333,11 @@ function cabin(p: Coachwork) {
   ];
   const arc = (u: number) => 4 * u * (1 - u);
   const edge = (s: number, u: number, v: number, d = 0): Point => {
-    const a = mix(-1.572, 1.093, u),
-      b = mix(-1.128, 0.569, u);
+    const a = mix(-1.528, 1.022, u),
+      b = mix(-0.981, 0.434, u);
     return [
-      s * (mix(0.833, 0.727, v) + 0.033 * arc(v) + 0.013 * arc(u) + d),
-      mix(deck(a) - 0.018, 1.535 + 0.053 * arc(u), v + 0.088 * arc(v)),
+      s * (mix(0.855, 0.706, v) + 0.033 * arc(v) + 0.013 * arc(u) + d),
+      mix(deck(a) - 0.018, 1.388 + 0.046 * arc(u), v + 0.088 * arc(v)),
       mix(a, b, v - 0.034 * arc(v)),
     ];
   };
@@ -323,7 +345,7 @@ function cabin(p: Coachwork) {
     const [width, y, z] = edge(1, t, 1);
     return [
       width * u,
-      y + 0.036 * (1 - u * u) + 0.051 * (1 - u ** 12),
+      y + 0.034 * (1 - u * u) + 0.036 * (1 - u ** 12),
       z + (1 - u * u) * 0.071 * (2 * t - 1),
     ];
   };
@@ -450,8 +472,8 @@ function cabin(p: Coachwork) {
     }
     for (const [u, width, f] of [
       [0.129, 0.004, chrome],
-      [0.503, 0.023, cherry],
-      [0.483, 0.003, chrome],
+      [0.502, 0.016, cherry],
+      [0.484, 0.003, chrome],
       [0.928, 0.006, chrome],
     ] as const)
       p.skin.patch(
@@ -505,9 +527,110 @@ function plate(p: Coachwork, s: number, y: number, z: number) {
   });
 }
 
+/** The original open car has 25 cm of daylight under the sill, a gap
+ * above the tyres and no return from the lower intake to the floor.
+ * Close those surfaces in the existing trim batch, preserving all pivots. */
+function roadsterLowerBody(p: Coachwork) {
+  const span = steps(30, -1, 1);
+  const outside = [0, 0.09, 0.28, 0.72, 0.95, 1];
+  for (const side of [-1, 1]) {
+    const axis = [side, 0, 0];
+    for (const axle of [-1.4, 1.38]) {
+      const angles = steps(28, 0, Math.PI);
+      const lip = (a: number, t: number, inset = 0): Point => {
+        const radius = 0.39 + 0.064 * t;
+        const dz = -Math.cos(a);
+        const slope = dz * Math.sign(axle);
+        const crown = axle > 0 ? 0.96 : 0.97;
+        const x = crown - (slope > 0 ? 0.023 : 0.061) * slope ** 2;
+        return [
+          side *
+            (x +
+              0.006 +
+              0.011 * Math.sin(Math.PI * t) -
+              0.061 * t ** 3 -
+              inset),
+          0.36 + radius * Math.sin(a),
+          axle + radius * dz,
+        ];
+      };
+      p.skin.patch(scarlet, angles, outside, lip, axis);
+      p.skin.patch(
+        dark,
+        angles,
+        [0, 1],
+        (a, v) => lip(a, 0, 0.167 * v),
+        [0, -1, 0],
+      );
+    }
+    // Concave door sill, with a narrow dark return on the underside.
+    const rocker = (u: number, v: number): Point => [
+      side * (0.894 + 0.019 * u * u - 0.035 * (1 - v) ** 4 - 0.05 * v ** 4),
+      0.159 + 0.183 * v + 0.023 * u ** 4,
+      0.946 * u - 0.01,
+    ];
+    p.skin.patch(scarlet, span, outside, rocker, axis);
+    p.skin.patch(
+      dark,
+      span,
+      [0, 1],
+      (u, v) => {
+        const [x, y, z] = rocker(u, 0);
+        return [x + side * (0.028 - 0.032 * v), y - 0.022 * (1 - v), z];
+      },
+      axis,
+    );
+    p.skin.patch(
+      dark,
+      span,
+      [0, 1],
+      (u, v) => {
+        const [x, y, z] = rocker(u, 0);
+        return [x + side * (0.028 - 0.171 * v), y - 0.022, z];
+      },
+      [0, -1, 0],
+    );
+    for (const end of [-1, 1]) {
+      // Tuck each end behind the overhang as it reaches the bodywork.
+      p.skin.patch(
+        scarlet,
+        steps(10),
+        outside,
+        (u, v) => [
+          side *
+            (0.916 - 0.162 * u * u - 0.036 * (1 - v) ** 2 - 0.017 * v ** 4),
+          0.182 + 0.144 * v + u * (end > 0 ? -0.012 : 0.021),
+          end * mix(end > 0 ? 1.842 : 1.862, end > 0 ? 2.25 : 2.215, u),
+        ],
+        axis,
+      );
+    }
+  }
+  for (const end of [-1, 1]) {
+    const aft = end < 0;
+    const valance = (u: number, v: number): Point => [
+      u * (aft ? 0.763 : 0.799),
+      (aft ? 0.186 : 0.139) + 0.119 * v + 0.033 * u ** 6,
+      end * ((aft ? 2.316 : 2.329) - 0.099 * u ** 8 - 0.041 * (1 - v) ** 2),
+    ];
+    p.skin.patch(dark, span, outside, valance, [0, 0, end]);
+    p.skin.patch(
+      steel,
+      span,
+      [0, 1],
+      (u, t) => {
+        const [x, y, z] = valance(u, 0);
+        return [x, y + 0.011 * t, z + end * (0.014 + 0.004 * t)];
+      },
+      [0, 0, end],
+    );
+  }
+}
+
 /** A thin outer lens follows the original swept lamps. The projector cells,
  * directional strip and rear diffuser remain part of one trim draw. */
 function roadsterTrim(p: Coachwork) {
+  roadsterLowerBody(p);
   const projector: Coat = [0xccf1ff, 0.16, 0.14],
     smoked: Coat = [0x1a2631, 0.17, 0.43];
   const up = [0, 1, 0],
@@ -1019,7 +1142,7 @@ function install(
   if (classic) {
     classicBody(p);
     for (const child of root.children) hide(child);
-    for (const x of [-0.892, 0.892])
+    for (const x of [-0.841, 0.841])
       for (const z of axles) mount(root, x, 0.36, z);
   } else {
     roadsterTrim(p);
@@ -1031,7 +1154,12 @@ function install(
         const spin = child.children[0];
         if (!(spin instanceof THREE.Group)) continue;
         for (const part of spin.children) hide(part);
-        mount(spin);
+        // Seat the tyre inside the arch while preserving the authored
+        // steering pivot, tyre radius, contact height and suspension.
+        mount(
+          spin,
+          Math.sign(child.position.x) * (0.837 - Math.abs(child.position.x)),
+        );
       } else if (
         child instanceof THREE.Mesh &&
         child.material instanceof THREE.MeshStandardMaterial

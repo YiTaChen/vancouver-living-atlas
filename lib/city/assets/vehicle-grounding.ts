@@ -151,9 +151,15 @@ export function updateVehicleGrounding(city: CityEngine) {
   if (state.model !== model) {
     reset(state);
     const spec = street?.profile;
-    if (spec) body.set(spec.width / 2, spec.length / 2, spec.axle, spec.axle);
-    else body.set(0.97, classic ? 2.395 : 2.285, classic ? 1.35 : 1.38, 1.4);
-    track.value = spec ? spec.width / 2 - 0.093 : classic ? 0.892 : 0.94;
+    if (spec) {
+      body.set(
+        spec.width / 2,
+        spec.length / 2,
+        spec.axle + spec.axleOffset,
+        spec.axle - spec.axleOffset,
+      );
+    } else body.set(0.97, classic ? 2.395 : 2.285, classic ? 1.35 : 1.38, 1.4);
+    track.value = spec?.track ?? (classic ? 0.841 : 0.837);
     const { width, height } = mesh.geometry.parameters;
     mesh.scale.set(
       ((body.x + margin) * 2) / width,

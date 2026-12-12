@@ -32,8 +32,8 @@ export function buildCloseCar(id: StreetCarId) {
     index.set(shell);
     for (let corner = 0; corner < 4; corner++) {
       const start = bodyCount + corner * wheelCount;
-      const x = (corner < 2 ? -1 : 1) * (spec.width / 2 - 0.093);
-      const z = (corner % 2 ? 1 : -1) * spec.axle;
+      const x = (corner < 2 ? -1 : 1) * spec.track;
+      const z = spec.axleOffset + (corner % 2 ? 1 : -1) * spec.axle;
       for (let v = start; v < start + wheelCount; v++) {
         position[3 * v] += x;
         position[3 * v + 1] += spec.radius;

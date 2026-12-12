@@ -185,8 +185,8 @@ export function buildStreetBody(
   if (detail !== 'player') {
     for (const side of [-1, 1])
       for (const end of [-1, 1]) {
-        const x = side * (spec.width / 2 - 0.093),
-          z = end * spec.axle;
+        const x = side * spec.track,
+          z = spec.axleOffset + end * spec.axle;
         p.wheel = [x, spec.radius, z, spec.radius];
         wheel(p, spec, detail, x, spec.radius, z);
       }

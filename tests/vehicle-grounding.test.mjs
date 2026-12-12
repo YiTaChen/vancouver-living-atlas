@@ -83,13 +83,13 @@ test('one pilot draw covers every wheelbase and follows both grade and bank with
     assert.deepEqual(shader.uniforms.atlasBody.value.toArray(), [
       profile.width / 2,
       profile.length / 2,
-      profile.axle,
-      profile.axle,
+      profile.axle + profile.axleOffset,
+      profile.axle - profile.axleOffset,
     ]);
-    const track = profile.width / 2 - 0.093;
+    const { track, axle, axleOffset } = profile;
     close(shader.uniforms.atlasTrack.value, track);
     for (const x of [-track, track])
-      for (const z of [-profile.axle, profile.axle]) {
+      for (const z of [axleOffset - axle, axleOffset + axle]) {
         const tyre = group.localToWorld(new THREE.Vector3(x, 0, z));
         close(tyre.y, road(tyre.x, tyre.z));
         const uv = shadow.localToWorld(
@@ -115,8 +115,11 @@ test('one pilot draw covers every wheelbase and follows both grade and bank with
 });
 
 test('cabin, water, on foot and teleport clear the old pose, and both original chassis use their own tyre offset', () => {
-  const { city, n, shadow } = fixture();
+  const { city, n, shadow, material } = fixture();
   update(city);
+  const shader = { ...THREE.ShaderLib.basic, uniforms: {} };
+  material.onBeforeCompile(shader);
+  close(shader.uniforms.atlasTrack.value, 0.841);
   close(n.car.matrix.elements[13], n.car.position.y - 0.2);
   n.car.visible = false;
   update(city);
@@ -125,13 +128,14 @@ test('cabin, water, on foot and teleport clear the old pose, and both original c
   n.car.visible = true;
   n.carModel = 'roadster';
   update(city);
+  close(shader.uniforms.atlasTrack.value, 0.837);
   assert.ok(shadow.visible);
   close(n.car.matrix.elements[13], n.car.position.y - 0.21);
   n.car.position.set(-34, road(-34, 12) + 0.2, 12);
   n.car.rotation.y = 1.13;
   update(city);
   const wheel = n.roadster.group.localToWorld(
-    new THREE.Vector3(-0.94, 0.01, 1.38),
+    new THREE.Vector3(-0.837, 0.01, 1.38),
   );
   assert.ok(Math.abs(wheel.y - road(wheel.x, wheel.z)) < 0.0002);
   n.surface = 'water';

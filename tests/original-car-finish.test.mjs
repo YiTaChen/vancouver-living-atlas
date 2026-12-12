@@ -192,6 +192,68 @@ test('a fleet vehicle never triggers a legacy rebuild and the Classic still dent
   }
 });
 
+test('stock tyres sit inside the wings and the sills sit below the hubs at rest', () => {
+  const { city, navigation: nav, dispose } = fixture();
+  try {
+    nav.wheelDistance = 0;
+    nav.steering = 0;
+    for (const classic of [true, false]) {
+      nav.classicCar.visible = classic;
+      nav.roadster.group.visible = !classic;
+      nav.carModel = classic ? 'classic' : 'roadster';
+      updateOriginalCarFinish(city);
+      const group = classic ? nav.classicCar : nav.roadster.group;
+      const { geometry } = group.getObjectByName(
+        classic ? 'Classic touring saloon' : 'Open roadster trim',
+      );
+      const { position } = geometry.attributes;
+      // Measure at the middle of a door, excluding the undertray and exhaust.
+      let sill = Infinity;
+      for (let i = 0; i < position.count; i++) {
+        if (
+          Math.abs(position.getX(i)) > 0.84 &&
+          Math.abs(position.getZ(i)) < 0.15
+        )
+          sill = Math.min(sill, position.getY(i));
+      }
+      assert.ok(sill > 0.12 && sill < 0.21, 'low sill with ground clearance');
+      if (classic) {
+        const size = geometry.boundingBox.getSize(new THREE.Vector3());
+        assert.ok(size.y < 1.4 && geometry.boundingBox.max.y < 1.53);
+        assert.ok(geometry.boundingBox.max.y / size.z > 0.3);
+      }
+      for (const wheel of visibleWheels(group)) {
+        const center = wheel.getWorldPosition(new THREE.Vector3());
+        const radius = wheel.geometry.boundingBox.max.y;
+        assert.ok(Math.abs(center.y - radius - (classic ? 0 : 0.01)) < 1e-6);
+        assert.ok(
+          Math.abs(Math.abs(center.x) - (classic ? 0.841 : 0.837)) < 1e-6,
+        );
+        const outer = Math.abs(center.x) + wheel.geometry.boundingBox.max.x;
+        let lip = Infinity,
+          wing = 0;
+        for (let i = 0; i < position.count; i++) {
+          const y = position.getY(i),
+            x = position.getX(i) * Math.sign(center.x);
+          if (
+            Math.abs(position.getZ(i) - center.z) > 0.002 ||
+            x < 0.92 ||
+            y < center.y + radius
+          )
+            continue;
+          lip = Math.min(lip, y);
+          wing = Math.max(wing, x);
+        }
+        const gap = lip - center.y - radius;
+        assert.ok(gap > 0.025 && gap < 0.055, 'tyre crown clearance');
+        assert.ok(outer <= wing, 'outer sidewall is under the fender');
+      }
+    }
+  } finally {
+    dispose();
+  }
+});
+
 test('the open Roadster keeps the source pivots, glass and pilot, and added resources dispose once', () => {
   const { city, navigation: nav, dispose } = fixture();
   try {

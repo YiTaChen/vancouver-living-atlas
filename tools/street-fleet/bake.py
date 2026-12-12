@@ -114,7 +114,10 @@ order='sport coupe muscle rally sedan wagon hatch taxi patrol suv pickup van cam
 for i,key in enumerate(order):
     src=json.loads((root/(key+'.json')).read_text())
     spec=src['spec']
-    sockets=[((spec['width']/2-.093)*side,spec['radius'],spec['axle']*end) for side in [-1,1] for end in [-1,1]]
+    sockets=[
+        (side*spec['track'],spec['radius'],spec['axleOffset']+end*spec['axle'])
+        for side in [-1,1] for end in [-1,1]
+    ]
     ao=shade(src,sockets)
     data[key]=[len(ao),encode(ao)]
     print(key,'vertices',len(ao),'baked bytes',len(data[key][1]),flush=True)

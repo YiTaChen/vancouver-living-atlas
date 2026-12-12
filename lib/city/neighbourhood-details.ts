@@ -395,10 +395,11 @@ export class NeighbourhoodDetails {
         (this.e.data.roadRelief?.(a, b) ?? this.e.elevation(a, b)) + 1.05;
       return this.e.data.roadSurface?.sample(a, b, anchor) ?? anchor;
     };
-    const front = sample(spec.axle),
-      rear = sample(-spec.axle);
-    car.position.set(x, (front + rear) / 2 + 0.01, z);
-    car.rotation.set(Math.atan2(rear - front, 2 * spec.axle), yaw, 0, 'YXZ');
+    const front = sample(spec.axleOffset + spec.axle),
+      rear = sample(spec.axleOffset - spec.axle),
+      grade = (front - rear) / (2 * spec.axle);
+    car.position.set(x, (front + rear) / 2 - spec.axleOffset * grade + 0.01, z);
+    car.rotation.set(-Math.atan(grade), yaw, 0, 'YXZ');
     car.name = 'Curbside ' + spec.name;
     this.root.add(car);
     this.cars.set(index, car);

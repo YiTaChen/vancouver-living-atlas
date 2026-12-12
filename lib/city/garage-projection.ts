@@ -128,7 +128,7 @@ export function garageProjection(
     preview: Uint8ClampedArray | undefined;
   const target = spec.height * 0.49,
     distance = 13.35,
-    elevation = 0.171;
+    elevation = 0.082;
   const c = Math.cos(elevation),
     s = Math.sin(elevation);
   const eyeY = target + distance * s;
@@ -481,13 +481,13 @@ export function garageProjection(
     const gx = px * hit,
       gz = distance * c - (distance * c - py * s) * hit;
     const x = Math.abs(gx * ca + gz * sa),
-      z = Math.abs(gz * ca - gx * sa);
+      z = gz * ca - gx * sa;
     const dx = Math.max(0, x - spec.width * 0.34),
-      dz = Math.max(0, z - spec.length * 0.375);
+      dz = Math.max(0, Math.abs(z) - spec.length * 0.375);
     const spread = dx * dx + dz * dz;
     if (spread > 1.2) return 0;
-    const wheelX = x - (spec.width * 0.5 - 0.093),
-      wheelZ = z - spec.axle;
+    const wheelX = x - spec.track,
+      wheelZ = Math.abs(z - spec.axleOffset) - spec.axle;
     const tyre = wheelX * wheelX + wheelZ * wheelZ * 0.47;
     const pool =
       0.47 * ramp(1 - spread / 1.2) ** 4 + 0.39 * ramp(1 - spread / 0.49) ** 2;

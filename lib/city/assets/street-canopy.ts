@@ -48,18 +48,22 @@ export function canopy(body: Coachwork) {
     return body.deck(tall ? 0.969 : fast ? 0.899 : 0.932, z);
   };
   const inset = shape[4];
-  const endRise = tall ? 0.027 : fast ? 0.068 : 0.055;
-  const crown = tall ? 0.048 : 0.057;
+  const endRise = tall ? 0.034 : fast ? 0.046 : 0.062;
+  const crown = tall ? 0.05 : fast ? 0.041 : 0.055;
   const topSide = (t: number): P => [
     body.w - inset - 0.046 + (tall ? 0.014 : 0.038) * arch(t),
-    h - crown - endRise * (1 - arch(t)),
+    h -
+      crown -
+      endRise *
+        (1 - arch(t)) ** (tall ? 1.8 : 1.32) *
+        (id === 'coupe' ? 1.37 - 0.68 * t : 1),
     line(t),
   ];
   const sidePoint = (sign: number, t: number, v: number, d = 0): P => {
     const [bx, by, bz] = shoulder(t);
     const [tx, ty, tz] = topSide(t);
-    const sweep = (tall ? 0.13 : 0.36) * v * (1 - v);
-    const x = mix(bx, tx, v) + (0.024 + (tall ? 0.002 : 0.013)) * arch(v);
+    const sweep = (tall ? 0.089 : fast ? 0.175 : 0.266) * v * (1 - v);
+    const x = mix(bx, tx, v) + (0.024 + (tall ? 0.001 : 0.006)) * arch(v);
     const kick =
       (1 - t) ** 3 *
       (id === 'sport' ? 0.092 : id === 'coupe' || id === 'hatch' ? 0.052 : 0);
@@ -224,16 +228,19 @@ export function canopy(body: Coachwork) {
       );
 
     const sideAxis = [sign, 0, 0];
-    const lower = tall ? 0.084 : fast ? 0.055 : 0.048;
+    const lower = tall ? 0.073 : fast ? 0.04 : 0.044;
     const cutout = (t: number, v: number, d = 0) => sidePoint(sign, t, v, d);
     if (!full) {
       const cols = mid ? [0, 0.5, 1] : [0, 0.27, 0.55, 0.82, 1];
       p.patch(glass, cols, levels, (u, v) => cutout(u, v), sideAxis);
       const post = (a: number, b: number, f: Finish) =>
         p.patch(f, [a, b], [0, 1], (u, v) => cutout(u, v, 0.009), sideAxis);
-      post(0, id === 'van' ? 0.656 : fast ? 0.163 : 0.077, pillar);
+      post(0, id === 'van' ? 0.66 : fast ? 0.2 : 0.077, pillar);
       post(0.952, 1, pillar);
-      if (!twoDoor && id !== 'van') post(0.48, 0.518, trim);
+      if (!twoDoor && id !== 'van') {
+        const b = (body.doorPost - rear) / (nose - rear);
+        post(b - 0.018, b + 0.018, trim);
+      }
       if (!mid)
         p.box(
           roof,
@@ -254,25 +261,25 @@ export function canopy(body: Coachwork) {
     const left = (v: number) => {
       const bar =
         id === 'van'
-          ? 0.685
+          ? 0.673
           : id === 'pickup'
-            ? 0.098
+            ? 0.107
             : id === 'sport'
-              ? 0.25
+              ? 0.334
               : id === 'muscle'
-                ? 0.195
+                ? 0.229
                 : fast
-                  ? 0.182
+                  ? 0.206
                   : tall
                     ? 0.053
                     : 0.082;
       return (
         bar +
-        (id === 'van' ? -0.08 : fast ? -0.097 : -0.01) * v +
+        (id === 'van' ? 0.058 : fast ? -0.11 : -0.002) * v +
         (id === 'van' ? 0.004 : 0.025) * fillet(v)
       );
     };
-    const right = (v: number) => 0.956 + 0.003 * v - 0.017 * fillet(v);
+    const right = (v: number) => (tall ? 0.965 : 0.957) - 0.017 * fillet(v);
     const inside = (t: number, v: number, d = 0) =>
       cutout(mix(left(v), right(v), t), v, d);
     const band = (
@@ -345,11 +352,41 @@ export function canopy(body: Coachwork) {
       );
     };
     if (!twoDoor && id !== 'van') {
-      post(0.544, 0.021, -0.042, lacquer);
-      post(0.545, 0.0018, -0.042, satin);
+      // Place the pillar in metres. A fixed percentage of the opening
+      // drifts away from the front door as the roof and sill taper.
+      const doorPillar = (
+        z: number,
+        width: number,
+        rake: number,
+        material: Finish,
+      ) =>
+        p.patch(
+          material,
+          [-1, 0, 1],
+          steps(13, lower + 0.031, 0.962),
+          (u, v) => {
+            const z0 = cutout(0, v)[2],
+              z1 = cutout(1, v)[2];
+            const target = z + u * width - rake * v;
+            return cutout(
+              (target - z0) / (z1 - z0),
+              v,
+              0.005 + 0.003 * (1 - u * u),
+            );
+          },
+          sideAxis,
+        );
+      const rake = tall ? 0.044 : 0.078;
+      doorPillar(body.doorPost, tall ? 0.057 : 0.048, rake, lacquer);
+      doorPillar(body.doorPost, 0.0028, rake, satin);
       if (tall || id === 'wagon')
-        post(0.246, 0.022, -0.018, id === 'camper' ? cream : pillar);
-      else post(0.155, 0.009, -0.045, seal);
+        doorPillar(
+          id === 'camper' ? -1.36 : -1.27,
+          0.064,
+          -0.024,
+          id === 'camper' ? cream : pillar,
+        );
+      else post(0.163, 0.008, -0.028, seal);
     } else if (id === 'coupe' || id === 'muscle')
       post(0.229, 0.014, -0.069, lacquer);
     if (id === 'van') {
@@ -375,10 +412,10 @@ export function canopy(body: Coachwork) {
       );
     }
     // Turn-signal mirrors on a swept stalk with a convex housing.
-    const z = nose - (id === 'sport' ? 0.348 : tall ? 0.218 : 0.282);
-    const y = body.height(z) + 0.133;
-    const x = body.w + 0.061;
-    const w = Math.min(0.111, 1.152 - x);
+    const z = nose - (id === 'sport' ? 0.414 : tall ? 0.315 : 0.276);
+    const y = body.height(z) + (tall ? 0.154 : fast ? 0.102 : 0.118);
+    const x = body.w + 0.042;
+    const w = Math.min(tall ? 0.113 : 0.101, 1.152 - x);
     const stalk = (t: number) =>
       steps(8, 0, Math.PI * 2)
         .slice(0, -1)

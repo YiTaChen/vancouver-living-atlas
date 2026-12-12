@@ -44,9 +44,9 @@ export function makeStreetCar(id: StreetCarId, paint = streetCar(id).paint) {
       const wheel = new THREE.Mesh(tyre, material);
       wheel.name = end === 1 ? 'Front wheel' : 'Rear wheel';
       wheel.position.set(
-        side * (spec.width / 2 - 0.093),
+        side * spec.track,
         spec.radius,
-        spec.axle * end,
+        spec.axleOffset + end * spec.axle,
       );
       wheel.rotation.order = 'YXZ';
       wheel.receiveShadow = true;

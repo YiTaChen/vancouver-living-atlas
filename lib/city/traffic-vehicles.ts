@@ -753,15 +753,14 @@ export class TrafficVehicleAssets {
       this.dummy.rotation.set(0, yaw, 0);
       if (lod < 2) {
         const halfAxle = actor?.spec.axle ?? (model === 'suv' ? 1.39 : 1.35),
-          halfTrack = actor
-            ? actor.spec.width / 2 - 0.093
-            : model === 'suv'
-              ? 0.81
-              : 0.785,
+          offset = actor?.spec.axleOffset ?? 0,
+          halfTrack = actor?.spec.track ?? (model === 'suv' ? 0.81 : 0.785),
           dx = Math.sin(yaw),
           dz = Math.cos(yaw),
-          front = roadHeight(x + dx * halfAxle, z + dz * halfAxle),
-          rear = roadHeight(x - dx * halfAxle, z - dz * halfAxle),
+          frontZ = offset + halfAxle,
+          rearZ = offset - halfAxle,
+          front = roadHeight(x + dx * frontZ, z + dz * frontZ),
+          rear = roadHeight(x + dx * rearZ, z + dz * rearZ),
           right = roadHeight(x + dz * halfTrack, z - dx * halfTrack),
           left = roadHeight(x - dz * halfTrack, z + dx * halfTrack),
           grade = (front - rear) / (2 * halfAxle),
@@ -773,7 +772,8 @@ export class TrafficVehicleAssets {
         this.right.crossVectors(this.up, this.forward).normalize();
         this.roadRotation.makeBasis(this.right, this.up, this.forward);
         this.dummy.quaternion.setFromRotationMatrix(this.roadRotation);
-        rootY = (front + rear) / 2;
+        // Interpolate back from the axle midpoint to the route's body centre.
+        rootY = (front + rear) / 2 - offset * grade;
       }
       this.dummy.position.set(x, rootY, z);
       this.dummy.updateMatrix();
