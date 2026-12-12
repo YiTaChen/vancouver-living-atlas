@@ -3,6 +3,14 @@ import type { Programme } from '../city/city-events-state';
 import type { StreetCarId } from '../city/street-car-specs';
 
 const en = {
+  christmas: 'Christmas lights',
+  stops: {
+    gallery: 'Gallery tree',
+    market: 'Christmas market',
+    hope: 'Lights of Hope',
+    sails: 'Canada Place',
+    robson: 'Robson Street',
+  },
   holiday: 'Christmas lights and decorations',
   loadProgramme: 'Load programme',
   programmeError: 'Choose a Studio JSON file up to 16 KiB.',
@@ -60,6 +68,14 @@ const en = {
 const copy = {
   en,
   'zh-Hant': {
+    christmas: '聖誕夜景',
+    stops: {
+      gallery: '美術館聖誕樹',
+      market: '海濱聖誕市集',
+      hope: '希望之光',
+      sails: '加拿大廣場五帆',
+      robson: 'Robson 街燈',
+    },
     holiday: '聖誕街燈與裝飾',
     loadProgramme: '載入編排',
     programmeError: '請選擇煙火工作室匯出的 JSON 檔，大小不可超過 16 KiB。',
@@ -111,6 +127,14 @@ const copy = {
     },
   },
   'zh-Hans': {
+    christmas: '圣诞夜景',
+    stops: {
+      gallery: '美术馆圣诞树',
+      market: '海滨圣诞市集',
+      hope: '希望之光',
+      sails: '加拿大广场五帆',
+      robson: 'Robson 街灯',
+    },
     holiday: '圣诞街灯与装饰',
     loadProgramme: '载入编排',
     programmeError: '请选择烟花工作室导出的 JSON 文件，大小不可超过 16 KiB。',
@@ -162,6 +186,14 @@ const copy = {
     },
   },
   fr: {
+    christmas: 'Illuminations de Noël',
+    stops: {
+      gallery: 'Sapin du musée',
+      market: 'Marché de Noël',
+      hope: 'Lumières de l’espoir',
+      sails: 'Canada Place',
+      robson: 'Rue Robson',
+    },
     holiday: 'Illuminations et décorations de Noël',
     loadProgramme: 'Charger un spectacle',
     programmeError: 'Choisissez un fichier JSON du Studio de 16 Kio maximum.',
@@ -218,6 +250,14 @@ const copy = {
     },
   },
   es: {
+    christmas: 'Luces navideñas',
+    stops: {
+      gallery: 'Árbol de la galería',
+      market: 'Mercado navideño',
+      hope: 'Luces de esperanza',
+      sails: 'Canada Place',
+      robson: 'Calle Robson',
+    },
     holiday: 'Luces y adornos de Navidad',
     loadProgramme: 'Cargar programa',
     programmeError: 'Elige un archivo JSON del Studio de hasta 16 KiB.',
@@ -273,6 +313,14 @@ const copy = {
     },
   },
   de: {
+    christmas: 'Weihnachtslichter',
+    stops: {
+      gallery: 'Baum am Museum',
+      market: 'Weihnachtsmarkt',
+      hope: 'Hoffnungslichter',
+      sails: 'Canada Place',
+      robson: 'Robson Street',
+    },
     holiday: 'Weihnachtsbeleuchtung und Dekoration',
     loadProgramme: 'Programm laden',
     programmeError: 'Wähle eine JSON-Datei aus dem Studio mit maximal 16 KiB.',
@@ -328,6 +376,14 @@ const copy = {
     },
   },
   ja: {
+    christmas: 'クリスマスの夜景',
+    stops: {
+      gallery: '美術館のツリー',
+      market: 'クリスマス市',
+      hope: '希望の光',
+      sails: 'カナダプレース',
+      robson: 'ロブソン通り',
+    },
     holiday: 'クリスマスのイルミネーションと飾り',
     loadProgramme: '演目を読み込む',
     programmeError:
@@ -383,6 +439,14 @@ const copy = {
     },
   },
   ko: {
+    christmas: '크리스마스 야경',
+    stops: {
+      gallery: '미술관 트리',
+      market: '크리스마스 마켓',
+      hope: '희망의 빛',
+      sails: '캐나다 플레이스',
+      robson: '롭슨 거리',
+    },
     holiday: '크리스마스 조명과 장식',
     loadProgramme: '프로그램 불러오기',
     programmeError: '스튜디오에서 저장한 16 KiB 이하의 JSON 파일을 선택하세요.',
@@ -438,6 +502,14 @@ const copy = {
     },
   },
   uk: {
+    christmas: 'Різдвяні вогні',
+    stops: {
+      gallery: 'Ялинка біля галереї',
+      market: 'Різдвяний ярмарок',
+      hope: 'Вогні надії',
+      sails: 'Канада-Плейс',
+      robson: 'Вулиця Робсон',
+    },
     holiday: 'Різдвяна ілюмінація та прикраси',
     loadProgramme: 'Завантажити програму',
     programmeError: 'Виберіть файл JSON зі студії розміром до 16 КіБ.',
@@ -494,6 +566,14 @@ const copy = {
     },
   },
   ru: {
+    christmas: 'Рождественские огни',
+    stops: {
+      gallery: 'Ёлка у галереи',
+      market: 'Рождественская ярмарка',
+      hope: 'Огни надежды',
+      sails: 'Канада-Плейс',
+      robson: 'Улица Робсон',
+    },
     holiday: 'Рождественские огни и украшения',
     loadProgramme: 'Загрузить программу',
     programmeError: 'Выберите файл JSON из студии размером до 16 КиБ.',

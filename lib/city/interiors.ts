@@ -1448,6 +1448,7 @@ export class PublicInteriors {
       if (site.envelope) site.envelope.visible = this.e.settings.buildings;
       const cut =
         this.cutawayEnabled &&
+        !(site.id === 'canada' && this.e.events?.viewingSails) &&
         this.e.settings.mode === 'orbit' &&
         near &&
         this.e.camera.position.y > site.origin.y + site.floor + 10 &&

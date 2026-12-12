@@ -843,6 +843,8 @@ export class StreetNavigation {
     )) return false;
     const interior = this.e.interiors?.clear(x,z,mode);
     if(interior !== undefined) return interior;
+    if (this.e.events?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.3))
+      return false;
     if (this.e.neighbourhoodDetails?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.3))
       return false;
     if (this.e.streetFurniture?.blocked(x, z, pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.35, pendingFurniture))

@@ -623,6 +623,8 @@ export class CityPedestrians {
         distanceM,
       });
     }
+    if (this.streetVisible)
+      this.e.events?.addVisitors?.(poses, this.selector.profile.total, now);
     this.rendered = poses.length;
     this.renderedIds = poses.map((p) => p.actorId);
     this.renderer.update(poses);

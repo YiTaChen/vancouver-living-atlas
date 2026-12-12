@@ -2466,6 +2466,40 @@ function Home() {
               }}
             />
           </label>
+          {holiday && (
+            <fieldset
+              className="vla-holiday-stops"
+              disabled={settings.mode !== 'orbit' || !!placing || !ready || skyTrainActive}
+            >
+              <legend>{winter.christmas} · 21:00</legend>
+              <div>
+                {(['gallery', 'market', 'hope', 'sails', 'robson'] as const).map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-stop={id}
+                    onClick={() => {
+                      const city = engine.current;
+                      if (!city?.events?.holidayStop(id)) return;
+                      setTour(false);
+                      setLocalOrbit(false);
+                      setView(id === 'sails' ? 'canada' : 'downtown');
+                      change({
+                        autoRotate: false,
+                        buildings: true,
+                        ...(id === 'robson' ? { trees: true } : {}),
+                      });
+                      changeClock({ hour: 21 });
+                      setPanel(null);
+                      setMobilePanel(null);
+                    }}
+                  >
+                    {winter.stops[id]}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <fieldset className="vla-programmes">
             <legend>{winter.programme}</legend>
             <div>

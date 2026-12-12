@@ -1,8 +1,18 @@
+import type { PedestrianRenderPose } from './city-life/pedestrian-renderer';
 import type { CityEngine } from './engine';
 import { VIEWS } from './types';
 import { EventSchedule, type Programme, type Show } from './city-events-state';
 import { BARGE, BayFireworks } from './bay-fireworks';
 import { HolidayLights } from './holiday-lights';
+
+import {
+  HolidayPlaces,
+  holidayBlocked,
+  holidayVisitors,
+  framingSails,
+  visitHoliday,
+  type HolidayStop,
+} from './holiday-places';
 
 export class CityEvents {
   readonly schedule = new EventSchedule();
@@ -10,7 +20,25 @@ export class CityEvents {
   private last: number | null = null;
   private bay: BayFireworks | null = null;
   private lights: HolidayLights | null = null;
-  constructor(private city: CityEngine) {}
+  private places: HolidayPlaces;
+  constructor(private city: CityEngine) {
+    this.places = new HolidayPlaces(city);
+  }
+  holidayStop(stop: HolidayStop) {
+    return this.holiday && visitHoliday(this.city, stop);
+  }
+  blocked(x: number, z: number, pad: number) {
+    return (
+      this.holiday && this.city.settings.buildings && holidayBlocked(x, z, pad)
+    );
+  }
+  get viewingSails() {
+    return this.holiday && framingSails(this.city);
+  }
+  addVisitors(poses: PedestrianRenderPose[], limit: number, now: number) {
+    if (this.holiday && this.city.settings.buildings)
+      holidayVisitors(this.city, poses, limit, now);
+  }
   resetTimebase() {
     this.last = null;
   }
@@ -66,9 +94,11 @@ export class CityEvents {
       this.lights = new HolidayLights(city);
     }
     this.lights?.update(this.holiday, now);
+    this.places.update(this.holiday, now);
   }
   dispose() {
     this.bay?.dispose();
     this.lights?.dispose();
+    this.places.dispose();
   }
 }

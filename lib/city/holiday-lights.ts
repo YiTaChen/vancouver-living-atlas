@@ -59,11 +59,6 @@ export class HolidayLights {
       blending: THREE.AdditiveBlending,
     }),
   );
-  private cones = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(1, 1, 12),
-    new THREE.MeshStandardMaterial({ roughness: 0.78 }),
-    count * 5,
-  );
   private ornaments = new THREE.InstancedMesh(
     new THREE.OctahedronGeometry(1),
     new THREE.MeshBasicMaterial(),
@@ -76,10 +71,10 @@ export class HolidayLights {
   private readonly matrix = new THREE.Matrix4();
   private readonly color = new THREE.Color();
   constructor(private city: CityEngine) {
-    this.batch.name = 'Holiday firs, ribbon ornaments and seawall lights';
+    this.batch.name = 'Holiday canopies, ribbon ornaments and seawall lights';
     this.batch.visible = false;
-    this.cones.count = this.ornaments.count = 0;
-    for (const mesh of [this.cones, this.ornaments, this.bulbs]) {
+    this.ornaments.count = 0;
+    for (const mesh of [this.ornaments, this.bulbs]) {
       mesh.userData.appearanceOnly = true;
       mesh.userData.cameraCollision = false;
       mesh.userData.travelOcclusion = false;
@@ -131,10 +126,10 @@ export class HolidayLights {
     }
   }
   update(enabled: boolean, time: number) {
-    if (this.cursor < this.city.detailedTrees!.trees.length) this.survey();
     const camera = this.city.camera.position;
     this.batch.visible = enabled && this.city.settings.trees && camera.y < 360;
     if (!this.batch.visible) return;
+    if (this.cursor < this.city.detailedTrees!.trees.length) this.survey();
     this.bulbs.material.uniforms.seconds.value = time / 1000;
     this.bulbs.material.uniforms.ratio.value =
       this.city.renderer.getPixelRatio();
@@ -165,7 +160,7 @@ export class HolidayLights {
       tint.setXYZ(i, this.color.r, this.color.g, this.color.b);
       size.setX(i++, s);
     };
-    this.cones.count = this.ornaments.count = 0;
+    this.ornaments.count = 0;
     const piece = (
       mesh: THREE.InstancedMesh,
       x: number,
@@ -183,8 +178,8 @@ export class HolidayLights {
     const gold = 0xffcd68;
     for (const t of nearby) {
       const { x, y, z, h, accent } = t;
-      const radius = h * 0.018 + 0.11;
-      const top = Math.min(4.6, h * 0.53);
+      const radius = h * 0.011 + 0.035;
+      const top = Math.min(6.9, h * 0.56);
       for (let j = 0; j < 42; j++) {
         const a = j * 0.74;
         point(
@@ -192,7 +187,7 @@ export class HolidayLights {
           y + 0.5 + (j * (top - 0.5)) / 42,
           z + Math.sin(a) * radius,
           j % 5 === 0 ? accent : gold,
-          0.45,
+          0.74,
         );
       }
       // A red bow, gold centre and two tails on four sides of the trunk.
@@ -225,89 +220,36 @@ export class HolidayLights {
           gold,
         );
       }
-      if (t.feature) {
-        const height = Math.min(5.9, h * 0.75);
-        for (let layer = 0; layer < 4; layer++) {
-          const w = height * (0.213 - layer * 0.038);
-          piece(
-            this.cones,
-            x,
-            y + height * (0.31 + layer * 0.17),
-            z,
-            w,
-            height * 0.41,
-            w,
-            layer % 2 ? 0x135f46 : 0x174938,
-          );
-          piece(
-            this.ornaments,
-            x,
-            y + height * (0.135 + layer * 0.17),
-            z + w,
-            0.102,
-            0.115,
-            0.102,
-            accent,
-          );
-        }
-        for (let j = 0; j < 110; j++) {
-          const f = j / 110,
-            a = j * 0.391,
-            r = height * (0.221 - 0.167 * f);
+      // Two scalloped runs follow the living crown. No second, conical
+      // tree over the trunk of a broadleaf. Retain the lamp cap per slot.
+      const bulbs = t.feature ? 65 : 52;
+      for (let band = 0; band < 2; band++) {
+        for (let j = 0; j < bulbs; j++) {
+          const a = (j * Math.PI * 2) / bulbs + band * 0.48;
+          const sag = 0.5 - 0.5 * Math.cos(5 * a);
+          const r = h * (band ? 0.248 : 0.218) + 0.045;
           point(
-            x + Math.sin(a) * r,
-            y + height * (0.125 + f * 0.81),
-            z + Math.cos(a) * r,
-            j % 4 === 0 ? accent : gold,
-            0.64,
-          );
-        }
-        for (let j = 0; j < 10; j++) {
-          const a = (Math.PI * j) / 5,
-            r = j % 2 ? 0.126 : 0.32;
-          point(
-            x + Math.sin(a) * r,
-            y + height * 1.065 + Math.cos(a) * r,
-            z,
-            0xffed82,
-            1,
-          );
-          point(
-            x,
-            y + height * 1.065 + Math.cos(a) * r,
-            z + Math.sin(a) * r,
-            0xffed82,
-            1,
-          );
-        }
-      } else {
-        for (let j = 0; j < 50; j++) {
-          const a = j * 0.38,
-            r = h * (0.22 + 0.026 * Math.cos(a * 2));
-          point(
-            x + Math.cos(a) * r,
-            y + h * (0.44 + j * 0.0055),
-            z + Math.sin(a) * r,
-            j % 4 === 0 ? accent : gold,
-            0.68,
+            x + r * Math.sin(a),
+            y + h * (0.535 + band * 0.182 - 0.071 * sag),
+            z + r * Math.cos(a),
+            j % 4 === 0 ? accent : j % 5 === 0 ? 0xfff1cb : gold,
+            j % 5 === 0 ? 1.28 : 0.94,
           );
         }
       }
     }
     this.bulbs.geometry.setDrawRange(0, i);
     for (const attr of [position, tint, size]) attr.needsUpdate = true;
-    for (const mesh of [this.cones, this.ornaments]) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
+    this.ornaments.instanceMatrix.needsUpdate = true;
+    if (this.ornaments.instanceColor)
+      this.ornaments.instanceColor.needsUpdate = true;
   }
   dispose() {
     this.batch.removeFromParent();
-    for (const m of [this.bulbs, this.cones, this.ornaments]) {
+    for (const m of [this.bulbs, this.ornaments]) {
       m.geometry.dispose();
       m.material.dispose();
     }
-    this.cones.dispose();
     this.ornaments.dispose();
   }
 }

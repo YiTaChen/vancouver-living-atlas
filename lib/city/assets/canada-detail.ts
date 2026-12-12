@@ -421,25 +421,31 @@ export function applyCanadaMembraneMaterial(
   material.transparent = false;
   material.opacity = 1;
   material.forceSinglePass = true;
-  material.customProgramCacheKey = () => 'canada-ptfe-membrane-v1';
+  material.customProgramCacheKey = () => 'canada-ptfe-membrane-v2';
+  // One shared switch per membrane, including the copy rebuilt by the worker.
+  const wash = { value: 0 };
+  material.userData.holidayWash = wash;
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.holidayWash = wash;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying vec2 vCanadaClothUV;',
+        '#include <common>\nvarying vec2 vCanadaClothUV; varying float vSailBay;',
       )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvCanadaClothUV=uv;',
+        '#include <begin_vertex>\nvCanadaClothUV=uv; vSailBay=ceil((position.z+31.8+48.6*uv.x-uv.y*24.55)/24.55-.035);',
       );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        '#include <common>\nvarying vec2 vCanadaClothUV;',
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
+    shader.fragmentShader =
+      'uniform float holidayWash;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying vec2 vCanadaClothUV; varying float vSailBay;',
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
         vec2 clothMetric=vCanadaClothUV*vec2(72.0,24.55);
         vec2 clothAA=max(fwidth(clothMetric),vec2(.001));
         float seamD=min(fract(vCanadaClothUV.x*7.0),1.0-fract(vCanadaClothUV.x*7.0))*(72.0/7.0);
@@ -452,29 +458,35 @@ export function applyCanadaMembraneMaterial(
         float tensionRipple=sin(vCanadaClothUV.y*175.0+vCanadaClothUV.x*19.0)*edgeLoad;
         float canadaBumpHeight=weave*.000035+tensionRipple*.0013;
         diffuseColor.rgb*=1.0-tape*.018+weave*.008;`,
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
         vec3 clothDpdx=dFdx(-vViewPosition),clothDpdy=dFdy(-vViewPosition);
         vec3 clothRx=cross(clothDpdy,normal),clothRy=cross(normal,clothDpdx);
         float clothDet=dot(clothDpdx,clothRx);
         vec3 clothGrad=sign(clothDet)*(dFdx(canadaBumpHeight)*clothRx+dFdy(canadaBumpHeight)*clothRy)/max(abs(clothDet),.000001);
         float clothGradLen=length(clothGrad);
         normal=normalize(normal-clothGrad*min(1.0,.10/max(clothGradLen,.00001)));`,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+tape*.07-weave*.018,0.0,1.0);',
-      )
-      .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+tape*.07-weave*.018,0.0,1.0);',
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+        float festive = smoothstep(.18,.82,mod(floor(vSailBay+.5),2.));
+        vec3 uplight = mix(vec3(.85,.006,.017),vec3(.004,.55,.105),festive);
+        float span = sin(3.14159265*vCanadaClothUV.y);
+        float rim = pow(abs(2.*vCanadaClothUV.x-1.),2.);
+        totalEmissiveRadiance = mix(totalEmissiveRadiance,
+          uplight*(.18+.55*span+.34*rim)+vec3(.06,.021,.006)*rim,holidayWash);
         #if NUM_DIR_LIGHTS > 0
           float clothBack=pow(max(0.0,dot(-normal,directionalLights[0].direction)),1.35);
           reflectedLight.indirectDiffuse+=diffuseColor.rgb*directionalLights[0].color*(.038*clothBack);
         #endif`,
-      );
+        );
   };
   material.userData.canadaMembrane = {
     originalProceduralMaterial: true,

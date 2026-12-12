@@ -313,3 +313,41 @@
   opacity: 0.5;
   cursor: default;
 }
+
+.vla-holiday-stops {
+  margin-top: 12px;
+  min-width: 0;
+}
+.vla-holiday-stops legend {
+  margin-bottom: 8px;
+  color: #f1d99c;
+  font-size: 14px;
+}
+.vla-holiday-stops > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.vla-holiday-stops button {
+  font-size: 13px;
+  min-height: 39px;
+  overflow-wrap: anywhere;
+  color: #f5e7c8;
+  line-height: 1.35;
+  background: #d598460e;
+  border: 1px solid #e5bd743b;
+  border-radius: 9px;
+  padding: 6px;
+  cursor: pointer;
+}
+.vla-holiday-stops button:last-child {
+  grid-column: span 2;
+}
+.vla-holiday-stops button:hover:enabled {
+  background: #dab06422;
+  border-color: #f6d58d94;
+}
+.vla-holiday-stops button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
