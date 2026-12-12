@@ -1,6 +1,6 @@
 import type { CityEngine } from './engine';
 import { VIEWS } from './types';
-import { EventSchedule } from './city-events-state';
+import { EventSchedule, type Programme, type Show } from './city-events-state';
 import { BARGE, BayFireworks } from './bay-fireworks';
 import { HolidayLights } from './holiday-lights';
 
@@ -14,21 +14,23 @@ export class CityEvents {
   resetTimebase() {
     this.last = null;
   }
-  watchBay() {
+  watchBay(programme?: Programme | Show) {
     const city = this.city;
     if (city.settings.mode !== 'orbit' || city.disposed || city.placement?.mode)
       return false;
     const clock = city.clock;
     if (
-      !this.schedule.show &&
-      !this.schedule.start(clock.calendarDay, clock.hour)
+      programme
+        ? !this.schedule.replay(clock.calendarDay, clock.hour, programme)
+        : !this.schedule.show &&
+          !this.schedule.start(clock.calendarDay, clock.hour)
     )
       return false;
     city.fly({
       ...VIEWS.find((v) => v.id === 'english')!,
       coord: BARGE,
-      targetHeight: 93,
-      distance: Math.max(515, 470 / city.camera.aspect),
+      targetHeight: 128,
+      distance: Math.max(552, 854 / city.camera.aspect),
       azimuth: 2.3,
       elevation: 0.05,
     });

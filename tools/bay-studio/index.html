@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#080f19" />
+  <title>English Bay · 煙火編排室</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #edf2f9;
+      --gold: #f9d695;
+      --faint: #9caebe;
+      --rule: #253446;
+      --blue: #101b2b;
+      --panel: #0c1623;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 1680px;
+      padding: 0 clamp(20px, 3.5vw, 76px);
+      color: var(--ink);
+      background:
+        radial-gradient(ellipse at 70% -20%, #112035 0, transparent 69%),
+        #080f19;
+      font:
+        15px/1.45 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang TC',
+        'Microsoft JhengHei',
+        system-ui,
+        sans-serif;
+    }
+    header,
+    button,
+    .row,
+    .toolbar,
+    .bar,
+    .label,
+    .logo,
+    footer,
+    .actions {
+      display: flex;
+      align-items: center;
+    }
+    header,
+    footer,
+    .label,
+    .bar {
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header {
+      padding: clamp(17px, 3vh, 33px) 0;
+    }
+    .logo {
+      gap: 13px;
+    }
+    #mark {
+      color: var(--gold);
+      width: 38px;
+      height: 38px;
+    }
+    h1 {
+      font:
+        400 35px/1.1 Georgia,
+        serif;
+      letter-spacing: -0.9px;
+      margin: 0 0 3px;
+    }
+    header small {
+      font-size: 14px;
+      letter-spacing: 0.18em;
+      padding: 1px 0 1px 18px;
+      margin-left: 7px;
+      border-left: 1px solid #354258;
+      color: #c0cddd;
+    }
+    .headnote {
+      font-size: 12px;
+      letter-spacing: 0.05em;
+      color: var(--faint);
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(290px, 23vw, 348px);
+      align-items: start;
+      gap: clamp(16px, 1.9vw, 34px);
+    }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      gap: 8px;
+      background: none;
+      justify-content: center;
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      cursor: pointer;
+      padding: 9px 12px;
+      touch-action: manipulation;
+      transition:
+        background 0.15s,
+        color 0.15s,
+        border-color 0.15s;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    button:not(:disabled):hover {
+      background: #263a50;
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid #ffe4a5;
+      outline-offset: 1px;
+    }
+    button[aria-pressed='true'] {
+      border-color: #907744;
+      background: linear-gradient(120deg, #332c22, #1b1d22);
+      color: var(--gold);
+    }
+    #theatre {
+      background: #0b1420;
+      border-radius: 13px;
+      overflow: hidden;
+      position: relative;
+      border: 1px solid #26374c;
+    }
+    #stage {
+      position: relative;
+      aspect-ratio: 16/9;
+      width: 100%;
+      background: #040b16;
+      overflow: hidden;
+    }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: pointer;
+    }
+    #theatre:fullscreen {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      border: none;
+      border-radius: 0;
+    }
+    #theatre:fullscreen #stage {
+      flex: 1;
+    }
+    #theatre:fullscreen .toolbar {
+      min-height: 62px;
+    }
+    .title {
+      position: absolute;
+      top: 19px;
+      left: 21px;
+      text-shadow: 0 1px 7px #000;
+      font-weight: 550;
+      letter-spacing: 0.06em;
+      pointer-events: none;
+    }
+    .title small {
+      font:
+        500 10px/1.2 -apple-system,
+        system-ui,
+        sans-serif;
+      display: block;
+      margin-bottom: 4px;
+      letter-spacing: 0.2em;
+      color: var(--gold);
+    }
+    #fallback {
+      display: none;
+      position: absolute;
+      inset: 15%;
+      background: #0d1925dc;
+      place-items: center;
+      text-align: center;
+      color: var(--gold);
+      border-radius: 15px;
+    }
+    .toolbar {
+      height: 58px;
+      gap: 10px;
+      padding: 0 14px;
+    }
+    svg {
+      flex-shrink: 0;
+      display: block;
+      overflow: visible;
+    }
+    .ico {
+      padding: 7px;
+      border: none;
+      color: #c1ccdb;
+    }
+    #play {
+      border-radius: 50%;
+      background: var(--gold);
+      color: #181918;
+      width: 34px;
+      height: 34px;
+      flex-shrink: 0;
+    }
+    #loop[aria-pressed='true'] {
+      color: var(--gold);
+      background: #292622;
+    }
+    time {
+      font:
+        12px ui-monospace,
+        SFMono-Regular,
+        monospace;
+      color: var(--faint);
+    }
+    #now {
+      color: var(--ink);
+    }
+    input[type='range'] {
+      flex: 1;
+      width: 0;
+      min-width: 0;
+      margin: 0 1px;
+      height: 27px;
+      cursor: pointer;
+      appearance: none;
+      background: transparent;
+      --track: linear-gradient(
+        90deg,
+        var(--gold) var(--pos),
+        #354354 var(--pos)
+      );
+      --pos: 0%;
+    }
+    input::-webkit-slider-runnable-track {
+      background: var(--track);
+      height: 4px;
+      border-radius: 2px;
+    }
+    input::-webkit-slider-thumb {
+      background: var(--gold);
+      height: 12px;
+      width: 12px;
+      border-radius: 50%;
+      appearance: none;
+      margin-top: -4px;
+    }
+    input::-moz-range-track {
+      background: var(--track);
+      height: 4px;
+      border-radius: 2px;
+    }
+    input::-moz-range-thumb {
+      height: 12px;
+      width: 12px;
+      border: none;
+      background: var(--gold);
+    }
+    #programmes {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 9px;
+      margin: 13px 0 0;
+    }
+    #programmes button {
+      padding: 13px 5px;
+      background-color: var(--panel);
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    #programmes small {
+      font:
+        italic 16px Georgia,
+        serif;
+      color: var(--faint);
+    }
+    #programmes button[aria-pressed='true'] small {
+      color: inherit;
+    }
+    #programmes #random {
+      color: var(--gold);
+    }
+    aside {
+      border: 1px solid var(--rule);
+      border-radius: 13px;
+      background: #0c1623d6;
+      padding: 18px 17px;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0;
+      letter-spacing: 0.09em;
+      font-weight: 600;
+    }
+    .label small {
+      font:
+        12px ui-monospace,
+        monospace;
+      letter-spacing: 0.08em;
+      color: #9cacc3;
+    }
+    #types {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 15px;
+    }
+    #types button {
+      font-size: 14px;
+      justify-content: flex-start;
+      gap: clamp(6px, 0.8vw, 14px);
+      padding: 0 clamp(6px, 0.7vw, 12px);
+      height: clamp(46px, 3.85vw, 61px);
+      white-space: nowrap;
+      border-color: #283749;
+      background-color: #111e2c;
+    }
+    #types button:hover {
+      background-color: #243448;
+    }
+    #types button[aria-pressed='true'] {
+      border-color: #907744;
+    }
+    #types svg {
+      width: clamp(28px, 2.5vw, 38px);
+      height: auto;
+    }
+    #switch {
+      display: flex;
+      border-radius: 8px;
+      margin-top: 14px;
+      background: #070e19;
+      padding: 4px;
+    }
+    #switch button {
+      flex: 1;
+      padding: 6px 4px;
+      font-size: 14px;
+      border: none;
+      border-radius: 5px;
+      color: var(--faint);
+    }
+    #switch [aria-pressed='true'] {
+      background: #273a4e;
+      color: #f4f9ff;
+    }
+    aside p {
+      margin: 15px 0 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--faint);
+    }
+    #composition {
+      margin-top: 16px;
+      padding: 15px 17px;
+      border: 1px solid var(--rule);
+      border-radius: 12px;
+      background: var(--panel);
+    }
+    #composition .bar {
+      flex-wrap: wrap;
+    }
+    #composition h2 {
+      font-size: 15px;
+    }
+    #composition small {
+      color: var(--faint);
+      font-weight: 400;
+      letter-spacing: 0;
+    }
+    #queue {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      margin-top: 13px;
+      color: #abc0d6;
+      font-size: 13px;
+    }
+    #queue button {
+      padding: 6px 9px;
+      background: #1b2b40;
+      color: #e7eef6;
+      font-size: 13px;
+      cursor: grab;
+    }
+    #queue button[data-playing] {
+      border-color: #dfa65f;
+      background: #352d20;
+      color: var(--gold);
+    }
+    #queue b {
+      font-size: 11px;
+      color: var(--gold);
+    }
+    #queue i {
+      font-style: normal;
+      color: var(--faint);
+      font-size: 15px;
+    }
+    .actions {
+      gap: 7px;
+      font-size: 13px;
+    }
+    .actions button {
+      padding: 7px 10px;
+    }
+    #apply {
+      background: var(--gold);
+      color: #141b27;
+    }
+    #files {
+      display: flex;
+      gap: 6px;
+    }
+    #files button {
+      font-size: 13px;
+      padding: 7px 10px;
+    }
+    #files em {
+      font-style: normal;
+    }
+    footer {
+      border-top: 1px solid var(--rule);
+      margin-top: 22px;
+      padding: 16px 0 12px;
+      color: var(--faint);
+      font-size: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    a,
+    summary {
+      color: #b1c4d6;
+      text-underline-offset: 3px;
+      cursor: pointer;
+    }
+    summary {
+      font-size: 12px;
+      padding-bottom: 18px;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      color: var(--faint);
+      font-size: 12px;
+    }
+    #message {
+      font-size: 13px;
+      color: var(--gold);
+    }
+    @media (max-width: 1050px) {
+      #programmes button {
+        font-size: 14px;
+        padding: 12px 4px;
+      }
+      #types button {
+        padding: 0 6px;
+        height: 43px;
+      }
+      .toolbar {
+        gap: 6px;
+      }
+      main {
+        grid-template-columns: minmax(0, 1fr) 272px;
+      }
+      aside {
+        padding: 15px 12px;
+      }
+      .headnote {
+        display: none;
+      }
+    }
+    @media (max-width: 900px) {
+      main {
+        display: block;
+      }
+      aside {
+        margin-top: 13px;
+      }
+      #types {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      #switch {
+        margin-top: 4px;
+      }
+      #switch button {
+        flex: none;
+        padding: 5px 20px;
+      }
+      #switch {
+        float: right;
+        margin-top: -31px;
+      }
+      .label small {
+        display: none;
+      }
+      aside h2 {
+        line-height: 32px;
+      }
+    }
+    @media (max-width: 620px) {
+      body {
+        padding: 0 12px;
+      }
+      header {
+        padding: 14px 2px 13px;
+      }
+      .logo {
+        gap: 7px;
+      }
+      #mark {
+        width: 27px;
+        height: 27px;
+      }
+      header small {
+        margin-left: 3px;
+        padding-left: 10px;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      #stage {
+        aspect-ratio: 1.28;
+      }
+      .title {
+        top: 12px;
+        left: 13px;
+        font-size: 13px;
+      }
+      .title small {
+        font-size: 9px;
+      }
+      .toolbar {
+        height: 47px;
+        gap: 4px;
+        padding: 0 7px;
+      }
+      #play {
+        width: 29px;
+        height: 29px;
+      }
+      .ico {
+        padding: 6px;
+      }
+      time {
+        font-size: 10px;
+      }
+      #programmes {
+        gap: 5px;
+        margin-top: 9px;
+      }
+      #programmes small,
+      #random svg {
+        display: none;
+      }
+      #programmes button {
+        font-size: 13px;
+        padding: 10px 0;
+      }
+      aside {
+        margin-top: 11px;
+        padding: 12px 10px;
+      }
+      aside h2 {
+        font-size: 15px;
+      }
+      #switch button {
+        font-size: 12px;
+        padding: 4px 10px;
+      }
+      #switch {
+        margin-top: -32px;
+      }
+      #types {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 10px;
+      }
+      #types button {
+        height: 42px;
+        gap: 6px;
+        font-size: 12px;
+      }
+      #types svg {
+        width: 24px;
+      }
+      aside p {
+        margin-top: 10px;
+      }
+      #composition {
+        padding: 12px;
+      }
+      #composition .bar {
+        gap: 8px;
+      }
+      footer {
+        font-size: 11px;
+        line-height: 1.75;
+        gap: 9px;
+      }
+      #files button {
+        font-size: 12px;
+      }
+    }
+    @media (max-width: 360px) {
+      #types {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      #restart {
+        display: none;
+      }
+      header small {
+        letter-spacing: 0;
+      }
+    }
+  </style>
+  <header>
+    <div class="logo">
+      <span id="mark"></span>
+      <h1>English Bay</h1>
+      <small>煙火編排室</small>
+    </div>
+    <div class="headnote">VANCOUVER LIVING ATLAS　 /　獨立效果預覽</div>
+  </header>
+  <main>
+    <section>
+      <div id="theatre">
+        <div id="stage">
+          <canvas
+            id="screen"
+            tabindex="0"
+            aria-label="煙火表演，點擊播放或暫停"
+          ></canvas>
+          <div class="title">
+            <small id="edition">PROGRAMME 01</small
+            ><span id="title">海灣協奏</span>
+          </div>
+          <div id="fallback">
+            預覽需要 WebGL 2，請使用已開啟硬體加速的現代瀏覽器。
+          </div>
+        </div>
+        <div class="toolbar">
+          <button class="ico" id="play"></button
+          ><button
+            class="ico"
+            id="restart"
+            title="從頭播放"
+            aria-label="從頭播放"
+          ></button>
+          <time id="now">00:00</time>
+          <input
+            aria-label="播放時間"
+            id="scrub"
+            type="range"
+            min="0"
+            max="54"
+            step=".01"
+            value="0"
+          />
+          <time id="end">00:54</time>
+          <button
+            class="ico"
+            id="loop"
+            title="循環播放"
+            aria-label="循環播放"
+            aria-pressed="true"
+          ></button>
+          <button
+            class="ico"
+            id="fullscreen"
+            title="全螢幕"
+            aria-label="全螢幕"
+          ></button>
+        </div>
+      </div>
+      <div id="programmes">
+        <button data-key="bay"><small>01</small>海灣協奏</button>
+        <button data-key="phoenix"><small>02</small>鳳凰天幕</button>
+        <button data-key="gold"><small>03</small>金色潮汐</button>
+        <button data-key="random" id="random">隨機組合</button>
+      </div>
+      <div id="composition" hidden>
+        <div class="bar">
+          <h2>我的編排　<small id="qty"></small></h2>
+          <div class="actions">
+            <button id="clear">清空</button
+            ><button id="shuffle">打亂順序</button
+            ><button id="apply">播放組合</button>
+          </div>
+        </div>
+        <div id="queue"></div>
+      </div>
+    </section>
+    <aside>
+      <div class="label">
+        <h2>煙火圖鑑</h2>
+        <small>14 TYPES</small>
+      </div>
+      <div id="switch">
+        <button id="single" aria-pressed="true">單獨預覽</button
+        ><button id="mix" aria-pressed="false">自訂順序</button>
+      </div>
+      <div id="types"></div>
+      <p id="tip"></p>
+    </aside>
+  </main>
+  <footer>
+    <div>
+      使用遊戲煙火引擎，搭配獨立繪製的夜景。<br />Based on
+      <a href="https://github.com/YiTaChen/vancouver-living-atlas"
+        >Vancouver Living Atlas by YiTaChen</a
+      >
+      ·
+      <a
+        href="https://github.com/YiTaChen/vancouver-living-atlas/blob/main/LICENSE"
+        >Noncommercial Research and Attribution 1.0</a
+      >
+    </div>
+    <div id="files">
+      <button id="restore">載入編排</button
+      ><button id="save">儲存目前節目</button>
+    </div>
+  </footer>
+  <input hidden type="file" id="upload" accept=".json,application/json" />
+  <div role="status" id="message"></div>
+  <details>
+    <summary>預覽操作與授權</summary>
+    <p>
+      按空白鍵可暫停或播放，左右方向鍵可快轉或倒退兩秒。選擇「自訂順序」後，依序點選圖鑑並按「播放組合」。可拖曳排序，或用方向鍵移動選取的項目。儲存的
+      JSON
+      包含本場節目與隨機種子，載入後即可重播。本頁僅供視覺預覽，包含快速閃光。所有資料均在本機處理。
+    </p>
+    <pre>LICENSES</pre>
+  </details>
+  <script>
+    STUDIO_CODE;
+  </script>
+</html>

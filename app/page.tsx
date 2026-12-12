@@ -85,6 +85,13 @@ import { placeDiscoveryStart } from '@/lib/city/discovery-runtime';
 import { placeLightLabStart } from '@/lib/city/light-lab-runtime';
 import { SkyControls } from '@/components/sky-controls';
 import { winterText } from '@/lib/i18n/winter';
+import {
+  PROGRAMMES,
+  PROGRAMME_BYTES,
+  parseProgramme,
+  type Programme,
+  type Show,
+} from '@/lib/city/city-events-state';
 import { WeatherControl } from '@/components/weather-control';
 import { PursuitHUD } from '@/components/pursuit-hud';
 import {
@@ -321,6 +328,10 @@ function Home() {
     [panel, setPanel] = useState<'layers' | 'time' | null>(null),
     [skySettings, setSkySettings] = useState<SkySettings>({ ...DEFAULT_SKY }),
     [holiday, setHoliday] = useState(true),
+    [programme, setProgramme] = useState<
+      Programme | { show: Show; name: string }
+    >('random'),
+    [programmeError, setProgrammeError] = useState(false),
     [hideTime, setHideTime] = useState(false),
     [about, setAbout] = useState(false),
     [tour, setTour] = useState(false),
@@ -432,6 +443,21 @@ function Home() {
   }, [driveDriftEnabled]);
   const clock = stats.clock || DEFAULT_CLOCK;
   const clockLabel = formatClock(clock.hour);
+  const programmeFile = useRef<HTMLInputElement>(null);
+  async function loadProgramme(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file) return;
+    let show: Show | null = null;
+    try {
+      if (file.size <= PROGRAMME_BYTES) show = parseProgramme(await file.text());
+    } catch {
+      // Keep the previous selection if the local file becomes unavailable.
+    }
+    if (!input.isConnected || input.files?.[0] !== file) return;
+    input.value = '';
+    setProgrammeError(!show);
+    if (show) setProgramme({ show, name: file.name });
+  }
   const changeClock = (patch: Partial<ClockState>) =>
     engine.current?.setClock(patch);
   const restoreStreetFocus = () => {
@@ -2440,6 +2466,46 @@ function Home() {
               }}
             />
           </label>
+          <fieldset className="vla-programmes">
+            <legend>{winter.programme}</legend>
+            <div>
+              {PROGRAMMES.map((id) => (
+                <label key={id}>
+                  <input
+                    type="radio"
+                    name="bay-programme"
+                    value={id}
+                    checked={id === programme}
+                    onChange={() => {
+                      if (programmeFile.current) programmeFile.current.value = '';
+                      setProgrammeError(false);
+                      setProgramme(id);
+                    }}
+                  />
+                  {winter.programmes[id]}
+                </label>
+              ))}
+            </div>
+            <input
+              ref={programmeFile}
+              id="bay-programme-file"
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(event) => void loadProgramme(event.currentTarget)}
+            />
+            <button
+              className="vla-programme-load"
+              type="button"
+              onClick={() => programmeFile.current?.click()}
+            >
+              {winter.loadProgramme}
+            </button>
+            <output className="vla-programme-status" htmlFor="bay-programme-file">
+              {typeof programme !== 'string' && <bdi>{programme.name}</bdi>}
+              {programmeError && <span>{winter.programmeError}</span>}
+            </output>
+          </fieldset>
           <button
             type="button"
             className="vla-bay"
@@ -2454,14 +2520,18 @@ function Home() {
               setView('english');
               change({ autoRotate: false });
               changeClock({ hour: 22 });
-              city.events.watchBay();
+              city.events.watchBay(
+                typeof programme === 'string' ? programme : programme.show,
+              );
               setPanel(null);
               setMobilePanel(null);
             }}
           >
             {winter.watch}
           </button>
-          <p className="settings-note">{winter.bayHint}</p>
+          <p className="settings-note">
+            {settings.mode === 'orbit' ? winter.replayHint : winter.bayHint}
+          </p>
           <SkyControls
             value={skySettings}
             tr={tr}

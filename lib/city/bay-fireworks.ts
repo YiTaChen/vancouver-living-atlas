@@ -1,227 +1,182 @@
 import * as THREE from 'three';
 import { project } from './geo';
-import type { Show } from './city-events-state';
+import type { Burst, Show } from './city-events-state';
+import { scoreFor } from './bay-score';
+import { makeSparks, STRIDE } from './bay-sparks';
 
 export const BARGE: [number, number] = [-123.1514, 49.2822];
-const palettes = [
-  [0xffc458, 0xf84558, 0xffffff, 0x57e7cc],
-  [0x92deff, 0x6d80ff, 0xfff1ba, 0xeb7bff],
-  [0xff9e55, 0xffde86, 0xffefbc, 0xfffaf6],
-  [0xee726c, 0xff87c0, 0xffd270, 0x94cbff],
-  [0x61ffce, 0x6bc5ff, 0xeb91ff, 0xffffff],
-];
-// Birth times, velocities, drag and trails are evaluated by the GPU. Only
-// currently airborne shells are submitted. All shells share one draw call.
+
+// Each point covers one projected segment (or tip). This keeps the trail
+// continuous when viewed from the beach and still works at a steep angle.
 const vertex = `
 uniform float seconds;
+uniform float showEnd;
 uniform float pixelRatio;
+uniform vec2 viewport;
 attribute vec3 velocity;
-attribute vec3 timing;
+attribute vec4 timing;
 attribute vec3 tint;
-varying vec3 glow;
-varying float water;
+attribute vec4 shape;
+varying vec4 glow;
+varying vec4 footprint;
+varying vec3 effect;
+vec3 path(float t){
+  return position+velocity*((1.-exp(-timing.z*t))/max(.001,timing.z))-vec3(0.,timing.w*t*t,0.);
+}
 void main(){
-  water=step(timing.z,0.);
-  float age=seconds-timing.x;
   float life=timing.y;
-  if(age<0. || age>life){
-    gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=1.; glow=vec3(0.); return;
+  float age=seconds-timing.x-shape.z;
+  float mode=shape.x;
+  bool trail=mode==1.;
+  float t=clamp(age,0.,life);
+  float v=t/life;
+  if(age<0. || age>life+shape.w) {
+    gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;
   }
-  float drag=velocity.y>100.?0.02:0.9;
-  vec3 p=position+velocity*((1.-exp(-drag*age))/drag);
-  p.y-=5.*age*age;
-  if(water>0.) {
-    // Narrow, moving flecks catch the burst on the bay surface.
-    p=position;
-    p.x+=sin(seconds*6.+p.z)*.8;
-    p.z+=cos(seconds*3.+p.x)*.6;
+  vec3 p=path(t);
+  vec3 prev=trail?path(max(0.,min(life,age-shape.w))):p;
+  if(p.y<.14){gl_Position=vec4(2.,2.,2.,1.);gl_PointSize=1.;return;}
+  float seed=dot(velocity,vec3(.21,.83,-.37))+position.x+position.z;
+  float twinkle=sin(23.*age+seed)*sin(7.*age+seed*.3);
+  if(mode==5.){
+    p.x+=sin(seed+5.*age)*1.42;p.z+=sin(seed*.3+age*4.);
+    prev=p;
   }
-  vec4 mv=modelViewMatrix*vec4(p,1.);
+  vec4 mv=modelViewMatrix*vec4((p+prev)*.5,1.);
   gl_Position=projectionMatrix*mv;
-  float fade=1.-smoothstep(.32,1.,age/life);
-  gl_PointSize=clamp(abs(timing.z)*pixelRatio*700./max(100.,-mv.z)*(.65+.35*fade),1.3,24.);
-  glow=tint*fade*(1.+.13*sin(45.*age+velocity.x));
+  float metres=.5*viewport.y*projectionMatrix[1][1]/max(90.,-mv.z);
+  float density=clamp(pixelRatio,.7,2.);
+  float px=clamp(metres*.62,.42*density,1.6*density);
+  vec2 axis=vec2(0.);
+  float width=shape.y*px;
+  float fade=1.-smoothstep(.43,1.,v);
+  float light=fade;
+  vec3 colour=tint;
+  if(trail){
+    vec4 a=projectionMatrix*modelViewMatrix*vec4(p,1.);
+    vec4 b=projectionMatrix*modelViewMatrix*vec4(prev,1.);
+    axis=(a.xy/a.w-b.xy/b.w)*viewport*.25;
+    width=max(.38*density,shape.y*.245*px);
+    light=fade*min(1.,length(axis)*2.3)*(.27+.65*shape.y/6.)*(.86+.14*twinkle);
+    if(shape.w>.071)light*=.87+.42*sin(seed*41.+shape.z*94.+seconds*12.);
+  } else if(mode==3.){
+    width=shape.y*metres*(.53+v*.47);
+    light=pow(1.-v,3.)*.61;
+  } else if(mode==4.){
+    width=shape.y*metres*(.78+v*.84);
+    light=.076*fade*mix(1.,.21,smoothstep(.09,.68,v));
+    colour=mix(tint,vec3(.3,.33,.37),.26);
+  } else if(mode==5.){
+    width=shape.y*px*1.54;
+    light=.39*fade*(.57+.43*sin(seed+seconds*5.7));
+  } else {
+    width*=1.21*(.63+.45*fade);
+    light*=(mode==2.?(.89+.65*twinkle):1.16+.19*twinkle);
+    if(mode==7.)light*=.13+1.48*smoothstep(.03,.93,twinkle);
+    if(mode==6.)colour=mix(colour,vec3(1.,.81,.38),.62*(1.-smoothstep(.02,.35,v)));
+  }
+  light*=1.-smoothstep(0.,.52,seconds-showEnd+.52);
+  gl_PointSize=clamp(2.*max(abs(axis.x),abs(axis.y))+(trail?4.9:1.)*width,1.8,222.);
+  footprint=vec4(axis,width,gl_PointSize);
+  effect=vec3(mode,seed,t);
+  glow=vec4(colour,light);
 }`;
 const fragment = `
-varying vec3 glow;
-varying float water;
+varying vec4 glow;
+varying vec4 footprint;
+varying vec3 effect;
+float hash(vec2 p){return fract(sin(dot(p,vec2(15.871,66.31)))*415.17);}
+float noise(vec2 p){
+  vec2 a=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(a),hash(a+vec2(1.,0.)),f.x),mix(hash(a+vec2(0.,1.)),hash(a+1.),f.x),f.y);
+}
 void main(){
-  vec2 d=gl_PointCoord-.5;
-  d.y*=1.+water*4.;
-  float r2=dot(d,d);
-  float light=exp(-r2*120.)*2.5+exp(-r2*18.)*.42;
-  gl_FragColor=vec4(glow*light,1.);
-  #include <tonemapping_fragment>
+  vec2 uv=(gl_PointCoord-.5)*vec2(1.,-1.);
+  float r=dot(uv,uv);
+  float mode=effect.x;
+  float light;
+  vec3 colour=glow.rgb;
+  if(mode==1.){
+    vec2 a=footprint.xy;
+    vec2 q=uv*footprint.w;
+    float u=clamp(dot(a,q)/max(.0001,dot(a,a)),-1.,1.);
+    vec2 d=(q-u*a)/max(.01,footprint.z);
+    float ds=dot(d,d);
+    light=.81*exp(-3.7*ds)+.155*exp(-.65*ds);
+  }else if(mode==3.){
+    light=exp(-r*36.)*.46+exp(-r*640.)*.98;
+  }else if(mode==4.){
+    if(r>.25)discard;
+    vec2 q=uv*4.+effect.y*.01+effect.z*.11;
+    float mist=noise(q)*.53+noise(q*2.8)*.32+noise(q*8.)*.15;
+    light=smoothstep(.24,.84,mist)*(1.-smoothstep(.016,.244,r));
+  }else if(mode==5.){
+    light=exp(-uv.x*uv.x*19.-uv.y*uv.y*1280.);
+  }else{
+    float core=exp(-r*101.);
+    light=core+exp(-r*19.)*.44;
+    colour+=vec3(.34,.22,.16)*core;
+  }
+  gl_FragColor=vec4(colour*1.21,light*glow.a);
   #include <colorspace_fragment>
 }`;
+
+/** One transparent draw call, no per-frame particle uploads or allocations. */
 export class BayFireworks {
   private geometry = new THREE.BufferGeometry();
   private material = new THREE.ShaderMaterial({
-    uniforms: { seconds: { value: 0 }, pixelRatio: { value: 1 } },
+    uniforms: {
+      seconds: { value: 0 },
+      showEnd: { value: 0 },
+      pixelRatio: { value: 1 },
+      viewport: { value: new THREE.Vector2(1440, 900) },
+    },
     vertexShader: vertex,
     fragmentShader: fragment,
     blending: THREE.AdditiveBlending,
     transparent: true,
+    toneMapped: false,
     depthWrite: false,
   });
   readonly dots = new THREE.Points(this.geometry, this.material);
-  private pages: { time: number; first: number; last: number }[] = [];
-  constructor(readonly show: Show) {
+  private readonly pages: ReturnType<typeof makeSparks>['pages'];
+  constructor(
+    readonly show: Show,
+    selection?: Burst | readonly Burst[],
+  ) {
     const [x, z] = project(BARGE);
     this.dots.position.set(x, 0, z);
-    this.dots.name = 'English Bay • evening lights';
+    this.dots.rotation.y = 2.3;
+    this.dots.name = 'English Bay • festival of light';
     this.dots.userData.appearanceOnly = true;
     this.dots.raycast = () => {};
     this.dots.renderOrder = 9;
     this.geometry.boundingSphere = new THREE.Sphere(
-      new THREE.Vector3(0, 110, 0),
-      405,
+      new THREE.Vector3(0, 117, 0),
+      475,
     );
-    let seed = show.seed;
-    const rand = () =>
-      (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-    const positions: number[] = [],
-      velocities: number[] = [],
-      times: number[] = [],
-      tints: number[] = [];
-    const palette = palettes[show.palette].map((hex) => new THREE.Color(hex));
-    const gold = new THREE.Color(0xffd080);
-    const tau = 2 * Math.PI;
-    let count = 0;
-    for (let t = 0; t < show.duration - 4;) {
-      const finale = t > show.duration - 11;
-      const kind = show.order[count++ % show.order.length];
-      const first = times.length / 3;
-      const lateral = (rand() - 0.5) * 290;
-      const x = lateral * 0.65,
-        z = lateral * 0.76;
-      const altitude = 95 + rand() * 86;
-      const add = (
-        y: number,
-        vx: number,
-        vy: number,
-        vz: number,
-        birth: number,
-        life: number,
-        size: number,
-        c: THREE.Color,
-        strength: number,
-      ) => {
-        positions.push(x, y, z);
-        velocities.push(vx, vy, vz);
-        times.push(birth, life, size);
-        tints.push(c.r * strength, c.g * strength, c.b * strength);
-      };
-      for (let j = 0; j < 19; j++)
-        add(
-          1,
-          0,
-          (altitude + 4) / 0.892,
-          0,
-          t + j * 0.008,
-          0.9,
-          6 - j * 0.21,
-          gold,
-          1 - j / 20,
-        );
-      const rays =
-        kind === 'palm' ? 26 : kind === 'ring' || kind === 'heart' ? 122 : 190;
-      const size = 61 + rand() * 31;
-      const base = Math.floor(rand() * 4);
-      const tilt = rand() * 0.75 - 0.375;
-      for (let j = 0; j < rays; j++) {
-        const angle = (tau * j) / rays;
-        const h = rand() * 2 - 1;
-        let radius = size * (0.85 + rand() * 0.15);
-        let a = Math.cos(angle) * Math.sqrt(1 - h * h),
-          b = h,
-          c = Math.sin(angle) * Math.sqrt(1 - h * h);
-        if (kind === 'ring') {
-          a = Math.cos(angle);
-          b = Math.sin(angle) * Math.cos(tilt);
-          c = Math.sin(angle) * Math.sin(tilt);
-          radius = size;
-        }
-        if (kind === 'heart') {
-          a = Math.sin(angle) ** 3;
-          b =
-            (13 * Math.cos(angle) -
-              5 * Math.cos(angle * 2) -
-              2 * Math.cos(angle * 3) -
-              Math.cos(angle * 4)) /
-            16;
-          c = 0;
-          radius = size;
-        }
-        if (kind === 'palm') {
-          a = Math.cos(angle);
-          c = Math.sin(angle);
-          b = 0.2 + rand() * 0.7;
-        }
-        if (kind === 'willow') {
-          b = 0.32 + h * 0.52;
-          radius *= 0.82;
-        }
-        const inner = kind === 'diadem' && j % 3 === 0;
-        if (inner) radius *= 0.42;
-        const color =
-          kind === 'willow'
-            ? gold
-            : palette[(base + (inner || j % 10 === 0 ? 1 : 0)) % 4];
-        const tail =
-          kind === 'willow'
-            ? 13
-            : kind === 'palm'
-              ? 17
-              : kind === 'peony'
-                ? 5
-                : 6;
-        const life = (kind === 'willow' ? 3.05 : 1.65) + rand() * 0.42;
-        for (let k = 0; k < tail; k++) {
-          const f = k / tail;
-          add(
-            altitude,
-            (0.65 * a + 0.76 * c) * radius,
-            b * radius,
-            (0.76 * a - 0.65 * c) * radius,
-            t + 0.9 + f * (kind === 'palm' ? 0.76 : 0.4),
-            life - f * 0.72,
-            (kind === 'palm' ? 8 : 6) * (1 - 0.55 * f),
-            color,
-            k === 0 ? 1.9 : 0.48 * (1 - f),
-          );
-        }
-      }
-      // Scatter on a small patch of open water well away from the promenade.
-      for (let j = 0; j < 140; j++) {
-        const cross = (rand() + rand() - 1) * 43;
-        const along = rand() * 240;
-        positions.push(
-          x + cross * 0.65 + along * 0.76,
-          0.44,
-          z + cross * 0.76 - along * 0.65,
-        );
-        velocities.push(0, 0, 0);
-        times.push(t + 0.92 + rand() * 0.29, 1.3 + rand(), -9 - rand() * 12);
-        const c = kind === 'willow' ? gold : palette[base];
-        const intensity = 0.18 * rand();
-        tints.push(c.r * intensity, c.g * intensity, c.b * intensity);
-      }
-      this.pages.push({ time: t, first, last: times.length / 3 });
-      t +=
-        (finale ? 0.24 : kind === 'willow' ? 0.75 : 0.49) +
-        rand() * (finale ? 0.16 : 0.36);
-    }
-    for (const [name, data] of Object.entries({
-      position: positions,
-      velocity: velocities,
-      timing: times,
-      tint: tints,
-    }))
+    const { pages, data } = makeSparks(scoreFor(show, selection), show.seed);
+    this.pages = pages;
+    const buffer = new THREE.InterleavedBuffer(data, STRIDE);
+    for (const [name, n, offset] of [
+      ['position', 3, 0],
+      ['velocity', 3, 3],
+      ['timing', 4, 6],
+      ['tint', 3, 10],
+      ['shape', 4, 13],
+    ] as const) {
       this.geometry.setAttribute(
         name,
-        new THREE.Float32BufferAttribute(data, 3),
+        new THREE.InterleavedBufferAttribute(buffer, n, offset),
       );
+    }
+    this.material.uniforms.showEnd.value = show.duration;
+    const rect = new THREE.Vector4();
+    this.dots.onBeforeRender = (renderer) => {
+      renderer.getCurrentViewport(rect);
+      this.material.uniforms.viewport.value.set(rect.z, rect.w);
+    };
+    this.update(1);
   }
   update(ratio: number) {
     const t = this.show.elapsed;
@@ -229,13 +184,13 @@ export class BayFireworks {
       last = 0;
     for (const page of this.pages) {
       if (page.time > t) break;
-      if (page.time < t - 4.8) continue;
+      if (page.end <= t) continue;
       if (first < 0) first = page.first;
       last = page.last;
     }
     this.geometry.setDrawRange(
       Math.max(0, first),
-      first < 0 ? 0 : last - first,
+      first < 0 || t >= this.show.duration ? 0 : last - first,
     );
     this.material.uniforms.seconds.value = t;
     this.material.uniforms.pixelRatio.value = ratio;

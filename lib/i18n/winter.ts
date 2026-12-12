@@ -1,8 +1,20 @@
 import { resolveLocale, type Locale } from './index';
+import type { Programme } from '../city/city-events-state';
 import type { StreetCarId } from '../city/street-car-specs';
 
 const en = {
   holiday: 'Christmas lights and decorations',
+  loadProgramme: 'Load programme',
+  programmeError: 'Choose a Studio JSON file up to 16 KiB.',
+  programme: 'Fireworks programme',
+  programmes: {
+    random: 'Random mix',
+    bay: 'English Bay',
+    phoenix: 'Phoenix',
+    gold: 'Golden Tide',
+  } satisfies Record<Programme, string>,
+  replayHint:
+    'Random mixes change each time. Choose a named show to replay it from the start.',
   watch: 'Watch English Bay fireworks · 22:00',
   bayHint:
     'Shows start on random nights and can continue past dawn. Visit in Orbit mode.',
@@ -49,6 +61,16 @@ const copy = {
   en,
   'zh-Hant': {
     holiday: '聖誕街燈與裝飾',
+    loadProgramme: '載入編排',
+    programmeError: '請選擇煙火工作室匯出的 JSON 檔，大小不可超過 16 KiB。',
+    programme: '煙火節目',
+    programmes: {
+      random: '隨機組合',
+      bay: '海灣協奏',
+      phoenix: '鳳凰天幕',
+      gold: '金色潮汐',
+    },
+    replayHint: '隨機組合每場都不同。選擇指定節目可從頭重播。',
     watch: '前往 English Bay 看煙火 · 22:00',
     bayHint: '煙火在隨機夜晚施放，可能持續到天亮後。請切換至環繞模式前往觀賞。',
     takeHint: '步行靠近路上行駛的車，按 F 或點選提示搶車。甩開追捕後即可收藏。',
@@ -90,6 +112,16 @@ const copy = {
   },
   'zh-Hans': {
     holiday: '圣诞街灯与装饰',
+    loadProgramme: '载入编排',
+    programmeError: '请选择烟花工作室导出的 JSON 文件，大小不可超过 16 KiB。',
+    programme: '烟花节目',
+    programmes: {
+      random: '随机组合',
+      bay: '海湾协奏',
+      phoenix: '凤凰天幕',
+      gold: '金色潮汐',
+    },
+    replayHint: '随机组合每场都不同。选择指定节目可从头重播。',
     watch: '前往 English Bay 看烟花 · 22:00',
     bayHint: '烟花在随机夜晚燃放，可能持续到天亮后。请切换至环绕模式前往观看。',
     takeHint: '步行靠近路上行驶的车辆，按 F 或点击提示抢车。甩开追捕即可收藏。',
@@ -131,6 +163,17 @@ const copy = {
   },
   fr: {
     holiday: 'Illuminations et décorations de Noël',
+    loadProgramme: 'Charger un spectacle',
+    programmeError: 'Choisissez un fichier JSON du Studio de 16 Kio maximum.',
+    programme: 'Programme du feu d’artifice',
+    programmes: {
+      random: 'Au hasard',
+      bay: 'English Bay',
+      phoenix: 'Phénix',
+      gold: 'Marée d’or',
+    },
+    replayHint:
+      'Le mode aléatoire varie à chaque fois. Choisissez un spectacle pour le revoir depuis le début.',
     watch: 'Feu d’artifice à English Bay · 22 h',
     bayHint:
       'Les spectacles ont lieu certains soirs au hasard et peuvent se prolonger après l’aube. Utilisez le mode Orbite pour vous y rendre.',
@@ -176,6 +219,17 @@ const copy = {
   },
   es: {
     holiday: 'Luces y adornos de Navidad',
+    loadProgramme: 'Cargar programa',
+    programmeError: 'Elige un archivo JSON del Studio de hasta 16 KiB.',
+    programme: 'Programa de fuegos artificiales',
+    programmes: {
+      random: 'Al azar',
+      bay: 'English Bay',
+      phoenix: 'Fénix',
+      gold: 'Marea dorada',
+    },
+    replayHint:
+      'La mezcla aleatoria cambia cada vez. Elige un espectáculo para repetirlo desde el principio.',
     watch: 'Fuegos artificiales en English Bay · 22:00',
     bayHint:
       'Los espectáculos empiezan en noches al azar y pueden durar hasta después del amanecer. Usa el modo Órbita para ir a verlos.',
@@ -220,6 +274,17 @@ const copy = {
   },
   de: {
     holiday: 'Weihnachtsbeleuchtung und Dekoration',
+    loadProgramme: 'Programm laden',
+    programmeError: 'Wähle eine JSON-Datei aus dem Studio mit maximal 16 KiB.',
+    programme: 'Feuerwerksprogramm',
+    programmes: {
+      random: 'Zufallsmix',
+      bay: 'English Bay',
+      phoenix: 'Phönix',
+      gold: 'Goldene Flut',
+    },
+    replayHint:
+      'Der Zufallsmix variiert jedes Mal. Wähle eine feste Show, um sie von Anfang an zu wiederholen.',
     watch: 'Feuerwerk an der English Bay · 22:00 Uhr',
     bayHint:
       'Die Shows beginnen in zufällig gewählten Nächten und können bis nach Sonnenaufgang dauern. Wechsle zur Übersicht, um dorthin zu gelangen.',
@@ -264,6 +329,18 @@ const copy = {
   },
   ja: {
     holiday: 'クリスマスのイルミネーションと飾り',
+    loadProgramme: '演目を読み込む',
+    programmeError:
+      'スタジオで保存した 16 KiB 以下の JSON ファイルを選んでください。',
+    programme: '花火プログラム',
+    programmes: {
+      random: 'ランダム',
+      bay: '海辺の協奏曲',
+      phoenix: 'フェニックス',
+      gold: '黄金の潮',
+    },
+    replayHint:
+      'ランダムでは毎回違う演出になります。演目を指定すると最初から再生できます。',
     watch: 'イングリッシュ湾の花火を見る · 22:00',
     bayHint:
       '花火は不定期に夜間に始まり、夜明けを過ぎても続くことがあります。全景モードで会場に移動できます。',
@@ -307,6 +384,17 @@ const copy = {
   },
   ko: {
     holiday: '크리스마스 조명과 장식',
+    loadProgramme: '프로그램 불러오기',
+    programmeError: '스튜디오에서 저장한 16 KiB 이하의 JSON 파일을 선택하세요.',
+    programme: '불꽃놀이 프로그램',
+    programmes: {
+      random: '무작위 조합',
+      bay: '잉글리시 베이',
+      phoenix: '불사조',
+      gold: '황금 물결',
+    },
+    replayHint:
+      '무작위 조합은 매번 달라집니다. 지정된 공연을 선택하면 처음부터 다시 볼 수 있습니다.',
     watch: '잉글리시 베이 불꽃놀이 보기 · 22:00',
     bayHint:
       '불꽃놀이는 무작위로 정해진 밤에 시작되며 동이 튼 뒤에도 이어질 수 있습니다. 전경 모드에서 이동하세요.',
@@ -351,6 +439,17 @@ const copy = {
   },
   uk: {
     holiday: 'Різдвяна ілюмінація та прикраси',
+    loadProgramme: 'Завантажити програму',
+    programmeError: 'Виберіть файл JSON зі студії розміром до 16 КіБ.',
+    programme: 'Програма феєрверку',
+    programmes: {
+      random: 'Випадкова',
+      bay: 'Інгліш-Бей',
+      phoenix: 'Фенікс',
+      gold: 'Золота хвиля',
+    },
+    replayHint:
+      'Випадкова комбінація щоразу інша. Виберіть конкретне шоу, щоб переглянути його з початку.',
     watch: 'Феєрверк в Інгліш-Бей · 22:00',
     bayHint:
       'Шоу починаються у випадкові ночі й можуть тривати після світанку. Перейдіть у режим «Огляд», щоб потрапити на місце.',
@@ -396,6 +495,17 @@ const copy = {
   },
   ru: {
     holiday: 'Рождественские огни и украшения',
+    loadProgramme: 'Загрузить программу',
+    programmeError: 'Выберите файл JSON из студии размером до 16 КиБ.',
+    programme: 'Программа фейерверка',
+    programmes: {
+      random: 'Случайная',
+      bay: 'Инглиш-Бей',
+      phoenix: 'Феникс',
+      gold: 'Золотая волна',
+    },
+    replayHint:
+      'Случайная комбинация каждый раз меняется. Выберите конкретное шоу, чтобы посмотреть его с начала.',
     watch: 'Фейерверк в Инглиш-Бей · 22:00',
     bayHint:
       'Шоу начинаются в случайные ночи и могут продолжаться после рассвета. Перейдите в режим «Обзор», чтобы попасть на место.',

@@ -228,6 +228,76 @@
   }
 }
 
+.vla-programmes {
+  margin-top: 16px;
+  min-width: 0;
+}
+.vla-programmes legend {
+  color: #dce5dc;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.vla-programmes > div:first-of-type {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.vla-programmes label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid #bad0c838;
+  font-size: 13px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  color: #c8d8d3;
+  cursor: pointer;
+}
+.vla-programmes input {
+  accent-color: #dce7a2;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.vla-programmes label:hover {
+  background: #ffffff0c;
+}
+.vla-programmes label:has(:checked) {
+  border-color: #dce7a280;
+  color: #e6f2ad;
+  background: #dce7a214;
+}
+.vla-programmes label:has(:focus-visible) {
+  outline: 2px solid #dce7a2;
+  outline-offset: 1px;
+}
+.vla-programme-load {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 6px;
+  border: 1px dashed #bad0c858;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #c8d8d3;
+}
+.vla-programme-load:hover {
+  background: #ffffff0c;
+}
+.vla-programme-status {
+  display: block;
+}
+.vla-programme-status > * {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: #e6f2ad;
+}
+.vla-programme-status span {
+  color: #ffc291;
+}
 .vla-bay {
   display: block;
   width: 100%;
