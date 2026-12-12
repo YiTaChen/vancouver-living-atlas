@@ -1,3 +1,4 @@
+import { addLookoutBays } from './lookout-bay';
 import {
   createBCPlaceEnvelope,
   createBCPlaceOuterWall,
@@ -573,13 +574,10 @@ export function createBCPlace(
     [structure, white, cables, membrane, seating, field, screens],
     SECONDARY_LANDMARK_PLACEMENTS.bcPlace,
     [
-      Array.from(
-        { length: 72 },
-        (_, i): V2 => [
-          112.8 * Math.cos((i / 72) * TAU),
-          91.8 * Math.sin((i / 72) * TAU),
-        ],
-      ),
+      Array.from({ length: 72 }, (_, i): V2 => [
+        112.8 * Math.cos((i / 72) * TAU),
+        91.8 * Math.sin((i / 72) * TAU),
+      ]),
     ],
   );
   group.add(envelope);
@@ -709,11 +707,11 @@ export function createHarbourCentre(
     [17.5, 18.5],
     [-17.5, 18.5],
   ];
-  stone.prism(tower, 20, 116, 0xc3bca6);
+  stone.prism(tower, 20, 116, 0xa49f92);
 
   // Regular concrete office grid: 28 rows, square dark window apertures.
   eachEdge(tower, (a, _b, length, tangent, normal, yaw, edge) => {
-    const bays = detail ? 9 : 7,
+    const bays = 9,
       pitch = length / bays;
     for (let floor = 0; floor < 28; floor++) {
       const y = 22.0 + floor * 3.32;
@@ -726,7 +724,7 @@ export function createHarbourCentre(
           2.44,
           [x, y + 1.45, z],
           yaw,
-          (floor + bay) % 4 ? 0x3c5153 : 0x304249,
+          (floor + bay) % 4 ? 0x546c74 : 0x40555c,
         );
         if (detail) {
           trim.box([pitch - 0.46, 0.16, 0.28], [x, y + 0.18, z], 0xb1aa96, yaw);
@@ -748,7 +746,7 @@ export function createHarbourCentre(
           68.6,
           a[1] + tangent[1] * bay * pitch,
         ],
-        0xd3ccb8,
+        0xd6d4cb,
         yaw,
       );
     }
@@ -757,44 +755,30 @@ export function createHarbourCentre(
   const [cx, , cz] = SECONDARY_LANDMARK_PLACEMENTS.harbourCentre.lookoutLocal;
   const sides = detail ? 96 : 48;
   stone.cylinder(6.4, 6.4, 13, [cx, 122.9, cz], 0x9da79e, sides);
-  trim.cylinder(15.2, 6.6, 6.6, [cx, 131.5, cz], 0xc8cbbb, sides);
-  trim.cylinder(16.1, 15.2, 1.25, [cx, 135.35, cz], 0xdbded0, sides);
-  lookout.cylinder(16.9, 16.1, 6.7, [cx, 139.3, cz], 0x284548, sides);
-  trim.cylinder(17.8, 17.3, 1.45, [cx, 143.3, cz], 0xe5e2d0, sides);
-  lookout.cylinder(18.1, 17.8, 6.9, [cx, 147.4, cz], 0x2f4b4f, sides);
-  trim.cylinder(18.3, 19.2, 1.5, [cx, 151.6, cz], 0xd6d8c7, sides);
-  trim.cylinder(8.4, 18.3, 3.5, [cx, 154.1, cz], 0xd9dace, sides);
-  steel.cylinder(7.5, 8.4, 0.85, [cx, 156.275, cz], 0x959f99, sides);
-  for (let i = 0; i < (detail ? 72 : 36); i++) {
-    const a = (i / (detail ? 72 : 36)) * TAU,
-      c = Math.cos(a),
-      s = Math.sin(a);
-    steel.beam(
-      [cx + 16.17 * c, 136, cz + 16.17 * s],
-      [cx + 16.96 * c, 142.65, cz + 16.96 * s],
-      0.075,
-      0xa4b0a9,
-      4,
-    );
-    steel.beam(
-      [cx + 17.87 * c, 143.95, cz + 17.87 * s],
-      [cx + 18.16 * c, 150.82, cz + 18.16 * s],
-      0.075,
-      0xa4b0a9,
-      4,
-    );
-    if (i % (detail ? 6 : 3) === 0) {
-      trim.beam(
-        [cx + 6.5 * c, 128, cz + 6.5 * s],
-        [cx + 15.2 * c, 134.7, cz + 15.2 * s],
-        0.22,
-        0xe0dfcd,
-        5,
-      );
+  addLookoutBays(cx, cz, [trim, steel, lookout, lit]);
+  // Perimeter service deck. The open south third is reserved for the stem.
+  for (let i = 0; i < 6; i++) {
+    const x = -12.5 + 5 * i;
+    steel.box([3.65, 1.3, 5.4], [x, 117.6, -11.3], 0x61686a);
+    trim.box([3.82, 0.19, 5.57], [x, 118.31, -11.3], 0xa9aca7);
+    for (const z of [-12.55, -10.06]) {
+      steel.cylinder(1.07, 1.16, 0.23, [x, 118.5, z], 0x353c3e, 16);
+      steel.cylinder(0.25, 0.29, 0.1, [x, 118.66, z], 0x939693, 10);
+      if (detail)
+        for (let k = -3; k <= 3; k++)
+          steel.box(
+            [0.041, 0.058, 2 * Math.sqrt(1.1 - k * k * 0.064)],
+            [x + k * 0.25, 118.63, z],
+            0x7d8889,
+          );
     }
   }
-  ellipseRail(steel, 16.53, 16.53, 139.05, 0.065, 0x7a8987, sides, cx, cz);
-  ellipseRail(steel, 18.03, 18.03, 147.35, 0.065, 0x8c9690, sides, cx, cz);
+  for (const x of [-17.18, 17.18])
+    trim.box([0.34, 1.27, 37.4], [x, 117.38, 0], 0xc7c7be);
+  for (const z of [-18.2, 18.2])
+    trim.box([34.0, 1.27, 0.34], [0, 117.38, z], 0xc7c7be);
+  for (const y of [119.1, 124.05, 127.25])
+    steel.cylinder(6.53, 6.54, 0.16, [cx, y, cz], 0x535958, sides);
   // External glass elevator: restrained dark ribbon and two guide rails.
   glass.box([3.75, 106.5, 0.35], [cx, 74, 18.87], 0x24414a);
   for (const x of [cx - 1.92, cx + 1.92]) {
@@ -1013,11 +997,6 @@ export function createMarineBuilding(
     eachEdge(ring, (a, _b, length, t, normal, yaw, edge) => {
       const bays = Math.max(1, Math.floor(length / 3.45));
       const pitch = length / bays;
-      const middle: V3 = [
-        a[0] + (t[0] * length) / 2,
-        (bottom + top) / 2,
-        a[1] + (t[1] * length) / 2,
-      ];
       // Ground cornices stop at the raised entrance surround.
       const trimRanges =
         level === 0 ? marineGroundTrimRanges(a, _b) : [[0, length]];

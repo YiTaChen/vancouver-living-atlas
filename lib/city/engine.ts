@@ -2,6 +2,7 @@ import { updateOriginalCarFinish, disposeOriginalCarFinish } from './assets/orig
 import { NeighbourhoodDetails } from './neighbourhood-details';
 import { StreetPursuit } from './street-pursuit';
 import { CityWeather } from './weather';
+import { openSkyline } from './skyline-views';
 import type { WeatherKind } from './weather-policy';
 import { CityEvents } from './city-events';
 import { streetShowcaseWeight } from './street-quality-profile';
@@ -851,6 +852,7 @@ export class CityEngine {
     this.applySettings(this.settings);
     this.weather = new CityWeather(this);
     this.events = new CityEvents(this);
+    openSkyline(this, new URLSearchParams(location.search).get('skyline'));
     if (!(await advance(95))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('render.scene-programs', 'async-wall');

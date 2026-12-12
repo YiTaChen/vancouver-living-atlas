@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { rings, project } from './geo';
 import type { Profile } from './facade-profile';
+import type { TowerRelief } from './tower-relief';
 import { IncrementalFacadeQueue } from './facade-queue';
 import {
   createFacadePagePreparation,
@@ -42,6 +43,7 @@ export class FacadeDetails {
   constructor(
     private e: CityEngine,
     foundations: Map<string, number>,
+    private relief?: TowerRelief,
   ) {
     this.queue = new IncrementalFacadeQueue(e.buildings, this.material, {
       onShadowDirty: () => {
@@ -62,6 +64,8 @@ export class FacadeDetails {
         min = Number(p.minHeight) || 0;
       if (h < 36 || h > 190 || replacedBuilding(p) || harbourTowerForPart(p))
         continue;
+      // Never double up streamed rail boxes and the district terrace kit.
+      if (relief?.replaces(p)) continue;
       const foundation = foundations.get(
         String(p.structureId ?? p.buildingId ?? p.id),
       );
@@ -97,6 +101,12 @@ export class FacadeDetails {
   }
   update() {
     const q = this.e.settings.buildings ? this.e.settings.quality : 'balanced';
+    // Only the surveyed body deforms during the rocket sequence.
+    this.relief?.update(
+      this.e.camera.position,
+      q,
+      this.e.settings.buildings && this.e.settings.mode !== 'rocket',
+    );
     const motion = this.e.sceneryMotion,
       budget = this.e.detailWorkBudget;
     const policy = motion
@@ -171,6 +181,7 @@ export class FacadeDetails {
     }
   }
   dispose() {
+    this.relief?.dispose();
     this.queue.dispose();
     this.material.dispose();
   }

@@ -1,9 +1,11 @@
+import { makeRoomAtlas } from './room-atlas';
 import * as THREE from 'three';
 import {
   makeGroundOcclusion,
   groundOcclusionGLSL,
   GROUND_GRID,
 } from './ground-occlusion';
+import { cityReliefShader, citySunOcclusion } from './city-relief';
 import { roadWearBaker } from './road-wear';
 import type { CityEngine } from './engine';
 import type { WeatherSurfaceState } from './weather-policy';
@@ -96,6 +98,17 @@ const wheelPaths = `
     float wxTyre = abs(abs(wxAcross-wxLane)-0.78+wxStone*0.09);
     wxTracks = (1.0-smoothstep(0.09,0.46,wxTyre))*wxRun;
     wxEdge = (1.0-smoothstep(0.06,0.96,wxHalf-wxAcross+wxStone*0.38))*wxRun;
+    // Poured drainage strip, dusty gutter and staggered utility repairs.
+    float verge=wxHalf-wxAcross+.07*wxStone;
+    float jointAA=clamp(fwidth(verge),.014,.23);
+    float join=(1.-smoothstep(.0,.029+jointAA,abs(verge-.32)))*min(1.,.04/jointAA);
+    float gutter=1.-smoothstep(.27-jointAA,.30+jointAA,verge);
+    float bed=abs(wxAcross-min(wxHalf*.73,3.1)+wxStone*.13);
+    float cut=(1.-smoothstep(.34,.4+jointAA,bed))*smoothstep(.49,.52,atlasWeatherNoise(wxPos.xz*.071));
+    float fines=.28*wxDust+.49*wxStone+.18*wxGrain;
+    diffuseColor.rgb*=1.+wxRun*(gutter*(.69+fines)-.44*join-.205*cut-.14*wxEdge);
+    diffuseColor.rgb+=wxRun*gutter*vec3(.021,.017,.012);
+
 `;
 
 const grain = `
@@ -157,7 +170,10 @@ function receiverCode(
         ? `
       // Use the same 1.5m saw-cut coordinates as the underlying concrete.
       float wxSlab=atlasWeatherHash(floor(wxPos.xz/1.5))-0.5;
-      diffuseColor.rgb*=1.0+0.15*wxSlab*smoothstep(0.50,0.90,wxUp)*(1.0-smoothstep(30.0,85.0,wxRange));
+      vec2 wxSaw=abs(fract(wxPos.xz/1.5+.5)-.5);
+    float wxSeam=1.-smoothstep(.001,.015+min(.1,wxRange*.0006),min(wxSaw.x,wxSaw.y));
+    diffuseColor.rgb*=1.0-wxSeam*.33*(1.-smoothstep(9.,57.,wxRange));
+    diffuseColor.rgb*=1.0+0.21*wxSlab*smoothstep(0.50,0.90,wxUp)*(1.0-smoothstep(30.0,85.0,wxRange));
     `
         : ''
     }
@@ -245,8 +261,10 @@ export class WeatherSurfaces {
   private readonly restore: Array<() => void> = [];
   private readonly installed = new Set<Material>();
   private readonly grain = surfaceGrain();
+  private roomAtlas?: THREE.Texture;
   private readonly cover: THREE.DataTexture;
   private readonly visible = new THREE.Vector2();
+  private readonly sunPath = new THREE.Vector4();
   private readonly cast = new THREE.Vector3();
   private readonly state = new THREE.Vector4(1, 0, 1, 0);
   private readonly lights = Array.from(
@@ -267,6 +285,7 @@ export class WeatherSurfaces {
           ? 1024
           : 2048
         : 1,
+      !city.compatibleGraphics,
     );
     const receive = (o: THREE.Object3D, kind: Receiver) => {
       if (
@@ -330,7 +349,10 @@ export class WeatherSurfaces {
     const concrete =
       material === this.city.roadMaterials.get('sidewalk-concrete');
     const local = pavement || receiver === 'terrain';
+    const relief =
+      !this.city.compatibleGraphics && (local || receiver === 'roof');
     const suffix =
+      (relief ? '|roof-field-v1' : '') +
       '|coastal-weather-v3-' +
       receiver +
       (lanes ? '-lanes' : asphalt ? '-road' : concrete ? '-slabs' : '');
@@ -342,6 +364,23 @@ export class WeatherSurfaces {
         shader.uniforms.uGroundCover = { value: this.cover };
         shader.uniforms.uCoverLayers = { value: this.visible };
         shader.uniforms.uCoverSun = { value: this.cast };
+      }
+      if (relief) {
+        shader.uniforms.uCitySolar = { value: this.sunPath };
+        shader.uniforms.uGroundCover = { value: this.cover };
+        if (receiver === 'roof') {
+          shader.uniforms.uRooms = {
+            value: (this.roomAtlas ??= makeRoomAtlas()),
+          };
+          shader.uniforms.uPaneClouds = this.city.sky?.material.uniforms
+            .atlasCloudBank ?? { value: this.cover };
+          shader.uniforms.uPaneTime = this.city.uniforms.time ?? { value: 0 };
+        }
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <lights_fragment_end>',
+          '#include <lights_fragment_end>\n' +
+            citySunOcclusion(receiver === 'roof'),
+        );
       }
       if (lanes) {
         shader.vertexShader =
@@ -360,6 +399,7 @@ export class WeatherSurfaces {
         (local
           ? 'uniform sampler2D uAtlasGrain, uGroundCover; uniform vec2 uCoverLayers; uniform vec3 uCoverSun;\n'
           : '') +
+        (relief ? cityReliefShader(receiver === 'roof') : '') +
         (lanes ? 'varying vec4 vRoadWear;\n' : '') +
         common +
         (pavement ? reflections : '') +
@@ -419,6 +459,22 @@ export class WeatherSurfaces {
     const e = this.city;
     const night = e.uniforms.night.value;
     const sun = e.sun;
+    if (sun) {
+      const p = sun.position,
+        q = sun.target.position;
+      const dx = p.x - q.x,
+        dy = p.y - q.y,
+        dz = p.z - q.z;
+      const d = Math.max(1, Math.hypot(dx, dy, dz));
+      this.sunPath.set(
+        dx / d,
+        dy / d,
+        dz / d,
+        e.settings.buildings
+          ? (1 - night) * THREE.MathUtils.smoothstep(sun.intensity, 0.16, 1.06)
+          : 0,
+      );
+    }
     if (sun && (e.compatibleGraphics || e.settings.quality === 'balanced')) {
       const p = sun.position,
         target = sun.target.position;
@@ -462,5 +518,6 @@ export class WeatherSurfaces {
     this.installed.clear();
     this.grain.dispose();
     this.cover.dispose();
+    this.roomAtlas?.dispose();
   }
 }

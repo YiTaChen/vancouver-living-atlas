@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { coastalOffsets } from './regional-coast';
+import { installRegionalSurface } from './regional-surface';
 import type { CityEngine } from './engine';
 import { MX, MZ, project, hash, inPolygon } from './geo';
 import { projectStartupPolygons } from './startup-data-polygons';
@@ -46,6 +48,7 @@ export function makeContext(e: CityEngine) {
       .sort((a, c) => a - c);
   const mask = projectStartupPolygons(e.data['context-land']);
   const pos: number[] = [],
+    normals: number[] = [],
     col: number[] = [];
   const color = new THREE.Color(),
     baseColor = new THREE.Color(),
@@ -56,7 +59,12 @@ export function makeContext(e: CityEngine) {
     upland = new THREE.Color(0x576968),
     rock = new THREE.Color(0xa59f91),
     slopeColor = new THREE.Color();
+  const ids = new Uint32Array(xs.length * zs.length * 6);
+  let count = 0;
   const relief = new Float32Array(xs.length * zs.length * 3);
+  // Interpolate one slope normal per grid point instead of shading the two
+  // triangles of each 100 m cell as separate planes.
+  const slopes = new Float32Array(relief.length);
   const corners = [
     [0, 0],
     [1, 0],
@@ -91,6 +99,7 @@ export function makeContext(e: CityEngine) {
             c[0] <= core[2])
         )
           y = e.onLand(x, z) ? e.elevation(x, z) : 0;
+        ids[count++] = iz * xs.length + ix;
         pos.push(x, Math.max(0, y) - 0.5, z);
         color
           .copy(baseColor)
@@ -105,6 +114,12 @@ export function makeContext(e: CityEngine) {
               south = sample(c[0], c[1] - sampleRadius / MZ);
             const slope =
               Math.hypot(east - west, north - south) / (2 * sampleRadius);
+            const nx = (west - east) / (2 * sampleRadius);
+            const nz = (north - south) / (2 * sampleRadius);
+            const normalScale = 1 / Math.sqrt(1 + nx * nx + nz * nz);
+            slopes[key] = nx * normalScale;
+            slopes[key + 1] = normalScale;
+            slopes[key + 2] = nz * normalScale;
             const convexity = y - (east + west + north + south) / 4;
             const crown = THREE.MathUtils.smoothstep(convexity, -15, 22);
             const exposed =
@@ -122,24 +137,30 @@ export function makeContext(e: CityEngine) {
               .multiplyScalar(0.76 + 0.3 * crown);
             slopeColor.toArray(relief, key);
           }
+          normals.push(slopes[key], slopes[key + 1], slopes[key + 2]);
           slopeColor.fromArray(relief, key);
           color.lerp(
             slopeColor,
             THREE.MathUtils.smoothstep(y, 75, 245) *
               THREE.MathUtils.smoothstep(c[1], 49.32, 49.335),
           );
-        }
+        } else normals.push(0, 1, 0);
         col.push(color.r, color.g, color.b);
       }
     }
   const mesh = new THREE.Mesh(
-    e.geometry(pos, undefined, col),
+    e.geometry(pos, normals, col),
     new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 1,
       side: THREE.DoubleSide,
     }),
   );
+  mesh.geometry.setAttribute(
+    'aRegionalCoast',
+    coastalOffsets(ids.subarray(0, count), xs, zs, core, mask),
+  );
+  installRegionalSurface(mesh.material, e);
   mesh.receiveShadow = true;
   mesh.userData.regionalTerrain = true;
   e.scene.add(mesh);

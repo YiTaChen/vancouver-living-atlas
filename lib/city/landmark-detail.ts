@@ -1,3 +1,4 @@
+import { lightLookout } from './lookout-light';
 import { LandmarkLoadState } from './landmark-load-state';
 import {
   createLandmarkWorkerService,
@@ -81,6 +82,7 @@ export class LandmarkDetail {
   prepareNightGeometry(group: THREE.Group) {
     if (group.userData.nightGeometryPrepared) return;
     group.userData.nightGeometryPrepared = true;
+    lightLookout(group, this.e);
     const points = group.userData.nightPoints as number[][] | undefined;
     if (points?.length) {
       const size = 32,

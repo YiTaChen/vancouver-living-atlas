@@ -3,6 +3,7 @@ import type { CityEngine } from './engine';
 import { rings, project } from './geo';
 import { replacedBuilding } from './replaced-buildings';
 import { FacadeDetails } from './facade-details';
+import { TowerRelief } from './tower-relief';
 import {
   harbourTowerForPart,
   harbourTowerGlazing,
@@ -49,6 +50,7 @@ export function createBuildingBodies(e: CityEngine) {
     min: number;
     sourceRoof: unknown;
     sourceDataset: unknown;
+    source: object;
     hasSourceHeight: boolean;
     tower?: HarbourTower;
   }[] = [];
@@ -96,6 +98,7 @@ export function createBuildingBodies(e: CityEngine) {
         tower: harbourTowerForPart(p),
         sourceRoof: p.roof,
         sourceDataset: p.source,
+        source: p,
         hasSourceHeight: Number.isFinite(Number(p.height ?? p.hgt_agl)),
       });
     }
@@ -492,5 +495,9 @@ export function createBuildingBodies(e: CityEngine) {
   e.data.rocketBuildingParts = rocketParts;
   e.data.rocketBuildingMesh = mesh;
   e.stats.buildings = prepared.length;
-  e.facadeDetails = new FacadeDetails(e, foundations);
+  const relief = e.compatibleGraphics
+    ? undefined
+    : new TowerRelief(prepared, profiles, foundations, e.uniforms.night);
+  if (relief) mesh.add(relief.root);
+  e.facadeDetails = new FacadeDetails(e, foundations, relief);
 }

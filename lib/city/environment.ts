@@ -436,7 +436,7 @@ export function createNature(e: CityEngine) {
     leaf = createCanopyGeometry(false),
     lowLeaf = createCanopyGeometry(false, 'distant');
   reconcileParkRoadTrees(e, trees);
-  const { crown, depth, trunk } = createTreeSurfaces(e);
+  const { crown, depth, trunk, growth } = createTreeSurfaces(e);
   const cells = new Map<string, typeof trees>();
   for (const t of trees) {
     const key = Math.floor(t.x / 350) + ',' + Math.floor(t.z / 350);
@@ -518,7 +518,7 @@ export function createNature(e: CityEngine) {
     e.vegetation.add(trunkLod);
   }
   e.stats.trees = trees.length;
-  e.detailedTrees = new DetailedTrees(e, trees);
+  e.detailedTrees = new DetailedTrees(e, trees, growth);
 }
 export function createStreetDetails(e: CityEngine): Traffic {
   const roads = e.data.roads.features.filter(

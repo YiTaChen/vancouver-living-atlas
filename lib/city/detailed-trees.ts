@@ -105,6 +105,7 @@ export class DetailedTrees {
   constructor(
     private e: CityEngine,
     trees: ForestTree[],
+    private growth?: THREE.DataTexture,
   ) {
     this.trees = trees.map((t) =>
       Object.assign(t, {
@@ -168,6 +169,48 @@ export class DetailedTrees {
     const mask = (
       shader: Parameters<THREE.MeshStandardMaterial['onBeforeCompile']>[0],
     ) => {
+      // The illustration on the source atlas depicts five maple leaves
+      // across an entire spray. Use the same branch coverage as the distant
+      // canopy at street scale, with the original atlas adding veins and
+      // variation inside the leaf clusters. Both passes share this mask.
+      if (this.growth) {
+        shader.uniforms.uTreeSprigs = { value: this.growth };
+        shader.vertexShader =
+          'varying vec3 vSprigCell;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvSprigCell=vec3(floor(uv*2.),length(position.xz));',
+          );
+        shader.fragmentShader =
+          'varying vec3 vSprigCell; uniform sampler2D uTreeSprigs;\n' +
+          shader.fragmentShader.replace(
+            '#include <map_fragment>',
+            `
+          #ifdef USE_MAP
+            vec2 cell = vSprigCell.xy;
+            vec2 branchUV=clamp(vMapUv*2.-cell,.003,.997);
+            vec4 spray=texture2D(uTreeSprigs,branchUV);
+            vec2 blade=mix(spray.ba,spray.rg,cell.y);
+            vec2 edge=abs(branchUV-.5);
+            float coverage=blade.x*(1.-smoothstep(.44,.50,max(edge.x,edge.y)));
+            float fleck=clamp(blade.y/max(.08,coverage),0.,1.);
+            // Keep each repeated leaf sample in its species cell.
+            vec2 detailUv=(cell+.014+.972*fract(branchUV*3.))*.5;
+            vec3 pigment=textureGrad(map,detailUv,dFdx(vMapUv)*2.916,dFdy(vMapUv)*2.916).rgb;
+            // The needle clusters sit on smaller, more irregular sprays.
+            float matte=min(pigment.r,min(pigment.g,pigment.b));
+            float outside=smoothstep(.04,.157,vSprigCell.z);
+            float rim=smoothstep(.09,.37,max(edge.x,edge.y));
+            coverage*=1.-smoothstep(.38,.95,matte)*mix(.75*max(outside,rim),.63*rim,cell.y);
+            float vein=smoothstep(.003,.15,pigment.g-pigment.b)*(pigment.g-.13);
+            vec3 shade=mix(vec3(.044,.093,.052),vec3(.046,.076,.040),cell.y);
+            vec3 sunlit=mix(vec3(.149,.252,.154),vec3(.19,.292,.132),cell.y);
+            diffuseColor.rgb*=mix(shade,sunlit,clamp(fleck+.65*vein,0.,1.));
+            diffuseColor.a *= coverage;
+          #endif`,
+          );
+        return;
+      }
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <map_fragment>',
         `#include <map_fragment>
@@ -195,24 +238,41 @@ export class DetailedTrees {
         },
       };
       shader.uniforms.uLeafNight = city.uniforms.night;
+      shader.vertexShader =
+        'varying vec3 vLeafDirection;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `
+          #include <begin_vertex>
+          float taper = step(.5,uv.y);
+          vec3 fromStem = vec3(position.x,(position.y-.56)*(.28+.49*taper)+.033,position.z);
+          #ifdef USE_INSTANCING
+            fromStem=mat3(instanceMatrix)*fromStem;
+          #endif
+          vLeafDirection=mat3(viewMatrix)*fromStem;
+        `,
+        );
       shader.fragmentShader =
-        'uniform float uLeafSnow, uLeafWet, uLeafNight;\n' +
+        'varying vec3 vLeafDirection; uniform float uLeafSnow, uLeafWet, uLeafNight;\n' +
         shader.fragmentShader.replace(
           '#include <lights_physical_fragment>',
           `
-          // Keep shaded leaves legible through skylight and transmission.
-          float leafTone = smoothstep(0.02,0.36,diffuseColor.g);
-          vec3 leafTint = mix(vec3(0.072,0.135,0.050),vec3(0.23,0.33,0.13),leafTone);
-          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(1.25,1.03,1.30),leafTint,0.44);
-          float leafUp = inverseTransformDirection(normal,viewMatrix).y;
-          float leafFrost = uLeafSnow * smoothstep(-0.22,0.92,leafUp+0.62*leafTone);
-          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.68,0.76,0.83),leafFrost*0.73);
-          roughnessFactor = mix(0.92,0.5,uLeafWet*(1.0-leafFrost));
-          totalEmissiveRadiance += diffuseColor.rgb * (0.15-0.12*uLeafNight);
+          // The upper and outer leaves see more skylight. Curved branch
+          // normals retain local detail within that larger volume.
+          float leafTone=smoothstep(.026,.239,diffuseColor.g);
+          vec3 radial=normalize(vLeafDirection);
+          normal=normalize(radial+.41*normal);
+          float leafUp=inverseTransformDirection(normal,viewMatrix).y;
+          diffuseColor.rgb *= mix(vec3(.83,.88,.95),vec3(1.18,1.19,1.15),smoothstep(-.66,.68,leafUp));
+          float leafFrost=uLeafSnow*smoothstep(.0,1.,leafUp*.48+.82*leafTone);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.67,.75,.83),leafFrost*.70);
+          roughnessFactor=mix(.92,.55,uLeafWet*(1.-leafFrost)*leafTone);
+          totalEmissiveRadiance+=diffuseColor.rgb*(.106+.065*leafTone)*(1.-uLeafNight);
           #include <lights_physical_fragment>`,
         );
     };
-    leafMat.customProgramCacheKey = () => 'atlas-weather-leaf-v3';
+    leafMat.customProgramCacheKey = () =>
+      this.growth ? 'atlas-weather-sprig-v4' : 'atlas-weather-leaf-v4';
     const depth = new THREE.MeshDepthMaterial({
       map: atlas,
       alphaTest: 0.4,
@@ -220,7 +280,8 @@ export class DetailedTrees {
       depthPacking: THREE.RGBADepthPacking,
     });
     depth.onBeforeCompile = mask;
-    depth.customProgramCacheKey = () => 'atlas-porous-leaf-depth-v3';
+    depth.customProgramCacheKey = () =>
+      this.growth ? 'atlas-sprig-depth-v4' : 'atlas-porous-leaf-depth-v3';
     this.materials = { trunk: trunkMat, leaf: leafMat, depth };
   }
   /** Explicit QA opt-in. A failed or superseded load keeps the baseline; changing

@@ -99,7 +99,66 @@ export function sampleAtmosphere(
 }
 export type AtmosphereSample = ReturnType<typeof sampleAtmosphere>;
 
-/** Extend the existing Sky draw, preserving Three's scattering and cloud shader.
+/** A tile of two uncorrelated, periodic density fields. Filtered reads in
+ * the sky replace the stock per-pixel hash octaves. The same source can be
+ * sampled at a range of distances by the regional terrain and reflections. */
+function cloudBankTexture() {
+  const size = 256;
+  const data = new Uint8Array(size * size * 2);
+  const field = new Float32Array(size * size);
+  const lattice = new Float32Array(128 * 128);
+  let seed = 8721;
+  for (let c = 0; c < 2; c++) {
+    field.fill(0);
+    for (
+      let cells = 4, amplitude = 0.67;
+      cells <= 128;
+      cells *= 2, amplitude *= 0.62
+    ) {
+      for (let i = 0; i < cells * cells; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        lattice[i] = seed / 4294967296 - 0.5;
+      }
+      const mask = cells - 1;
+      for (let y = 0; y < size; y++) {
+        const v = (y * cells) / size;
+        const top = Math.floor(v);
+        const bottom = ((top + 1) & mask) * cells;
+        const fy = v - top,
+          t = fy * fy * (3 - 2 * fy);
+        for (let x = 0; x < size; x++) {
+          const u = (x * cells) / size;
+          const left = Math.floor(u),
+            right = (left + 1) & mask;
+          const fx = u - left,
+            s = fx * fx * (3 - 2 * fx);
+          const a =
+            lattice[top * cells + left] * (1 - s) +
+            lattice[top * cells + right] * s;
+          const b =
+            lattice[bottom + left] * (1 - s) + lattice[bottom + right] * s;
+          field[y * size + x] += amplitude * (a * (1 - t) + b * t);
+        }
+      }
+    }
+    const mean = field.reduce((sum, d) => sum + d, 0) / field.length;
+    for (let i = 0; i < field.length; i++)
+      data[i * 2 + c] = Math.max(
+        0,
+        Math.min(255, Math.round(128 + 255 * (field[i] - mean))),
+      );
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGFormat);
+  texture.name = 'Coastal air • filtered cloud bank';
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Extend the existing Sky draw, preserving Three's scattering model.
  * The night palette keeps the sky continuous through sunset rather than hiding
  * the mesh at a threshold. Sun, moon and aurora remain separate existing draws.
  */
@@ -114,54 +173,84 @@ export function installAtmosphereSky(sky: Sky) {
   material.uniforms.atlasSkyMix = { value: 0 };
   material.uniforms.atlasSunset = { value: 0 };
   material.uniforms.atlasDaylight = { value: 0 };
-  // Composite clouds after the horizon blend. The stock noise is unsigned
-  // and its original colour is almost black below the horizon. Reuse its two
-  // five-octave samples, with a bounded projection at glancing angles.
+  const bank = cloudBankTexture();
+  material.uniforms.atlasCloudBank = { value: bank };
+  material.addEventListener('dispose', () => bank.dispose());
+  // Composite lit clouds after the horizon blend.
   const fragment = material.fragmentShader;
   const begin = fragment.indexOf('if ( direction.y > 0.0 && cloudCoverage');
   const end = fragment.indexOf('gl_FragColor = vec4( texColor, 1.0 );', begin);
   if (begin < 0 || end < 0) throw new Error('Unexpected Three Sky shader');
   material.fragmentShader =
-    `uniform vec3 atlasHorizon, atlasZenith;
+    `uniform sampler2D atlasCloudBank;
+uniform vec3 atlasHorizon, atlasZenith;
 uniform float atlasSkyMix, atlasSunset, atlasDaylight;\n` +
     (fragment.slice(0, begin) + fragment.slice(end)).replace(
       'gl_FragColor = vec4( texColor, 1.0 );',
-      `float atlasElevation = smoothstep(-0.025, 0.58, direction.y);
-    vec3 atlasVault = mix(atlasHorizon, atlasZenith, atlasElevation);
-    // Limit the broad atmospheric glare before blending. The separate sun
-    // disc remains bright, while its neighbouring sky keeps colour and detail.
-    float scatteringLuma = dot(texColor, vec3(0.2126, 0.7152, 0.0722));
-    texColor /= 1.0 + 0.48 * scatteringLuma;
+      `float skyHeight = max(0.0,direction.y);
     float sunward = smoothstep(-0.20, 0.96, cosTheta);
     float lowSky = 1.0 - smoothstep(0.06, 0.65, direction.y);
-    atlasVault = mix(atlasVault, vec3(1.35, 0.62, 0.28),
-                     atlasSunset * lowSky * sunward * 0.80);
+    float clearAir = 1.0 - smoothstep(0.46,0.81,cloudCoverage);
+    float atlasElevation = 1.0-exp(-skyHeight*(2.7+clearAir*7.1));
+    vec3 atlasVault = mix(atlasHorizon,atlasZenith,atlasElevation);
+    // The anti-solar sky quickly turns blue above the thin marine layer.
+    float blue = clearAir*atlasDaylight*atlasElevation*(1.0-.56*sunward);
+    atlasVault *= 1.0-vec3(.81,.51,.16)*blue;
+    float scatteringLuma = dot(texColor, vec3(0.2126, 0.7152, 0.0722));
+    texColor /= 1.0 + 0.48 * scatteringLuma;
+    atlasVault = mix(atlasVault, vec3(1.69, .47, .112),
+                     atlasSunset * lowSky * sunward * 0.86);
     texColor = mix(texColor, atlasVault, max(atlasSkyMix, atlasSunset * 0.76));
-    if (direction.y > 0.0) {
-      vec2 q = direction.xz / (0.105 + direction.y);
-      vec2 drift = time * vec2(0.0027, -0.0013);
-      // Wide banks with thinner wind-sheared filaments. Keep the field
-      // anchored in world direction when the player turns the camera.
-      vec2 uv = q * vec2(0.95, 1.50) + vec2(21.3, 12.7) + drift;
-      float bank = fbm(uv);
-      vec2 fine = mat2(2.1,-1.6,1.6,2.1)*uv + bank*1.1 + drift;
-      float wisps = fbm(fine);
-      float loft = bank * 0.70 + wisps * 0.30;
-      float edge = 0.73 - 0.56*cloudCoverage;
-      float mask = smoothstep(edge-0.08,edge+0.10,loft);
-      float rim = 1.0-smoothstep(0.36,0.69,bank*0.80 + 0.20*wisps);
-      float storm = smoothstep(0.77,1.0,cloudCoverage);
-      vec3 silver = mix(vec3(0.34,0.44,0.58), vec3(1.40,1.50,1.60),
-                        0.10+0.69*rim+0.21*sunward);
-      silver *= 1.0-0.40*storm;
-      silver = mix(silver, vec3(1.56,0.66,0.28)*(0.48+rim),
-                   atlasSunset*(0.22+0.64*sunward));
-      vec3 bankLight = mix(atlasVault*(1.08+0.68*rim),silver,atlasDaylight);
-      float distanceFade = smoothstep(0.008,0.22,direction.y);
+    float forwardLobe=1.0/(1.0+max(0.,1.-cosTheta)*38.);
+    texColor += vec3(.77,.54,.31)*forwardLobe*clearAir*(atlasDaylight+atlasSunset);
+
+    if(direction.y>0.0) {
+      vec2 q = direction.xz / (.105 + skyHeight);
+      vec2 drift = time * vec2(.00031,-.00016);
+      vec2 uv = q * vec2(.097,.15) + vec2(.31,.72) + drift;
+
+      // Two wind layers, one broad cloud bank and a higher veil of cirrus.
+      // The second density channel distorts each bank into smaller cumuli.
+      vec2 swell = texture2D(atlasCloudBank,uv).rg;
+      vec2 wisps = texture2D(atlasCloudBank,mat2(1.2,1.1,-5.4,6.8)*uv + .85*drift).rg;
+      float veil=smoothstep(.53,.77,wisps.g+.24*(swell.g-.5))*.25;
+      texColor=mix(texColor,atlasHorizon*(.9+.5*sunward),veil*clearAir*atlasDaylight);
+      vec2 cell = mat2(2.9,-1.9,1.9,2.9)*uv + .076*swell.gr + .47*drift;
+      vec2 billow = texture2D(atlasCloudBank,cell).rg;
+      vec2 curl = texture2D(atlasCloudBank,cell*3.77+.13*billow.gr+drift).rg;
+      float cloud = .61*swell.r + .19*billow.g + .11*curl.r+.09*wisps.r;
+      float tuft=1.-abs(2.*curl.g-1.);
+      cloud+=.068*(tuft-.65);
+      float edge = .517 - .67*(cloudCoverage-.4);
+      float mask = smoothstep(edge-.036, edge+.048,cloud);
+      float depth = smoothstep(edge-.025,edge+.17,cloud);
+      float thick = smoothstep(.52,.84,cloudCoverage);
+      // Offset reads along the light approximate self-shadow and the bright
+      // lip of sun-facing vapour. Near the horizon include the cloud tops.
+      vec2 lightAxis = vSunDirection.xz - direction.xz*vSunDirection.y;
+      vec2 toward = lightAxis * vec2(.034, .053);
+      vec2 upwind = texture2D(atlasCloudBank,uv+toward).rg;
+      float occluder = .64*upwind.r
+        +.22*texture2D(atlasCloudBank,cell+1.40*toward).g
+        +.14*texture2D(atlasCloudBank,cell*3.77+.13*billow.gr+drift+2.6*toward).r;
+      float exposure = smoothstep(-.048,.11,cloud-occluder+.035*(1.-depth));
+      float cap = (1.-smoothstep(.0,.105,cloud-edge))*(.4+.6*sunward);
+      float lit = clamp(.43*exposure+.29*cap+.14*(1.-depth),0.,1.);
+      // Thick stratus still carries gradients even with full coverage.
+      float windShadow=clamp(.56-.74*(cloud-.42)+.51*(swell.g-.5)+.29*(exposure-.5),.04,.92);
+      lit=mix(lit,windShadow,.84*thick);
+      vec3 shade = mix(vec3(.155,.207,.30),vec3(.16,.21,.30),thick);
+      vec3 white = mix(vec3(1.55,1.62,1.79),vec3(.82,.88,.95),thick);
+      vec3 silver = mix(shade,white,smoothstep(.04,.89,lit));
+      silver += vec3(1.24,.96,.68)*cap*forwardLobe;
+      vec3 gold = mix(vec3(.17,.082,.12),vec3(2.25,.70,.167),lit*(.50+.50*sunward));
+      silver = mix(silver,gold,atlasSunset*(.45+.55*sunward));
+      float day = min(1.,atlasDaylight+.43*atlasSunset);
+      vec3 bankLight=mix(atlasVault*(.72+lit),silver,day);
+      float distanceFade = smoothstep(.045,mix(.210,.129,clearAir),direction.y);
       texColor = mix(texColor,bankLight,mask*cloudDensity*distanceFade);
     }
-    // Let the water, distant ranges and sky meet in the same air colour.
-    texColor = mix(atlasHorizon,texColor,smoothstep(-0.025,0.115,direction.y));
+    texColor = mix(atlasHorizon,texColor,smoothstep(-.004,mix(.184,.072,clearAir),direction.y));
     gl_FragColor = vec4( texColor, 1.0 );`,
     );
   material.needsUpdate = true;
@@ -216,6 +305,10 @@ export class AtmosphereEnvironment {
     }
     const sky = this.source.clone();
     sky.material = this.source.material.clone();
+    // ShaderMaterial.clone also clones sampler uniforms. All probes should
+    // reuse the visible sky's single GPU allocation and its lifetime.
+    sky.material.uniforms.atlasCloudBank.value =
+      this.source.material.uniforms.atlasCloudBank.value;
     sky.visible = true;
     applyAtmosphereSky(
       sky,

@@ -91,6 +91,8 @@ const code = ts.transpileModule(
   import { CitySoundscapeWorld } from ${JSON.stringify(cityModule('city-soundscape-world'))};
   import { createRuntimePerformanceDiagnostics, runtimePerformanceFlags } from ${JSON.stringify(cityModule('runtime-performance'))};
   import { installAtmosphereSky, applyAtmosphereSky, sampleAtmosphere } from ${JSON.stringify(cityModule('atmosphere'))};
+  import { SkyEffects } from ${JSON.stringify(cityModule('sky-effects'))};
+  import { disposeOriginalCarFinish } from ${JSON.stringify(cityModule('assets/original-car-finish'))};
   const isMobileGraphics = () => true;
   const supportsHDRTarget = () => false;
   const translate = () => 'City';
@@ -102,7 +104,6 @@ const code = ts.transpileModule(
     dispose() { globalThis.__engineLifecycle.controlDisposals++; }
   }
   class TravelReturn { attach() {} destroy() {} clearGesture() {} }
-  class SkyEffects {}
   class Fixture {
     constructor() {
       Object.assign(this, globalThis.__engineLifecycle.base);
@@ -262,6 +263,16 @@ function setup({
   };
   return f;
 }
+function navigationFixture(blur) {
+  // Production teardown looks up vehicle finishes by their Three roots.
+  return {
+    car: new THREE.Group(),
+    classicCar: new THREE.Group(),
+    roadster: { group: new THREE.Group() },
+    blur,
+    destroy() {},
+  };
+}
 function pageEvent(type, persisted) {
   const event = new Event(type);
   Object.defineProperty(event, 'persisted', { value: persisted });
@@ -344,7 +355,7 @@ test('BFCache keeps the canvas, pauses the clock and clears held controls; each 
     e = f.create();
     e.renderReady = true;
     let clears = 0;
-    e.navigation = { blur: () => clears++, destroy() {} };
+    e.navigation = navigationFixture(() => clears++);
     e.flight = { clearInput: () => clears++, destroy() {} };
     e.travelReturn.clearGesture = () => clears++;
     e.placement = { cancel: () => clears++, destroy() {} };
@@ -393,16 +404,26 @@ test('an unfinished cached startup does not start rendering; normal departure di
   let e;
   try {
     e = f.create();
+    const cloudBank = e.sky.material.uniforms.atlasCloudBank.value;
+    let bankDisposals = 0;
+    cloudBank.addEventListener('dispose', () => bankDisposals++);
     f.window.dispatchEvent(pageEvent('pagehide', true));
     f.window.dispatchEvent(pageEvent('pageshow', true));
+    assert.equal(bankDisposals, 0, 'a cached page keeps the shared cloud tile');
     assert.equal(f.scheduled.length, 0);
     f.window.dispatchEvent(pageEvent('pagehide', false));
     assert.equal(e.disposed, true);
     assert.equal(e.loadAbort.signal.aborted, true);
     assert.equal(f.rendererDisposals, 1);
     assert.equal(f.canvasRemovals, 1);
+    assert.equal(bankDisposals, 1, 'normal departure releases the cloud tile');
     e.resumePage();
     e.destroy();
+    assert.equal(
+      bankDisposals,
+      1,
+      'repeated teardown does not release it again',
+    );
     assert.equal(f.scheduled.length, 0);
     assert.equal(f.rendererDisposals, 1);
     assert.equal(f.window.count('pageshow'), 0);
@@ -422,7 +443,7 @@ test('a cabin display pauses city owners and closes with one fresh frame without
       qualityResets = 0,
       sceneryResets = 0;
     const hidden = [];
-    e.navigation = { blur: () => clears++, destroy() {} };
+    e.navigation = navigationFixture(() => clears++);
     e.flight = { clearInput: () => clears++, destroy() {} };
     e.travelReturn.clearGesture = () => clears++;
     e.placement = { cancel: () => clears++, destroy() {} };

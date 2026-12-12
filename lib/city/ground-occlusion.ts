@@ -3,7 +3,7 @@ import * as THREE from 'three';
 // Downtown, Stanley Park and the beaches fit inside this local metre grid.
 // Keep separate red and green channels so layer visibility remains reversible.
 export const GROUND_GRID = { x: -2816, z: -3360, span: 5632 };
-type Block = { polygon: number[][][] };
+type Block = { polygon: number[][][]; maxY?: number };
 type Crown = { x: number; z: number; h: number; conifer: boolean };
 
 /** Soft sky occlusion for street-level receivers, including Balanced (which
@@ -13,15 +13,23 @@ export function makeGroundOcclusion(
   blocks: Block[],
   trees: Crown[],
   size: number,
+  elevation = false,
 ) {
   const grid = GROUND_GRID,
     step = grid.span / size;
-  const pixels = new Uint8Array(size * size * 2);
+  // Desktop can also sample the height and identity of the topmost building.
+  // Store premultiplied height in B: division by R recovers sharp rooflines
+  // even on filtered perimeter texels. No second scan or texture unit.
+  const channels = elevation ? 4 : 2;
+  const pixels = new Uint8Array(size * size * channels);
   const crossings: number[] = [];
   const order = (a: number, b: number) => a - b;
   const start = (v: number, origin: number) =>
     Math.max(0, Math.min(size, Math.ceil((v - origin) / step - 0.5)));
-  for (const { polygon } of blocks) {
+  let id = 0;
+  for (const { polygon, maxY } of blocks) {
+    const top = Math.min(255, Math.max(0, Math.round((maxY ?? 0) * 0.8)));
+    id = (id + 103) % 251;
     const shell = polygon[0];
     if (!shell || shell.length < 3) continue;
     let min = Infinity,
@@ -45,8 +53,14 @@ export function makeGroundOcclusion(
       crossings.sort(order);
       for (let k = 1; k < crossings.length; k += 2) {
         const end = start(crossings[k], grid.x);
-        for (let i = start(crossings[k - 1], grid.x); i < end; i++)
-          pixels[2 * (j * size + i)] = 255;
+        for (let i = start(crossings[k - 1], grid.x); i < end; i++) {
+          const offset = channels * (j * size + i);
+          pixels[offset] = 255;
+          if (elevation && top > pixels[offset + 2]) {
+            pixels[offset + 2] = top;
+            pixels[offset + 3] = id;
+          }
+        }
       }
     }
   }
@@ -64,11 +78,16 @@ export function makeGroundOcclusion(
       for (let i = Math.max(0, Math.ceil(x - r)); i <= right; i++) {
         const q = 1 - ((i - x) ** 2 + (j - z) ** 2) / (r * r);
         if (q <= 0) continue;
-        const offset = 2 * (j * size + i) + 1;
+        const offset = channels * (j * size + i) + 1;
         pixels[offset] = Math.max(pixels[offset], Math.round(255 * q));
       }
   }
-  const tex = new THREE.DataTexture(pixels, size, size, THREE.RGFormat);
+  const tex = new THREE.DataTexture(
+    pixels,
+    size,
+    size,
+    elevation ? THREE.RGBAFormat : THREE.RGFormat,
+  );
   tex.name = 'Street sky occlusion';
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -88,6 +107,7 @@ export const groundOcclusionGLSL = `
   vec2 wxCast = textureLod(uGroundCover, wxUV+uCoverSun.xy, .55).rg * uCoverLayers;
   float wxBorder = max(abs(wxUV.x-.5),abs(wxUV.y-.5));
   float wxShade = min(0.60, dot(wxNear, vec2(.32,.39)) + dot(wxFar,vec2(.31,.12)) + dot(wxCast,vec2(.33,.27))*uCoverSun.z);
+  wxShade=min(.76, wxShade+.24*smoothstep(.48,.95,wxNear.y));
   wxShade *= ((1.0-smoothstep(.49,.50,wxBorder))*(1.0-smoothstep(1700.0,3300.0,wxRange)))*(1.0-.5*wxNight);
   diffuseColor.rgb *= 1.0-wxShade*vec3(1.0, .93, .80);
 `;
