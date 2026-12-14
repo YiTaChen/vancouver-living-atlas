@@ -29,6 +29,48 @@ export function projectBeforeCharacter(path, source) {
     source = exact(source, before, after, label);
     reviewed.push(label);
   };
+  // The overview constrains placement to the selected aircraft and skips
+  // the second approach animation at handoff. Reverse only these four
+  // exact additions. Flight physics, collision and materials must still
+  // match every byte of the original controller in the fixture.
+  if (path === 'lib/city/flight-controller.ts') {
+    remove(
+      '  placing = false;\n  placementKind?: AircraftKind;\n',
+      '  placing = false;\n',
+      'overview aircraft choice',
+    );
+    remove(
+      `  private ring: THREE.Mesh;
+  get placementPosition() {
+    return this.ring.position;
+  }
+`,
+      '  private ring: THREE.Mesh;\n',
+      'overview placement position',
+    );
+    const pick = `      point && (!obstacle || obstacle.distance >= distance - 1)
+        ? this.world.launch(point.x, point.z)
+        : null;`;
+    remove(
+      `    const candidate =
+${pick}
+    const launch =
+      !this.placementKind || candidate?.kind === this.placementKind
+        ? candidate
+        : null;`,
+      `    const launch =
+${pick}`,
+      'overview aircraft match',
+    );
+    remove(
+      `  finishApproach() {
+    this.blend = null;
+  }
+  attach() {`,
+      '  attach() {',
+      'overview flight camera handoff',
+    );
+  }
   if (path === 'lib/city/navigation.ts') {
     // The prior seating-only source remains valid. If any character-selection
     // marker is present, require the complete reviewed delta at its exact sites.

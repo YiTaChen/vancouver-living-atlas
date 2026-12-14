@@ -119,7 +119,13 @@ function createActualShoreStrips(e) {
     end = source.indexOf('  // Trails', start);
   if (start < 0 || end < 0)
     throw new Error('Canonical shoreline source extraction failed');
-  const code = ts.transpileModule(source.slice(start, end), {
+  // natureSteps can yield between geometry batches. Exercise every batch
+  // synchronously here, including any future ones inside the shoreline loop.
+  const section = `function* shoreline() {
+    ${source.slice(start, end)}
+  }
+  Array.from(shoreline());`;
+  const code = ts.transpileModule(section, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.CommonJS,
