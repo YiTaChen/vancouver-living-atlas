@@ -145,9 +145,41 @@ Choose quality under **Layers → Visual quality**:
 
 Phones and tablets also use a **compatible rendering path** that avoids the HDR post-processing chain and caps physical rendering resolution. Desktop can force it with `?graphics=compatible`. [Mobile rendering changes and validation](docs/visual-quality/mobile-compatible/README.md).
 
-Startup now shows a **stage-estimated percentage plus an animated activity bar**. Required geographic requests run concurrently, repeated terrain calculations are cached, and road processing skips irrelevant regions. Small rooftop details are built in bounded background steps; existing façade, tree and Ultra-landmark detail is prepared according to distance and quality. Walk, Drive and Boat resources remain ready before entry, preserving their camera transitions. This is incremental detail preparation, not full-city geographic streaming.
+### December 2026 startup update
 
-The recorded startup experiment measured median page-to-interactive times of **18.13 → 15.75 s on desktop** and **15.68 → 15.07 s in a phone-sized compatible profile**, across three local runs per version/profile. These are dated measurements, not a benchmark of every later feature: ranges overlap, and the phone profile used desktop Chrome rather than iPhone hardware. First-use pauses remain possible; the results do not establish universal FPS, memory or battery savings. [Measurements](docs/performance/progressive-startup.md) · [Accepted and rejected experiments](docs/performance/experiment-decisions.md) · [Rendering budgets](docs/visual-quality/README.md).
+You can now rotate, pan and zoom the panorama while the rest of Vancouver loads. In our desktop cold-start test, the median wait for the first camera response dropped by **92%**.
+
+| Time from opening the page | Before | December 14 release | Time saved |
+| --- | ---: | ---: | ---: |
+| First camera response to a drag | 22.694 s | **1.826 s** | 20.868 s (92%) |
+| Full city interface appears | 22.597 s | **18.261 s** | 4.336 s (19.2%) |
+
+- **Panorama first.** The build precomputes terrain and road geometry, creates a compact 3D overview and divides street detail into 600 m tiles.
+- **Your destination takes priority.** Once you can move the camera, the browser starts preloading four tiles shared by five travel shortcuts. Pick **Waterfront** and its tile moves to the front of the queue. Select **Drive** and the driving controls start loading while you choose a starting point.
+- **Smoother handoff.** The browser uploads geometry to the GPU in batches and prepares the shaders for building cutaways before switching to the full scene.
+
+In a separate test on Firebase, [the handoff fix](https://github.com/YiTaChen/vancouver-living-atlas/pull/58) reduced the longest frame gap during the switch to the full city and loading of the seven SkyTrain stations from **1.760 s to 0.652 s** (63%).
+
+<details>
+<summary>Test conditions and individual timings</summary>
+
+We ran five pairs of cold starts on the same Mac, alternating which version ran first. The [previous build](https://github.com/YiTaChen/vancouver-living-atlas/tree/8034ca5980417e43a2820e53f68775c2d00771eb) and the [December 14 build](https://github.com/YiTaChen/vancouver-living-atlas/tree/642551d84e8d4d53233375f37127ac171d784887) were production builds served locally. We tested in Chrome 158 at 1280 × 800 with the browser cache disabled, a 20 Mbps download limit and 35 ms of simulated latency. The summary compares medians. Times below are in seconds.
+
+| Run | Camera before | Camera after | Interface before | Interface after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 23.012 | 1.842 | 22.906 | 18.558 |
+| 2 | 22.694 | 1.839 | 22.610 | 18.632 |
+| 3 | 21.838 | 1.826 | 21.746 | 18.166 |
+| 4 | 22.701 | 1.813 | 22.597 | 18.236 |
+| 5 | 22.428 | 1.813 | 22.314 | 18.261 |
+
+We dragged the map as soon as the canvas could receive input and recorded the first change to the camera transform submitted to WebGL. In the previous build, the loading screen blocked the first drag until the main controls appeared. Nearby details and station interiors can continue loading afterward.
+
+We tested each Firebase deployment once with a cold cache under the same network limits. After 21 seconds of camera movement, we measured the longest interval between animation frames through the loading of all seven stations. Results vary by device and connection.
+
+</details>
+
+[Startup implementation](https://github.com/YiTaChen/vancouver-living-atlas/pull/57) · [Feature loading order (繁體中文)](docs/performance/feature-dependencies.md) · [Earlier startup measurements](docs/performance/progressive-startup.md) · [Experiment log](docs/performance/experiment-decisions.md) · [Rendering budgets](docs/visual-quality/README.md)
 
 ## Built from geography, with original models
 
