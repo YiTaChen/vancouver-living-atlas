@@ -125,6 +125,8 @@ for (const scenario of scenarios.length
     await page.goto(url, { waitUntil: 'commit' });
     await phase('map');
     if (scenario === 'late') await page.waitForTimeout(12000);
+    if (scenario === 'switch' || mode === 'helicopter')
+      await page.locator('[data-start=seaplane]').click();
     if (scenario === 'switch')
       await page.locator('[data-start=helicopter]').click();
     const button = page.locator('[data-start=' + mode + ']');

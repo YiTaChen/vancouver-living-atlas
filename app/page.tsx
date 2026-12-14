@@ -177,6 +177,10 @@ function LocalQARouter() {
   return <Home />;
 }
 
+// One pending choice across modes, destinations and activities. A later
+// choice always wins, including in the first frame after the city is ready.
+type OpeningAction = 'tesla' | 'rocket' | { label: string; run: () => void };
+
 export default function Page() {
   if (process.env.VANCOUVER_VISUAL_QA === '1') return <LocalQARouter />;
   return <Home />;
@@ -315,7 +319,9 @@ function Home() {
     engine.current?.setCabinDisplayActive(active);
   }, []);
 
-  const [queuedTool, setQueuedTool] = useState<'tesla' | 'rocket' | null>(null);
+  const [openingAction, setOpeningAction] = useState<OpeningAction | null>(
+    null,
+  );
   const [openingTrip, setOpeningTrip] = useState<OpeningTrip | null>(null);
   const [openingPhase, setOpeningPhase] = useState<TripPhase>('map');
   const suggested = useRef(false);
@@ -493,6 +499,16 @@ function Home() {
     settingsRef = useRef(settings);
   settingsRef.current = settings;
   const go = useCallback((id: string) => {
+    if (engine.current?.previewing) {
+      performance.mark('atlas.select-view.' + id);
+      suggested.current = false;
+      setOpeningAction(null);
+      setOpeningTrip(null);
+      setView(id);
+      setLocalOrbit(false);
+      engine.current.flyTo(id, false);
+      return;
+    }
     if (engine.current?.skyTrainTravel?.active)
       engine.current.skyTrainTravel.setOverview(true);
     if (engine.current && !engine.current.closeBusVisit()) return;
@@ -506,7 +522,7 @@ function Home() {
     let stopped = false;
     setReady(false);
     setOverview(false);
-    setQueuedTool(null);
+    setOpeningAction(null);
     setRocketController(null);
     setTeslaController(null);
     setRocketChoosing(false);
@@ -543,7 +559,15 @@ function Home() {
                 setLoadProgress((previous) => Math.max(previous, percent));
             },
             () => {
-              if (!stopped) setOverview(true);
+              const city = engine.current;
+              if (stopped || !city) return;
+              city.setLocale(localeRef.current);
+              if (labelHost.current) {
+                city.attachLabels(labelHost.current, go);
+                city.updateLabels();
+              }
+              if (minimap.current) city.drawMinimap(minimap.current);
+              setOverview(true);
             },
           );
           engine.current.onOpeningState = (phase) => {
@@ -629,6 +653,10 @@ function Home() {
       city.onLocalOrbit = () => {};
     };
   }, [ready]);
+  useEffect(() => {
+    if (ready && engine.current?.interiors)
+      engine.current.interiors.cutawayEnabled = interiorCutaway;
+  }, [ready, interiorCutaway]);
   useEffect(() => {
     if (ready) engine.current?.setMinimapSpan(minimapSpan);
   }, [ready, minimapSpan]);
@@ -855,14 +883,28 @@ function Home() {
     }
     return true;
   };
+  const requestVisit = (
+    id: string,
+    label: string,
+    run: () => void,
+    point?: readonly [number, number],
+  ) => {
+    const city = engine.current;
+    if (!city?.previewing) {
+      run();
+      return;
+    }
+    closeOpeningPanels();
+    if (point) {
+      chooseOpening(null);
+      city.previewActivity(id, point);
+      setLocalOrbit(true);
+    } else go(id);
+    setOpeningAction({ label, run });
+  };
   const visitLibrary = () => {
     const city = engine.current;
-    if (
-      !ready ||
-      !city?.navigation ||
-      !city.libraryVisit ||
-      !prepareTravelPlacement()
-    )
+    if (!city?.navigation || !city.libraryVisit || !prepareTravelPlacement())
       return;
     city.placement?.cancel();
     city.applySettings({
@@ -902,7 +944,6 @@ function Home() {
     go(id);
   };
   const findTrain = (kind: 'steam' | 'skytrain') => {
-    if (!ready) return;
     setTour(false);
     setPanel(null);
     setLocalOrbit(false);
@@ -911,7 +952,6 @@ function Home() {
     engine.current?.focusTrain(kind);
   };
   const findHarbour = (kind: 'cruise' | 'seaplane' | 'helicopter') => {
-    if (!ready) return;
     setTour(false);
     setPanel(null);
     setLocalOrbit(false);
@@ -1030,6 +1070,7 @@ function Home() {
     }
   };
   const chooseRocket = () => {
+    if (engine.current?.previewing) return queueTool('rocket');
     if (!ready || teslaEntering.current || !prepareTravelPlacement()) return;
     engine.current?.placement?.cancel();
     engine.current?.flight?.clear();
@@ -1060,6 +1101,14 @@ function Home() {
     engine.current.rocket.beginPlacement(kind);
   };
   const switchMode = (mode: string) => {
+    if (engine.current?.previewing) {
+      if (mode === 'tesla') queueTool('tesla');
+      else if (mode === 'orbit') chooseOpening(null);
+      else if (mode === 'flight') chooseOpening('seaplane');
+      else if (mode === 'walk' || mode === 'drive' || mode === 'boat')
+        chooseOpening(mode);
+      return;
+    }
     if (teslaEntering.current) return;
     if (engine.current?.skyTrainTravel?.active) {
       const travel = engine.current.skyTrainTravel;
@@ -1103,7 +1152,18 @@ function Home() {
     } else if (!switchInScene(mode as TravelMode))
       beginPlacement(mode as TravelMode);
   };
+  const startOpeningDrag = (
+    event: React.PointerEvent<HTMLElement>,
+    mode: OpeningTrip,
+  ) => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    chooseOpening(mode, event.nativeEvent);
+  };
   const dragAircraft = (event: React.PointerEvent<HTMLElement>) => {
+    if (engine.current?.previewing) return startOpeningDrag(event, 'seaplane');
     if (teslaEntering.current) return;
     if (event.button !== 0 || !ready) return;
     if (!prepareTravelPlacement()) return;
@@ -1124,6 +1184,7 @@ function Home() {
     mode: TravelMode,
   ) => {
     if (teslaEntering.current) return;
+    if (engine.current?.previewing) return startOpeningDrag(event, mode);
     if (event.button !== 0 || !ready) return;
     const city = engine.current;
     if (
@@ -1159,39 +1220,48 @@ function Home() {
     change({ mode: actual, autoRotate: false });
     setNotice('streetNotice');
   };
+  const closeOpeningPanels = () => {
+    setTour(false);
+    setMobilePanel(null);
+    setPanel(null);
+    if (settingsRef.current.autoRotate) change({ autoRotate: false });
+  };
   const chooseOpening = (id: OpeningTrip | null, event?: PointerEvent) => {
-    setQueuedTool(null);
+    closeOpeningPanels();
+    setOpeningAction(null);
     suggested.current = false;
     engine.current?.prioritizeTrip(id, event);
     setOpeningTrip(id);
     if (id) performance.mark('atlas.select.' + id);
   };
   const shortcut = (mode: OpeningTrip) => {
+    closeOpeningPanels();
     performance.mark('atlas.shortcut.' + mode);
-    setQueuedTool(null);
+    setOpeningAction(null);
     suggested.current = true;
     engine.current?.suggestedTrip(mode);
     setOpeningTrip(mode);
   };
   const queueTool = (kind: 'rocket' | 'tesla') => {
     chooseOpening(null);
-    if (queuedTool === kind) return;
-    setQueuedTool(kind);
+    if (openingAction === kind) return;
+    setOpeningAction(kind);
     engine.current?.prioritizeTool(kind);
   };
-  const activateTool = useEffectEvent((kind: 'tesla' | 'rocket') => {
-    setQueuedTool(null);
-    if (kind === 'rocket') chooseRocket();
+  const activateAction = useEffectEvent((kind: OpeningAction) => {
+    setOpeningAction(null);
+    if (typeof kind === 'object') kind.run();
+    else if (kind === 'rocket') chooseRocket();
     else void beginTesla();
   });
   useEffect(() => {
-    if (!ready || !queuedTool) return;
+    if (!ready || !openingAction) return;
     // Let the first full-city frame settle. A fresh input on those controls
-    // supersedes a tool requested while the overview was still active.
-    const frame = requestAnimationFrame(() => activateTool(queuedTool));
+    // supersedes an action requested while the overview was still active.
+    const frame = requestAnimationFrame(() => activateAction(openingAction));
     const supersede = () => {
       cancelAnimationFrame(frame);
-      setQueuedTool(null);
+      setOpeningAction(null);
     };
     window.addEventListener('pointerdown', supersede, true);
     window.addEventListener('keydown', supersede, true);
@@ -1200,7 +1270,7 @@ function Home() {
       window.removeEventListener('pointerdown', supersede, true);
       window.removeEventListener('keydown', supersede, true);
     };
-  }, [ready, queuedTool]);
+  }, [ready, openingAction]);
   const visitFromTrip = (id: string) => {
     const city = engine.current;
     if (!ready || !city || !prepareTravelPlacement()) return;
@@ -1221,13 +1291,13 @@ function Home() {
     performance.mark('atlas.trip-view.' + id);
   };
   useEffect(() => {
-    if (!overview || (!openingTrip && !queuedTool)) return;
+    if (!overview || (!openingTrip && !openingAction)) return;
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') chooseOpening(null);
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [overview, openingTrip, queuedTool]);
+  }, [overview, openingTrip, openingAction]);
   useEffect(() => {
     const city = engine.current;
     if (!ready || !openingTrip || !city?.navigation || !city.flight) return;
@@ -1310,6 +1380,27 @@ function Home() {
     setSettings({ ...city.settings, mode: 'walk', autoRotate: false });
     return true;
   }, []);
+  const interactive = ready || overview;
+  const openingFlight =
+    openingTrip === 'seaplane' || openingTrip === 'helicopter';
+  const selectedMode = overview
+    ? (typeof openingAction === 'string' && openingAction) ||
+      (openingFlight ? 'flight' : openingTrip) ||
+      'orbit'
+    : rocketChoosing || rocket.placing
+      ? 'rocket'
+      : flight.placing
+        ? 'flight'
+        : placing || settings.mode;
+  const suggestedPlace =
+    openingTrip &&
+    {
+      walk: 'Gastown',
+      drive: 'Robson',
+      boat: tr('coalHarbour'),
+      seaplane: flightText(locale, 'quickPlane'),
+      helicopter: flightText(locale, 'quickHeli'),
+    }[openingTrip];
   return (
     <main
       data-opening-phase={overview ? openingPhase : undefined}
@@ -1502,8 +1593,10 @@ function Home() {
       <DiscoveryPanel
         city={engine.current}
         locale={locale}
+        onRequest={requestVisit}
         visible={
-          ready &&
+          interactive &&
+          !(overview && (openingTrip || openingAction)) &&
           !skyTrainActive &&
           !rocket.active &&
           !clean &&
@@ -1597,7 +1690,7 @@ function Home() {
           !rocketChoosing
         }
       />
-      {ready && !clean && (
+      {interactive && !clean && (
         <button
           type="button"
           className="hud-visibility-toggle glass"
@@ -1625,7 +1718,7 @@ function Home() {
           {hudHidden ? <Eye size={20} /> : <EyeOff size={20} />}
         </button>
       )}
-      {touchUI && ready && (
+      {touchUI && interactive && (
         <>
           <nav
             className="mobile-actions ui-chrome"
@@ -1944,7 +2037,7 @@ function Home() {
         </aside>
       )}
       <div
-        className={`map-labels ${!settings.labels || clean || hudHidden ? 'hide-labels' : ''}`}
+        className={`map-labels ${!settings.labels || clean || hudHidden || (overview && !!openingTrip) ? 'hide-labels' : ''}`}
         ref={labelHost}
       />
       <header className="masthead ui-chrome">
@@ -2049,6 +2142,15 @@ function Home() {
         >
           GitHub <ArrowUpRight size={15} />
         </a>
+        {overview && (
+          <progress
+            className="city-progress"
+            max="100"
+            value={loadProgress}
+            title={tr('overviewLoading')}
+            aria-label={tr('loadingProgress')}
+          />
+        )}
       </header>
       <div
         id="travel-mode-options"
@@ -2067,13 +2169,7 @@ function Home() {
           />
         )}
         <RadioGroup
-          value={
-            rocketChoosing || rocket.placing
-              ? 'rocket'
-              : flight.placing
-                ? 'flight'
-                : placing || settings.mode
-          }
+          value={selectedMode}
           onValueChange={(mode) => {
             setRocketChoosing(false);
             engine.current?.rocket?.cancelPlacement();
@@ -2091,7 +2187,17 @@ function Home() {
             { id: 'tesla', name: 'Tesla', icon: FlyingCarIcon },
           ].map((m) => (
             <label
-              className={`mode-pill ${(flight.placing ? 'flight' : placing || settings.mode) === m.id ? 'active' : ''} ${m.id !== 'orbit' && m.id !== 'tesla' && (placing || !canSwitchStreetMode(settings.mode, m.id)) ? 'figure-handle' : ''}`}
+              data-start={
+                overview && m.id !== 'orbit' && m.id !== 'tesla'
+                  ? m.id === 'flight'
+                    ? 'seaplane'
+                    : m.id
+                  : undefined
+              }
+              data-early-tool={
+                overview && m.id === 'tesla' ? 'tesla' : undefined
+              }
+              className={`mode-pill ${selectedMode === m.id ? 'active' : ''} ${m.id !== 'orbit' && m.id !== 'tesla' && (placing || !canSwitchStreetMode(settings.mode, m.id)) ? 'figure-handle' : ''}`}
               key={m.id}
               title={
                 m.id === 'orbit' ||
@@ -2119,7 +2225,7 @@ function Home() {
                   ? (event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      if (event.detail === 0) beginFlight();
+                      if (event.detail === 0) switchMode('flight');
                     }
                   : m.id === 'orbit' || m.id === 'tesla'
                     ? undefined
@@ -2133,7 +2239,7 @@ function Home() {
             >
               <RadioGroupItem
                 value={m.id}
-                disabled={!ready || teslaPreparing}
+                disabled={!interactive || teslaPreparing}
                 className="mode-radio-dot"
               />
               <m.icon size={15} />
@@ -2142,12 +2248,11 @@ function Home() {
           ))}
           <button
             type="button"
-            className={`mode-pill rocket-mode-button ${rocketChoosing || rocket.placing || settings.mode === 'rocket' ? 'active' : ''}`}
-            aria-pressed={
-              rocketChoosing || rocket.placing || settings.mode === 'rocket'
-            }
+            data-early-tool={overview ? 'rocket' : undefined}
+            className={`mode-pill rocket-mode-button ${selectedMode === 'rocket' ? 'active' : ''}`}
+            aria-pressed={selectedMode === 'rocket'}
             onClick={chooseRocket}
-            disabled={!ready || teslaPreparing}
+            disabled={!interactive || teslaPreparing}
             title={rocketText(locale, 'choose')}
           >
             <Rocket size={15} />
@@ -2355,6 +2460,7 @@ function Home() {
           {VIEWS.map((v, i) => (
             <button
               key={v.id}
+              data-view={v.id}
               aria-pressed={!localOrbit && view === v.id}
               className={`view-button ${!localOrbit && view === v.id ? 'selected' : ''}`}
               onClick={() => selectView(v.id)}
@@ -2376,7 +2482,13 @@ function Home() {
           !placing && (
             <button
               className="tour-button library-visit-action"
-              onClick={visitLibrary}
+              onClick={() =>
+                requestVisit(
+                  'central-library',
+                  tr('enterLibrary'),
+                  visitLibrary,
+                )
+              }
             >
               <Footprints size={17} /> {tr('enterLibrary')}
             </button>
@@ -2415,7 +2527,7 @@ function Home() {
           title={tr('zoomIn')}
           aria-label={tr('zoomIn')}
           onClick={() => engine.current?.zoom(0.75)}
-          disabled={!ready}
+          disabled={!interactive}
         >
           <Plus size={20} />
         </button>
@@ -2423,7 +2535,7 @@ function Home() {
           title={tr('zoomOut')}
           aria-label={tr('zoomOut')}
           onClick={() => engine.current?.zoom(1.33)}
-          disabled={!ready}
+          disabled={!interactive}
         >
           <Minus size={20} />
         </button>
@@ -2440,7 +2552,7 @@ function Home() {
           aria-label={tr('northView')}
           onClick={() => {
             selectView('overview');
-            engine.current?.fly({ ...VIEWS[0], azimuth: 0 });
+            engine.current?.fly({ ...VIEWS[0], azimuth: 0 }, !overview);
           }}
         >
           <Compass
@@ -2482,7 +2594,7 @@ function Home() {
           aria-expanded={panel === 'time'}
           aria-controls="time-panel"
           className={`clock-tool ${hideTime ? 'time-hidden' : ''} ${panel === 'time' ? 'active' : ''} ${clock.running ? 'running' : 'fixed'}`}
-          disabled={!ready}
+          disabled={!interactive}
           onClick={() => setPanel((p) => (p === 'time' ? null : 'time'))}
         >
           <Clock3 size={17} />
@@ -2714,7 +2826,7 @@ function Home() {
             </button>
           </div>
           <CitySoundControls
-            soundscape={ready ? (engine.current?.soundscape ?? null) : null}
+            soundscape={engine.current?.soundscape ?? null}
             locale={locale}
           />
           {[
@@ -2752,22 +2864,24 @@ function Home() {
             {(['science', 'canada', 'waterfront'] as const).map((id) => (
               <button
                 key={id}
-                onClick={() => {
-                  const e = engine.current;
-                  if (!e?.interiors) return;
-                  if (!finishBusVisit()) return;
-                  e.placement?.cancel();
-                  e.applySettings({
-                    ...e.settings,
-                    mode: 'walk',
-                    autoRotate: false,
-                    buildings: true,
-                  });
-                  e.navigation?.startAt('walk', e.interiors.entry(id));
-                  setSettings({ ...e.settings, mode: 'walk' });
-                  setPanel(null);
-                  setMobilePanel(null);
-                }}
+                onClick={() =>
+                  requestVisit(id, viewText(locale, id, 'name'), () => {
+                    const e = engine.current;
+                    if (!e?.interiors) return;
+                    if (!finishBusVisit()) return;
+                    e.placement?.cancel();
+                    e.applySettings({
+                      ...e.settings,
+                      mode: 'walk',
+                      autoRotate: false,
+                      buildings: true,
+                    });
+                    e.navigation?.startAt('walk', e.interiors.entry(id));
+                    setSettings({ ...e.settings, mode: 'walk' });
+                    setPanel(null);
+                    setMobilePanel(null);
+                  })
+                }
               >
                 {tr(
                   id === 'science'
@@ -2778,13 +2892,35 @@ function Home() {
                 )}
               </button>
             ))}
-            <button onClick={visitLibrary}>{tr('enterLibrary')}</button>
+            <button
+              onClick={() =>
+                requestVisit(
+                  'central-library',
+                  tr('enterLibrary'),
+                  visitLibrary,
+                )
+              }
+            >
+              {tr('enterLibrary')}
+            </button>
           </div>
           <div className="rail-actions">
-            <button disabled={!ready} onClick={() => findTrain('steam')}>
+            <button
+              onClick={() =>
+                requestVisit('railway', tr('findSteamTrain'), () =>
+                  findTrain('steam'),
+                )
+              }
+            >
               <TrainFront size={16} /> {tr('findSteamTrain')}
             </button>
-            <button disabled={!ready} onClick={() => findTrain('skytrain')}>
+            <button
+              onClick={() =>
+                requestVisit('skytrain', tr('findSkyTrain'), () =>
+                  findTrain('skytrain'),
+                )
+              }
+            >
               <TrainFront size={16} /> {tr('findSkyTrain')}
             </button>
           </div>
@@ -2811,8 +2947,9 @@ function Home() {
             ).map((a) => (
               <button
                 key={a.id}
-                disabled={!ready}
-                onClick={() => findHarbour(a.id)}
+                onClick={() =>
+                  requestVisit('harbour', tr(a.label), () => findHarbour(a.id))
+                }
               >
                 <a.icon size={16} />
                 {tr(a.label)}
@@ -2886,7 +3023,7 @@ function Home() {
             <span>{tr('renderResolution')}</span>
             <span>
               {stats.renderWidth || '—'} × {stats.renderHeight || '—'} ·{' '}
-              {stats.fps} FPS
+              {stats.fps || '—'} FPS
             </span>
           </div>
         </section>
@@ -2956,6 +3093,10 @@ function Home() {
             }}
             onClick={(ev) => {
               if (settings.mode !== 'orbit') return;
+              if (overview) {
+                chooseOpening(null);
+                setLocalOrbit(true);
+              }
               engine.current?.navigateMinimap(ev.nativeEvent);
             }}
           />
@@ -3214,9 +3355,17 @@ function Home() {
           </span>
         </div>
         <div className="scene-count">
-          <span>{tr('buildingCount', { count: number(stats.buildings) })}</span>
-          <span>{tr('treeCount', { count: number(stats.trees) })}</span>
-          <span>{stats.fps} FPS</span>
+          <span>
+            {tr('buildingCount', {
+              count: stats.buildings ? number(stats.buildings) : '—',
+            })}
+          </span>
+          <span>
+            {tr('treeCount', {
+              count: stats.trees ? number(stats.trees) : '—',
+            })}
+          </span>
+          <span>{stats.fps || '—'} FPS</span>
         </div>
         {!skyTrainActive && (
           <p>
@@ -3312,150 +3461,90 @@ function Home() {
         </DialogContent>
       </Dialog>
       {overview && (
-        <div className="overview-controls glass">
-          <div className="opening-tools">
-            <select
-              aria-label={tr('exploreTitle')}
-              value={openingTrip || queuedTool ? '' : view}
-              onChange={(event) => {
-                const id = event.target.value;
-                performance.mark('atlas.select-view.' + id);
-                // flyTo cancels travel and preserves a matching in-flight district.
-                suggested.current = false;
-                setQueuedTool(null);
-                setOpeningTrip(null);
-                setView(id);
-                engine.current?.flyTo(id, false);
-              }}
-            >
-              {(openingTrip || queuedTool) && (
-                <option disabled value="">
-                  {tr('exploreTitle')}
-                </option>
+        <>
+          {(openingAction || openingTrip) && (
+            <div className="opening-status glass ui-chrome">
+              {openingFlight && openingPhase !== 'moving' && (
+                <div className="opening-aircraft">
+                  {(['seaplane', 'helicopter'] as const).map((kind) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      data-aircraft={kind}
+                      data-start={kind === 'helicopter' ? kind : undefined}
+                      aria-pressed={openingTrip === kind}
+                      onPointerDown={(event) => startOpeningDrag(event, kind)}
+                      onClick={(event) => {
+                        if (!event.detail) chooseOpening(kind);
+                      }}
+                    >
+                      {kind === 'helicopter' ? (
+                        <Helicopter size={16} />
+                      ) : (
+                        <Plane size={16} />
+                      )}
+                      {flightText(locale, kind)}
+                    </button>
+                  ))}
+                </div>
               )}
-              {VIEWS.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {viewText(locale, v.id, 'name')}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              data-early-tool="tesla"
-              aria-pressed={queuedTool === 'tesla'}
-              onClick={() => queueTool('tesla')}
-            >
-              <FlyingCarIcon size={16} />
-              Tesla
-            </button>
-            <button
-              type="button"
-              data-early-tool="rocket"
-              aria-pressed={queuedTool === 'rocket'}
-              onClick={() => queueTool('rocket')}
-            >
-              <Rocket size={16} />
-              {rocketText(locale, 'rocket')}
-            </button>
-            {(openingTrip || queuedTool) && (
+              <output>
+                {openingAction
+                  ? typeof openingAction === 'object'
+                    ? openingAction.label + ' · ' + tr('overviewLoading')
+                    : openingAction === 'tesla'
+                      ? teslaText(locale, 'preparing')
+                      : rocketText(locale, 'loading')
+                  : !openingTrip
+                    ? tr('overviewLoading')
+                    : openingPhase === 'pending'
+                      ? tr('preparingTrip')
+                      : openingPhase === 'valid'
+                        ? tr('placementReady')
+                        : openingPhase === 'invalid'
+                          ? tr(
+                              openingTrip === 'drive'
+                                ? 'placementRoadRequired'
+                                : openingTrip === 'boat' ||
+                                    openingTrip === 'seaplane'
+                                  ? 'placementWaterRequired'
+                                  : 'placementInvalid',
+                            )
+                          : openingPhase === 'moving'
+                            ? tr(
+                                openingTrip === 'seaplane' ||
+                                  openingTrip === 'helicopter'
+                                  ? 'placementStarted'
+                                  : openingTrip,
+                              )
+                            : tr('placementMoveHint')}
+              </output>
+              {openingTrip && openingPhase !== 'moving' && (
+                <button
+                  type="button"
+                  className="suggested-place"
+                  data-quick={openingTrip}
+                  data-suggested={openingTrip}
+                  aria-label={tr('placementQuick') + ' · ' + suggestedPlace}
+                  onClick={() => shortcut(openingTrip)}
+                >
+                  {suggestedPlace}
+                  <ArrowUpRight size={15} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
+                className="icon-button"
                 aria-label={tr('cancelPlacement')}
                 data-trip-cancel
                 onClick={() => chooseOpening(null)}
               >
                 <X size={16} />
               </button>
-            )}
-          </div>
-          <output>
-            {queuedTool
-              ? queuedTool === 'tesla'
-                ? teslaText(locale, 'preparing')
-                : rocketText(locale, 'loading')
-              : !openingTrip
-                ? tr('overviewLoading')
-                : openingPhase === 'pending'
-                  ? tr('preparingTrip')
-                  : openingPhase === 'valid'
-                    ? tr('placementReady')
-                    : openingPhase === 'invalid'
-                      ? tr(
-                          openingTrip === 'drive'
-                            ? 'placementRoadRequired'
-                            : openingTrip === 'boat' ||
-                                openingTrip === 'seaplane'
-                              ? 'placementWaterRequired'
-                              : 'placementInvalid',
-                        )
-                      : openingPhase === 'moving'
-                        ? tr(
-                            openingTrip === 'seaplane' ||
-                              openingTrip === 'helicopter'
-                              ? 'placementStarted'
-                              : openingTrip,
-                          )
-                        : tr('placementMoveHint')}
-          </output>
-          <fieldset className="opening-trips" aria-label={tr('placementQuick')}>
-            {(
-              [
-                ['walk', PersonStanding, tr('walk'), 'Gastown'],
-                ['drive', Car, tr('drive'), 'Robson'],
-                ['boat', Ship, tr('boat'), tr('coalHarbour')],
-                [
-                  'seaplane',
-                  Plane,
-                  flightText(locale, 'seaplane'),
-                  flightText(locale, 'quickPlane'),
-                ],
-                [
-                  'helicopter',
-                  Helicopter,
-                  flightText(locale, 'helicopter'),
-                  flightText(locale, 'quickHeli'),
-                ],
-              ] as const
-            ).map(([id, Icon, label, place]) => (
-              <div key={id} className="opening-mode">
-                <button
-                  type="button"
-                  aria-label={label}
-                  title={tr('placementMoveHint')}
-                  data-start={id}
-                  aria-pressed={openingTrip === id}
-                  onPointerDown={(event) => {
-                    if (event.button === 0 && event.isPrimary) {
-                      if (event.pointerType !== 'mouse')
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                      chooseOpening(id, event.nativeEvent);
-                    }
-                  }}
-                  onClick={(event) => {
-                    if (event.detail === 0) chooseOpening(id);
-                  }}
-                >
-                  <Icon size={16} />
-                  <span>{label}</span>
-                </button>
-                <button
-                  type="button"
-                  data-quick={id}
-                  data-suggested={openingTrip === id ? id : undefined}
-                  aria-label={
-                    tr('placementQuick') + ' · ' + label + ' · ' + place
-                  }
-                  title={tr('placementQuick') + ' · ' + place}
-                  onClick={() => shortcut(id)}
-                >
-                  <span>{place}</span>
-                  <ArrowUpRight size={13} />
-                </button>
-              </div>
-            ))}
-          </fieldset>
+            </div>
+          )}
           {openingTrip && openingPhase === 'moving' && (
-            <div className="opening-choice">
+            <div className="opening-choice glass ui-chrome">
               {(openingTrip === 'seaplane' || openingTrip === 'helicopter'
                 ? ['R', 'F', 'A', 'D']
                 : ['W', 'S', 'A', 'D']
@@ -3486,12 +3575,7 @@ function Home() {
               ))}
             </div>
           )}
-          <progress
-            max="100"
-            value={loadProgress}
-            aria-label={tr('loadingProgress')}
-          />
-        </div>
+        </>
       )}
       {!ready && !overview && (
         <div className="loading-overlay">

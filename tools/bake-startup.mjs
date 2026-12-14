@@ -6,7 +6,7 @@ import {
   digest,
 } from './startup-pack.mjs';
 import { saveLaunches } from './startup-launch.mjs';
-import { saveDistricts } from './startup-districts.mjs';
+import { prepareDistricts } from './startup-districts.mjs';
 import { saveOverview } from './startup-overview.mjs';
 const folder = '.cache/city-bake';
 fs.mkdirSync(folder, { recursive: true });
@@ -65,7 +65,7 @@ try {
     assert.equal(index, entries.length);
     return part;
   }
-  const { project, rings } = await source('geo');
+  const { project, rings, lines } = await source('geo');
   T.TextureLoader.prototype.load = () => new T.Texture();
   const e = Object.assign(Object.create(CityEngine.prototype), {
     data: {},
@@ -202,12 +202,45 @@ try {
   (await source('landmarks')).createLandmarks(e);
   lap('landmarks');
   const { readPositions } = await source('startup-vertices');
-  manifest.overview = saveOverview(folder, e, context, roads, readPositions);
+  // The inset uses the same projection as the full minimap. Discard
+  // sub-pixel coastline detail here so it needs no extra startup request.
+  const reduceLine = (line) => {
+    const points = [];
+    for (const [x, z] of line) {
+      const last = points.at(-1);
+      if (!last || Math.hypot(x - last[0], z - last[1]) >= 32)
+        points.push([Math.round(x / 8) * 8, Math.round(z / 8) * 8]);
+    }
+    return points;
+  };
+  const simplify = (polys) =>
+    polys
+      .map((p) => p.map(reduceLine).filter((r) => r.length >= 3))
+      .filter((p) => p.length);
+  const inset = {
+    land: simplify(e.landPolys),
+    regional: simplify(polygons(e.data['context-land'].features)),
+    parks: simplify(e.parkPolys.map((p) => p.poly)),
+    roads: e.data.roads.features
+      .filter((f) => /arterial/i.test(f.properties.class || ''))
+      .flatMap((f) => lines(f).map((l) => reduceLine(l.map(project))))
+      .filter((l) => l.length > 1),
+  };
   const { PublicInteriors } = await source('interiors');
   const station = new PublicInteriors(e).sites.find(
     (s) => s.id === 'waterfront',
   );
-  manifest.details = saveDistricts(folder, e, roads, station.envelope);
+  const scenery = prepareDistricts(folder, e, roads, station.envelope);
+  manifest.details = scenery.details;
+  manifest.overview = saveOverview(
+    folder,
+    e,
+    context,
+    roads,
+    readPositions,
+    inset,
+    scenery,
+  );
   manifest.launches = await saveLaunches(folder, e, source);
   manifest.land = saveGeometry(
     folder,

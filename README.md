@@ -154,6 +154,7 @@ You can now rotate, pan and zoom the panorama while the rest of Vancouver loads.
 | First camera response to a drag | 22.694 s | **1.826 s** | 20.868 s (92%) |
 | Full city interface appears | 22.597 s | **18.261 s** | 4.336 s (19.2%) |
 
+- **The standard interface opens with the panorama.** Pick a viewpoint, use the minimap, adjust the clock or choose a travel mode while the city streams. The selected district gets priority. Choose a travel mode to see a suggested starting point alongside the placement controls.
 - **Panorama first.** The build precomputes terrain and road geometry, creates a compact 3D overview and divides street detail into 600 m tiles.
 - **Your destination takes priority.** Once you can move the camera, the browser starts preloading four tiles shared by five travel shortcuts. Pick **Waterfront** and its tile moves to the front of the queue. Select **Drive** and the driving controls start loading while you choose a starting point.
 - **Smoother handoff.** The browser uploads geometry to the GPU in batches and prepares the shaders for building cutaways before switching to the full scene.

@@ -160,6 +160,8 @@ for (const scenario of scenarios) {
       record.dragEnd = await page.evaluate(() => performance.now());
       await page.mouse.wheel(0, -180);
       if (travel) {
+        if (scenario === 'helicopter')
+          await page.locator('[data-start=seaplane]').click();
         const pill = page.locator('[data-start=' + scenario + ']');
         const box = await pill.boundingBox({ timeout: 4000 });
         const x = box.x + box.width / 2,

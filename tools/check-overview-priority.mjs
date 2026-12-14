@@ -31,7 +31,8 @@ page.on('pageerror', (e) => record.errors.push(e.message));
 page.on('console', (m) => {
   if (m.type() === 'error') record.errors.push(m.text().slice(0, 350));
 });
-const select = page.locator('.overview-controls select');
+const views = page.locator('.view-button[data-view]');
+const focus = (id) => page.locator('[data-view="' + id + '"]').click();
 const mark = async (name) =>
   page.waitForFunction((n) => performance.getEntriesByName(n).length, name, {
     timeout: 6000,
@@ -67,11 +68,11 @@ try {
     await route.continue().catch(() => {});
   });
   await page.goto(url, { waitUntil: 'commit' });
-  await select.waitFor({ timeout: 25000 });
-  const values = await select
-    .locator('option')
-    .evaluateAll((items) => items.map((o) => o.value));
-  await select.selectOption('waterfront');
+  await views.first().waitFor({ timeout: 25000 });
+  const values = await views.evaluateAll((items) =>
+    items.map((o) => o.dataset.view),
+  );
+  await focus('waterfront');
   await Promise.race([
     firstStarted.promise,
     sleep(3500).then(() => {
@@ -100,14 +101,14 @@ try {
     null,
     { timeout: 5000 },
   );
-  await select.selectOption('downtown');
+  await focus('downtown');
   await Promise.race([
     slowStarted.promise,
     sleep(3000).then(() => {
       throw Error('No second request');
     }),
   ]);
-  await select.selectOption('science');
+  await focus('science');
   await mark('atlas.detail-rendered.science');
   slow.resolve();
   await sleep(240);
@@ -118,26 +119,28 @@ try {
     ),
     0,
   );
-  await select.selectOption('waterfront');
+  await focus('waterfront');
   await page.waitForFunction(
     () =>
       performance.getEntriesByName('atlas.detail-rendered.waterfront')
         .length === 2,
   );
   assert.equal(details, 3, 'duplicate network request');
-  await select.selectOption('english');
+  await focus('english');
   await mark('atlas.detail-fallback.english');
-  await select.selectOption('overview');
+  await focus('overview');
   await page.mouse.move(650, 420);
   await page.mouse.wheel(0, -5750);
   await mark('atlas.detail-rendered.camera');
   record.visits = values;
   for (const id of values) {
-    await select.selectOption(id);
+    await focus(id);
     await sleep(80);
   }
-  await select.selectOption('overview');
+  await focus('overview');
   for (const id of ['walk', 'drive', 'boat', 'seaplane', 'helicopter']) {
+    if (id === 'helicopter')
+      await page.locator('[data-start=seaplane]').click();
     const button = page.locator('[data-start=' + id + ']');
     await button.click();
     await page.locator('[data-suggested]').click();
