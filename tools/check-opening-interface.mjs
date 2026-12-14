@@ -114,6 +114,18 @@ try {
           explore.width <= 220 && explore.height <= 250,
           'Explore should leave the city in view ' + JSON.stringify(explore),
         );
+        // With persistent scrollbars the label may wrap, but the index must not.
+        assert(
+          await page
+            .locator('.view-number')
+            .evaluateAll((numbers) =>
+              numbers.every(
+                (n) =>
+                  n.clientHeight < 2 * parseFloat(getComputedStyle(n).fontSize),
+              ),
+            ),
+          'Keep the two-digit indices on one line',
+        );
         const visibleRows = await page
           .locator('.view-list')
           .evaluate((list) => {
