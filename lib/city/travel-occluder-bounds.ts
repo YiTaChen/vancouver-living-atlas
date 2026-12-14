@@ -79,7 +79,13 @@ export function occluderBounds(
     // Weld coincident positions across UV/normal seams, then union triangle
     // islands. Merged landmark material batches retain independent buildings.
     const parent = new Uint32Array(count);
-    const first = new Map<string, number>();
+    // Hash quantized coordinates, but verify all three components in
+    // each chain. A hash collision must never weld unrelated buildings.
+    const buckets = new Uint32Array(
+      1 << Math.min(24, Math.ceil(Math.log2(count))),
+    );
+    const next = new Uint32Array(count);
+    const keys = new Float64Array(count * 3);
     const find = (input: number) => {
       let index = input;
       while (parent[index] !== index) {
@@ -95,10 +101,30 @@ export function occluderBounds(
     };
     for (let i = 0; i < count; i++) {
       parent[i] = i;
-      const key = `${Math.round(positions.getX(i) * 1e4)},${Math.round(positions.getY(i) * 1e4)},${Math.round(positions.getZ(i) * 1e4)}`;
-      const previous = first.get(key);
-      if (previous === undefined) first.set(key, i);
-      else union(previous, i);
+      const x = Math.round(positions.getX(i) * 1e4),
+        y = Math.round(positions.getY(i) * 1e4),
+        z = Math.round(positions.getZ(i) * 1e4);
+      const hash =
+        (Math.imul(x, 73856093) ^
+          Math.imul(y, 19349663) ^
+          Math.imul(z, 83492791)) &
+        (buckets.length - 1);
+      let entry = buckets[hash];
+      while (entry) {
+        const k = (entry - 1) * 3;
+        if (keys[k] === x && keys[k + 1] === y && keys[k + 2] === z) {
+          union(entry - 1, i);
+          break;
+        }
+        entry = next[entry - 1];
+      }
+      if (!entry) {
+        next[i] = buckets[hash];
+        buckets[hash] = i + 1;
+        keys[3 * i] = x;
+        keys[3 * i + 1] = y;
+        keys[3 * i + 2] = z;
+      }
     }
     const index = geometry.index;
     const indexCount = index?.count ?? count;

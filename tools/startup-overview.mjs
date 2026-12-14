@@ -1,0 +1,181 @@
+// A camera-independent low-detail mesh. Quantization is ONLY for this layer.
+// The playable surfaces are stored separately, in the original Float32 format.
+import * as T from 'three';
+import { writePack } from './startup-pack.mjs';
+export function saveOverview(folder, e, context, roads) {
+  const arrays = [],
+    layers = [];
+  const color = new T.Color(),
+    normal = new T.Vector3(),
+    pt = new T.Vector3(),
+    sun = new T.Vector3(-0.68, 0.85, 0.42).normalize();
+  // A tiny directional height map for the overview. Rasterizing just the
+  // skyline at build time avoids a second 3D pass while the user drags.
+  const size = 1536,
+    span = 6144;
+  const shade = new Uint8Array(size * size);
+  const sunXZ = [sun.x / sun.y, sun.z / sun.y];
+  function cast(coords, scale) {
+    const point = (i) => {
+      const h = coords[i + 1] / 8;
+      return [
+        ((coords[i] / scale - h * sunXZ[0]) * size) / span + size / 2,
+        ((coords[i + 2] / scale - h * sunXZ[1]) * size) / span + size / 2,
+        h,
+      ];
+    };
+    for (let i = 0; i < coords.length; i += 9) {
+      const [ax, ay, ah] = point(i),
+        [bx, by, bh] = point(i + 3),
+        [cx, cy, ch] = point(i + 6);
+      const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(det) < 0.001) continue;
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))),
+        x1 = Math.min(size - 1, Math.ceil(Math.max(ax, bx, cx)));
+      const y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))),
+        y1 = Math.min(size - 1, Math.ceil(Math.max(ay, by, cy)));
+      for (let y = y0; y <= y1; y++)
+        for (let x = x0; x <= x1; x++) {
+          const u =
+            ((by - cy) * (x + 0.5 - cx) + (cx - bx) * (y + 0.5 - cy)) / det;
+          const v =
+            ((cy - ay) * (x + 0.5 - cx) + (ax - cx) * (y + 0.5 - cy)) / det;
+          if (u >= 0 && v >= 0 && u + v <= 1) {
+            const z = Math.round(ah * u + bh * v + ch * (1 - u - v));
+            shade[y * size + x] = Math.min(
+              255,
+              Math.max(z, shade[y * size + x]),
+            );
+          }
+        }
+    }
+  }
+  function layer(root, scale, minArea, building = false) {
+    const positions = [],
+      colors = [];
+    root.updateMatrixWorld(true);
+    root.traverseVisible((m) => {
+      if (
+        !m.isMesh ||
+        m.isInstancedMesh ||
+        roads.includes(m) ||
+        m.name === 'Geographic ground paths'
+      )
+        return;
+      const g = m.geometry,
+        p = g.attributes.position,
+        n = g.attributes.normal,
+        c = g.attributes.color;
+      const matrix = new T.Matrix3().getNormalMatrix(m.matrixWorld);
+      const ix = (i) => (g.index ? g.index.getX(i) : i);
+      const a = new T.Vector3(),
+        b = a.clone(),
+        d = a.clone();
+      for (let i = 0; i < (g.index?.count ?? p.count); i += 3) {
+        if (minArea) {
+          a.fromBufferAttribute(p, ix(i));
+          b.fromBufferAttribute(p, ix(i + 1));
+          d.fromBufferAttribute(p, ix(i + 2));
+          if (b.sub(a).cross(d.sub(a)).lengthSq() < 4 * minArea * minArea)
+            continue;
+        }
+        for (let j = i; j < i + 3; j++) {
+          const k = ix(j);
+          pt.fromBufferAttribute(p, k).applyMatrix4(m.matrixWorld);
+          if (n) normal.fromBufferAttribute(n, k).applyNormalMatrix(matrix);
+          else normal.set(0, 1, 0);
+          if (c) color.fromBufferAttribute(c, k);
+          else color.copy(m.material.color ?? new T.Color(0xd6e1db));
+          const wall = building && Math.abs(normal.y) < 0.5;
+          if (wall) color.lerp(new T.Color(0x7aabbd), 0.34);
+          color.multiplyScalar(
+            (0.51 + 0.78 * Math.max(0, normal.dot(sun))) * (wall ? 0.83 : 1),
+          );
+          positions.push(
+            Math.round(pt.x * scale),
+            Math.round(pt.y * 8),
+            Math.round(pt.z * scale),
+          );
+          colors.push(color.getHex() | (wall ? 1 << 24 : 0));
+        }
+      }
+    });
+    // Single contiguous stream per channel compresses repeated roof heights,
+    // flat colours and alternating wall endpoints without a JS decode loop.
+    if (building || root === e.landmarks) cast(positions, scale);
+    const count = colors.length;
+    console.log('overview layer', count);
+    while (positions.some((n, i) => i % 3 !== 1 && Math.abs(n) > 32767)) {
+      scale /= 2;
+      for (let i = 0; i < positions.length; i++)
+        if (i % 3 !== 1) positions[i] = Math.round(positions[i] / 2);
+    }
+    layers.push({ count, scale });
+    const data = new ArrayBuffer(count * 10);
+    const palette = new Uint32Array(data, 0, count),
+      xyz = new Int16Array(data, count * 4);
+    palette.set(colors);
+    for (let i = 0; i < count; i++)
+      for (let k = 0; k < 3; k++) {
+        const v = positions[3 * i + k];
+        if (Math.abs(v) > 32767)
+          throw Error('Overview exceeds bounds ' + v + ' / ' + scale);
+        xyz[k * count + i] = v;
+      }
+    arrays.push(Buffer.from(data));
+  }
+  layer(context, 1, 0);
+  layer(e.terrain, 8, 0);
+  layer(e.roads, 8, 0.7);
+  layer(e.buildings, 8, 0, true);
+  layer(e.landmarks, 8, 0.25);
+  const streets = [],
+    ribbon = [];
+  const graph = e.data.roadGraph;
+  for (const edge of graph.edges) {
+    const [x, z] = graph.nodes[edge.a].point,
+      [u, v] = graph.nodes[edge.b].point;
+    const len = Math.hypot(x - u, z - v);
+    if (len < 0.1) continue;
+    const steps = Math.ceil(len / 28);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps,
+        px = x + (u - x) * t,
+        pz = z + (v - z) * t,
+        py = e.elevation(px, pz) + 1.5;
+      const w = (edge.width * 0.5) / len;
+      for (const side of [-1, 1])
+        streets.push(px + side * w * (z - v), py, pz + side * w * (u - x));
+      if (i === 0) continue;
+      const start = streets.length - 12;
+      for (const j of [0, 1, 2, 2, 1, 3])
+        for (let k = 0; k < 3; k++)
+          ribbon.push(Math.round(streets[start + 3 * j + k] * 4));
+    }
+    streets.length = 0;
+  }
+  const trees = e.detailedTrees.trees;
+  const forest = new Int16Array(trees.length * 4);
+  trees.forEach((t, i) =>
+    forest.set(
+      [
+        Math.round(t.x * 4),
+        Math.round(t.y * 4),
+        Math.round(t.z * 4),
+        Math.round(t.h * 4) * (t.conifer ? -1 : 1),
+      ],
+      4 * i,
+    ),
+  );
+  arrays.push(
+    Buffer.from(new Int16Array(ribbon).buffer),
+    Buffer.from(forest.buffer),
+    Buffer.from(shade.buffer),
+  );
+  return writePack(
+    folder,
+    'overview',
+    { layers, streets: ribbon.length, trees: trees.length, size, span, sunXZ },
+    arrays,
+  );
+}

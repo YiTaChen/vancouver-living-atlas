@@ -53,15 +53,37 @@ export function createWalkwayAttachment(
         throw new Error('Road profile has an unresolved XYZ/chainage seam');
     }
   }
+  // Preserve route order for ties. Reject distant spans before the
+  // projection and both square roots, with a conservative numerical pad.
+  const span = ordered.map((s) => {
+    const dx = s.b[0] - s.a[0],
+      dz = s.b[1] - s.a[1],
+      r = options.maxDistanceM + 1e-6;
+    return {
+      dx,
+      dz,
+      length: Math.hypot(dx, dz),
+      x0: Math.min(s.a[0], s.b[0]) - r,
+      x1: Math.max(s.a[0], s.b[0]) + r,
+      z0: Math.min(s.a[1], s.b[1]) - r,
+      z1: Math.max(s.a[1], s.b[1]) + r,
+    };
+  });
   return (x: number, z: number): AttachmentHit | undefined => {
     if (![x, z].every(Number.isFinite)) return undefined;
     let result: AttachmentHit | undefined;
     for (let i = 0; i < ordered.length; i++) {
+      const range = span[i];
+      if (
+        x < range.x0 ||
+        x > range.x1 ||
+        z < range.z0 ||
+        z > range.z1 ||
+        range.length < 1e-8
+      )
+        continue;
       const s = ordered[i],
-        dx = s.b[0] - s.a[0],
-        dz = s.b[1] - s.a[1],
-        length = Math.hypot(dx, dz);
-      if (length < 1e-8) continue;
+        { dx, dz, length } = range;
       const raw = ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / (length * length),
         t = Math.min(1, Math.max(0, raw));
       const distance = Math.hypot(x - s.a[0] - dx * t, z - s.a[1] - dz * t);

@@ -8,8 +8,8 @@ import { ImpactFeedback } from './vehicle-impact-feedback';
 import { VehicleDriftEffects } from './vehicle-drift-effects';
 import { SkyTrainWorldTravel as SkyTrainTravel } from './skytrain-world-travel';
 import { FlightController } from './flight-controller';
-import { TeslaController } from './tesla-controller';
-import { RocketController } from './rocket-controller';
+import type { TeslaController } from './tesla-controller';
+import type { RocketController } from './rocket-controller';
 import { clearOrbitGesture } from './orbit-lifecycle';
 import { paintStartupProgress } from './startup-progress';
 import { GraphicsUnavailableError } from './startup-error';
@@ -121,7 +121,15 @@ import {
   wrapNightStreetMaterials,
   type Traffic,
 } from './environment';
-import { project, unproject, rings, lines, inPolygon, hash } from './geo';
+import {
+  project,
+  unproject,
+  sampleTerrain,
+  rings,
+  lines,
+  inPolygon,
+  hash,
+} from './geo';
 import {
   VIEWS,
   DEFAULT_SETTINGS,
@@ -132,7 +140,12 @@ import {
   type Viewpoint,
 } from './types';
 
+import { canStream, readPack, stageCity, matchesDigest } from './startup-cache';
+import { requestBuildingPlan } from './startup-buildings';
+import type { BuildingPlan } from './building-bodies';
+import { StartupOverview } from './startup-overview';
 export class CityEngine {
+  private overview: StartupOverview | null = null;
   runtimePerformance: RuntimePerformanceDiagnostics | null = null;
   soundscape: CitySoundscape | null = null;
   private soundscapeWorld: CitySoundscapeWorld | null = null;
@@ -250,6 +263,28 @@ export class CityEngine {
   busVisitDetail: BusVisitDetail = 'auto';
   flight: FlightController | null = null;
   tesla: TeslaController | null = null;
+  // The mode selector is the first consumer. Keep shared vehicle damage
+  // and per-building ranges in the city; only defer the private controllers.
+  async prepareRocket() {
+    if (this.disposed) return null;
+    if (!this.rocket) {
+      const { RocketController } = await import('./rocket-controller');
+      if (this.disposed) return null;
+      this.rocket ??= new RocketController(this);
+      performance.mark('atlas.rocket.controller');
+    }
+    return this.rocket;
+  }
+  async prepareTesla() {
+    if (this.disposed) return null;
+    if (!this.tesla) {
+      const { TeslaController } = await import('./tesla-controller');
+      if (this.disposed) return null;
+      this.tesla ??= new TeslaController(this);
+      performance.mark('atlas.tesla.controller');
+    }
+    return this.tesla;
+  }
   rocket: RocketController | null = null;
   onRocketMode: (mode: 'orbit' | 'rocket') => void = () => {};
   onTeslaMode: (mode: 'orbit' | 'tesla') => void = () => {};
@@ -330,6 +365,7 @@ export class CityEngine {
     onReady: () => void,
     onError: (s: string) => void,
     private onProgress: (percent: number) => void = () => {},
+    private onOverview: () => void = () => {},
   ) {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.mark('engine.constructor.body.begin');
@@ -592,6 +628,23 @@ export class CityEngine {
         this.onProgress,
         () => this.disposed || this.contextLost,
       );
+    const pack = canStream();
+    const signal = this.loadAbort.signal;
+    // The overview is self-contained. Render as soon as it arrives, even
+    // if the network is still transferring the source GeoJSON.
+    const preview = pack
+      ? readPack(pack.overview, signal)
+          .then((packet) => {
+            if (this.disposed || signal.aborted || this.contextLost) return;
+            this.overview = new StartupOverview(this, packet);
+            performance.mark('atlas.overview-submitted');
+            this.startupQA?.mark('overview.submitted');
+            this.onOverview();
+          })
+          .catch(() => {
+            if (!signal.aborted) performance.mark('atlas.overview-fallback');
+          })
+      : null;
     if (!(await advance(3))) return;
     let filesComplete = 0;
     const fileDone = () => {
@@ -612,7 +665,15 @@ export class CityEngine {
       'shoreline',
       'context-land',
     ];
-    const dataLoader = createStartupDataLoader({ probe: this.startupQA });
+    let validated = 0;
+    const dataLoader = createStartupDataLoader({
+      probe: this.startupQA,
+      validate: pack
+        ? async (url, bytes) => {
+            if (await matchesDigest(bytes, pack.sources[url])) validated++;
+          }
+        : undefined,
+    });
     await Promise.all([
       ...names.map(async (n) => {
         this.data[n] = await dataLoader.json(`/data/${n}.geojson`, {
@@ -668,49 +729,101 @@ export class CityEngine {
       this.startupQA?.phase('geometry.water');
     }
     this.makeWater();
+    const buildingTask = pack ? requestBuildingPlan(this.data, signal) : null;
+    await preview;
+    if (this.disposed || signal.aborted) return;
+    const eligible = pack && validated === Object.keys(pack.sources).length;
+    const staged = eligible
+      ? stageCity(pack, signal, this.controls.target)
+      : null;
+    const checkpoint = async () => {
+      if (this.overview) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await this.overview?.yieldForInput();
+      }
+      return !this.disposed && !signal.aborted;
+    };
+    if (this.overview && !(await advance(17))) return;
+    if (!(await checkpoint())) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
-      this.startupQA?.phase('geometry.land');
+      this.startupQA?.phase('geometry.context-overlap');
     }
-    this.makeLand();
+    // Source elevation and coarse context are independent of exact paving.
+    // Start that work while the districts arrive.
+    if (staged) makeContext(this);
+    if (process.env.VANCOUVER_VISUAL_QA === '1')
+      this.startupQA?.phase('load.districts', 'async-wall');
+    const cached = await staged;
+    if (pack && !cached && !signal.aborted)
+      performance.mark('atlas.source-fallback');
+    if (!(await checkpoint())) return;
+    if (process.env.VANCOUVER_VISUAL_QA === '1')
+      this.startupQA?.phase('geometry.install-land');
+    if (cached) {
+      cached.installLand(this);
+      performance.mark('atlas.cache-installed');
+    } else this.makeLand();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.context');
     }
-    makeContext(this);
+    if (!staged) makeContext(this);
     if (!(await advance(27))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       this.startupQA?.phase('geometry.causeway-prepare');
+    if (!(await checkpoint())) return;
     prepareCauseway(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       this.startupQA?.phase('geometry.roads');
-    this.makeRoads();
+    if (cached) cached.installRoads(this);
+    else this.makeRoads();
     if (!(await advance(48))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.buildings');
     }
-    this.makeBuildings();
+    if (!(await checkpoint())) return;
+    const plan = await buildingTask;
+    if (this.disposed || signal.aborted) return;
+    if (plan) performance.mark('atlas.building-worker');
+    this.makeBuildings(plan);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.bridge-approaches');
     }
+    if (!(await checkpoint())) return;
     createBridgeApproaches(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.nature');
     }
-    createNature(this);
+    if (!(await checkpoint())) return;
+    createNature(this, cached);
     if (!(await advance(64))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.ground-harmonization');
     }
-    harmonizeGround(this);
+    if (cached) cached.finish(this);
+    else harmonizeGround(this);
+    performance.mark('atlas.ground-corrected');
+    if (process.env.VANCOUVER_VISUAL_QA === '1')
+      this.startupQA?.phase('geometry.park-and-gardens');
     addProspectLookout(this);
     addBrocktonLighthouse(this);
     createBeachAmenities(this);
-    createResidentialGround(this);
+    if (
+      cached &&
+      !(
+        process.env.VANCOUVER_VISUAL_QA === '1' &&
+        location.search.includes('perennial')
+      )
+    )
+      cached.installGardens(this);
+    else createResidentialGround(this);
     // Resolve landmark feet and entries from the final rendered ground.
     if (!(await advance(75))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.landmarks-medium-and-ground-plan');
     }
+    if (!(await checkpoint())) return;
     const libraryExterior = createLandmarks(this);
+    if (!(await checkpoint())) return;
     this.interiors = new PublicInteriors(this);
     this.libraryVisit = new LibraryVisit(this, libraryExterior);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
@@ -732,6 +845,7 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.streetfronts-and-roofs');
     }
+    if (!(await checkpoint())) return;
     this.streetscapeKit = createStreetfronts(this);
     // Roof furniture is invisible at the opening overview. Build it in bounded
     // background steps only for detail profiles; basic roofs already exist.
@@ -740,25 +854,33 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.traffic-and-road-details');
     }
+    if (!(await checkpoint())) return;
     this.traffic = createStreetDetails(this);
+    delete this.data.downtownLightGrid;
+    delete this.data.parkLightGrid;
+    if (!(await checkpoint())) return;
     this.streetFurniture = new CityStreetFurniture(this);
     this.streetShowcase = new RobsonBurrardDetails(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.railway');
     }
+    if (!(await checkpoint())) return;
     this.railway = createRailway(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.harbour-and-dock-collision');
     }
+    if (!(await checkpoint())) return;
     this.harbour = createHarbour(this);
     if (!(await advance(88))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('controller.navigation');
     }
+    if (!(await checkpoint())) return;
     this.vehicleImpacts = new VehicleImpactWorld(this);
     this.impactFeedback = new ImpactFeedback(this.scene);
     this.driftEffects = new VehicleDriftEffects(this);
     this.navigation = new StreetNavigation(this);
+    if (!(await checkpoint())) return;
     this.travelOcclusion = new TravelOcclusion(
       [
         this.buildings,
@@ -798,13 +920,19 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('controller.placement-proxies');
     }
+    if (!(await checkpoint())) return;
     this.placement = new MapPlacement(this);
     this.flight = new FlightController(this);
-    this.tesla = new TeslaController(this);
-    this.rocket = new RocketController(this);
+    // Direct QA commands bypass the React selector.
+    if (process.env.VANCOUVER_VISUAL_QA === '1') {
+      await Promise.all([this.prepareTesla(), this.prepareRocket()]);
+      if (this.disposed) return;
+    }
     this.skyTrainTravel = new SkyTrainTravel(this);
     this.skyTrainTravel.onChange = () => this.publishSkyTrainTravel();
-    void this.skyTrainTravel.load();
+    performance.mark('atlas.placement-created');
+    this.startupQA?.mark('controller.placement.created');
+    if (!cached) void this.skyTrainTravel.load();
     this.interactions = new CityInteractions(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       void import('./open-world-transit-qa').then(
@@ -837,6 +965,7 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('render.scene-programs', 'async-wall');
     }
+    if (!(await checkpoint())) return;
     await this.prepareScenePrograms();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.endPhase();
@@ -847,9 +976,13 @@ export class CityEngine {
     if (!(await advance(98))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       this.startupQA?.phase('render.composer-warmup');
+    performance.mark('atlas.warmup-start');
     // Allocate and run the current postprocessing pipeline while loading is visible.
     // This adds real buffer upload after the existing initial shader compilation.
-    if (this.composer) {
+    // On a progressive handoff the real camera may now point anywhere.
+    // The first city render allocates only its actual passes; do not also
+    // run a duplicate full-resolution offscreen frame for another view.
+    if (this.composer && !cached) {
       this.ensureSSAO();
       this.updateShadowFrustum();
       warmComposer(
@@ -861,6 +994,7 @@ export class CityEngine {
         this.settings.quality !== 'balanced',
       );
     }
+    performance.mark('atlas.warmup-end');
     this.landmarkWarmup = new LandmarkGpuWarmup({
       renderer: this.renderer,
       scene: this.scene,
@@ -902,6 +1036,8 @@ export class CityEngine {
       this.startupQA?.mark('engine.onReady.called');
       this.startupQA?.begin('react.onReady-callback');
     }
+    this.overview?.dispose();
+    this.overview = null;
     this.onProgress(100);
     this.onReady();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
@@ -921,6 +1057,8 @@ export class CityEngine {
       this.startupQA?.begin('render.first-city-frame');
     }
     this.animate(this.fpsAt);
+    performance.mark('atlas.city-submitted');
+    if (cached && !this.disposed) void this.skyTrainTravel.load();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.end('render.first-city-frame');
       this.startupQA?.frameSubmitted(this);
@@ -1307,35 +1445,7 @@ export class CityEngine {
     return this.prospectBluff?.height(x, z, floor) ?? floor;
   }
   rawElevation(x: number, z: number): number {
-    const d = this.data.elevation;
-    if (!d) return 8;
-    const c = unproject(x, z);
-    const b = d.bbox || d.bounds;
-    const w = d.width || d.cols,
-      n = d.height || d.rows;
-    const values = d.heights || d.elevations || d.data || d.values;
-    if (!b || !values || !w || !n) return 8;
-    const u = THREE.MathUtils.clamp(
-        ((c[0] - b[0]) / (b[2] - b[0])) * (w - 1),
-        0,
-        w - 1,
-      ),
-      v = THREE.MathUtils.clamp(
-        ((b[3] - c[1]) / (b[3] - b[1])) * (n - 1),
-        0,
-        n - 1,
-      );
-    const i = Math.min(w - 2, Math.floor(u)),
-      j = Math.min(n - 2, Math.floor(v)),
-      a = u - i,
-      bv = v - j;
-    const at = (xx: number, yy: number) =>
-      Array.isArray(values[yy]) ? values[yy][xx] : values[yy * w + xx];
-    return Math.max(
-      1.2,
-      (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - bv) +
-        (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * bv,
-    );
+    return sampleTerrain(this.data.elevation, x, z);
   }
   prepareNightReceivers(group: THREE.Object3D) {
     if (this.traffic && !this.disposed)
@@ -1509,7 +1619,8 @@ export class CityEngine {
         this.geometry(libraryCover.positions, undefined, libraryCover.colors),
         mesh.material,
       );
-      this.libraryGroundCover.name = 'Library Square ground when city buildings are hidden';
+      this.libraryGroundCover.name =
+        'Library Square ground when city buildings are hidden';
       this.libraryGroundCover.receiveShadow = true;
       this.libraryGroundCover.visible = !this.settings.buildings;
       this.scene.add(this.libraryGroundCover);
@@ -1569,8 +1680,8 @@ export class CityEngine {
       ),
     );
   }
-  makeBuildings() {
-    createBuildingBodies(this);
+  makeBuildings(plan?: BuildingPlan | null) {
+    createBuildingBodies(this, plan);
     addCoalHarbourTowers(this);
     if (!this.compatibleGraphics)
       this.architecturalDetails = new ArchitecturalDetails(this);
@@ -1967,7 +2078,8 @@ export class CityEngine {
     if (this.railway) this.railway.group.visible = settings.trains;
     if (this.harbour) this.harbour.group.visible = settings.harbour;
     this.landmarks.visible = settings.buildings;
-    if (this.libraryGroundCover) this.libraryGroundCover.visible = !settings.buildings;
+    if (this.libraryGroundCover)
+      this.libraryGroundCover.visible = !settings.buildings;
     this.detailedTrees?.update(true);
     this.updateLighting(true);
     this.updateShadowFrustum?.();
@@ -2477,6 +2589,8 @@ export class CityEngine {
     this.soundscape?.dispose();
     this.soundscapeWorld = null;
     this.loadAbort.abort();
+    this.overview?.dispose();
+    this.overview = null;
     if (process.env.NODE_ENV === 'development') {
       const inspectWindow = window as Window & { __atlas?: CityEngine };
       if (inspectWindow.__atlas === this) delete inspectWindow.__atlas;

@@ -15,31 +15,12 @@ import {
   splitGridLine,
 } from './surface-meshing';
 
-export function createRoadSurfaces(e: CityEngine) {
+export function prepareRoadGraph(e: CityEngine) {
   const graph = cityRoadGraph(
-      e.data.roads,
-      e.data.trees.trees,
-      e.data.causeway?.cuts,
-    ),
-    pavement = buildPavement(graph, {
-      exclusions: e.data.causeway?.masks,
-      sidewalkExtensions: graph.edges.some(
-        (e) =>
-          e.sourceIds.includes(extension.sourceRoadId) &&
-          Math.abs(e.width - extension.asphaltWidth) < 0.05,
-      )
-        ? [
-            {
-              points: extension.points.map((p): Point => [p[0], p[1]]),
-              level: 'ground',
-            },
-          ]
-        : [],
-      sidewalkWidth: (edge) =>
-        edge.classes.every((c) => /lane|private|non.city|bikeway/i.test(c))
-          ? 0
-          : Math.max(2, (edge.corridorWidth - edge.width) / 2),
-    });
+    e.data.roads,
+    e.data.trees.trees,
+    e.data.causeway?.cuts,
+  );
   e.data.roadGraph = graph;
   const widths = new Map();
   for (const edge of graph.edges)
@@ -54,6 +35,10 @@ export function createRoadSurfaces(e: CityEngine) {
   const relief =
     e.data.roadRelief || gridHeightField((x, z) => e.elevation(x, z));
   e.data.roadRelief = relief;
+  e.stats.roads = graph.edges.length;
+  return { graph, relief };
+}
+export function roadMaterialsForCity(e: CityEngine) {
   const library = getCityMaterialLibrary(e);
   const material = (kind: 'asphalt-fine' | 'sidewalk-concrete') => {
     if (!e.roadMaterials.has(kind))
@@ -63,6 +48,30 @@ export function createRoadSurfaces(e: CityEngine) {
       );
     return e.roadMaterials.get(kind)!;
   };
+  return { material, library };
+}
+export function createRoadSurfaces(e: CityEngine) {
+  const { graph, relief } = prepareRoadGraph(e);
+  const { material, library } = roadMaterialsForCity(e);
+  const pavement = buildPavement(graph, {
+    exclusions: e.data.causeway?.masks,
+    sidewalkExtensions: graph.edges.some(
+      (e) =>
+        e.sourceIds.includes(extension.sourceRoadId) &&
+        Math.abs(e.width - extension.asphaltWidth) < 0.05,
+    )
+      ? [
+          {
+            points: extension.points.map((p): Point => [p[0], p[1]]),
+            level: 'ground',
+          },
+        ]
+      : [],
+    sidewalkWidth: (edge) =>
+      edge.classes.every((c) => /lane|private|non.city|bikeway/i.test(c))
+        ? 0
+        : Math.max(2, (edge.corridorWidth - edge.width) / 2),
+  });
   const waterFrames = heritageFrames(graph);
   let heritageTriangles = 0;
   for (const [source, kind, offset] of [

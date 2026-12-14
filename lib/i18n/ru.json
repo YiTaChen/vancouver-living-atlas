@@ -298,6 +298,8 @@
   "enterCanada": "Вход в Canada Place",
   "enterWaterfront": "Вход на станцию Waterfront",
   "policeStop": "Остановка полицией · Подождите",
+  "preparingTrip": "Готовим старт · Выберите снова для отмены",
+  "overviewLoading": "Пока улицы загружаются, изучайте карту",
   "loadingProgress": "Загрузка · оценка по этапам",
   "view.waterfront.name": "Станция Waterfront",
   "view.waterfront.tag": "Достопримечательность",

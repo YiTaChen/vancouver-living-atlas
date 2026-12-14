@@ -157,7 +157,10 @@ export function reconcileParkRoadTrees(e: CityEngine, trees: ForestTree[]) {
   };
   return e.data.stanleyTreeRoadClearance;
 }
-export function createNature(e: CityEngine) {
+export function createNature(
+  e: CityEngine,
+  cache?: { trees: ForestTree[]; stats: unknown } | null,
+) {
   const woodPolys = e.data.context.features
     .filter((f: Feature) => f.properties.class === 'wood')
     .flatMap((f: Feature) => rings(f).map((p) => p.map((r) => r.map(project))));
@@ -204,7 +207,11 @@ export function createNature(e: CityEngine) {
     );
     if (surface.id === 'lake-24705947-0') {
       finishBeaverLakeSurface(mesh, surface);
-      e.terrain.add(createBeaverLakePlants(surface, e.data.paths, (x, z) => e.elevation(x, z)));
+      e.terrain.add(
+        createBeaverLakePlants(surface, e.data.paths, (x, z) =>
+          e.elevation(x, z),
+        ),
+      );
       (e.data.solidWaterFootprints ??= []).push(BEAVER_LODGE_FOOTPRINT);
     }
     mesh.userData.waterId = surface.id;
@@ -311,7 +318,8 @@ export function createNature(e: CityEngine) {
   let drapedPaths = 0;
   for (const f of e.data.paths.features) {
     // Lowden’s Lookout is a filled walkable terrace in addProspectLookout.
-    if (Number(f.properties.sourceId ?? f.properties.id) === 1158086219) continue;
+    if (Number(f.properties.sourceId ?? f.properties.id) === 1158086219)
+      continue;
     if (coastalPathIds.has(Number(f.properties.sourceId ?? f.properties.id)))
       continue;
     if (
@@ -333,7 +341,10 @@ export function createNature(e: CityEngine) {
         original.dispose();
         drapedPaths++;
       }
-      e.prospectBluff?.alignShorePath(Number(f.properties.sourceId ?? f.properties.id), mesh.geometry);
+      e.prospectBluff?.alignShorePath(
+        Number(f.properties.sourceId ?? f.properties.id),
+        mesh.geometry,
+      );
       const crossing = conformStanleyNorthboundCrossing(e, f, mesh.geometry);
       if (crossing !== mesh.geometry) {
         mesh.geometry.dispose();
@@ -370,62 +381,69 @@ export function createNature(e: CityEngine) {
     e.roads.add(m);
     pathGeos.forEach((g) => g.dispose());
   }
-  const trees: ForestTree[] = [];
-  for (let i = 0; i < e.data.trees.trees.length; i++) {
-    const t = e.data.trees.trees[i],
-      p = project(t),
-      [lon, lat] = t;
-    if (lon < -123.165 || lon > -123.095 || lat < 49.267 || lat > 49.315)
-      continue;
-    if (!e.onLand(p[0], p[1])) continue;
-    const species = String(t[4] || '');
-    trees.push({
-      x: p[0],
-      z: p[1],
-      h: Math.max(5, Math.min(26, Number(t[2]) || 10)),
-      conifer: /THUJA|PINUS|PICEA|PSEUDOTSUGA|TSUGA|ABIES/i.test(species),
-      seed: i,
-    });
-  }
-  const forest = woodPolys.length
-    ? woodPolys
-    : e.parkPolys.filter((p) => p.name === 'Stanley Park').map((p) => p.poly);
-  for (let x = -2700; x < 400; x += 13)
-    for (let z = -3180; z < 0; z += 13) {
-      const seed = x * 3.11 + z * 11.5,
-        xx = x + (hash(seed) - 0.5) * 12,
-        zz = z + (hash(seed + 2) - 0.5) * 12,
-        height = 16 + hash(seed + 3) * 21;
-      if (
-        !forest.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
-        !e.onLand(xx, zz) ||
-        inTrailLookoutClearing(xx, zz, height * 0.3) ||
-        prospectTreeClearance(xx, zz, height * 0.3) ||
-        waters.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
-        beaches.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
-        // Keep the full generated crown clear of the physical road/path mesh.
-        // Surveyed municipal tree XY remains unchanged.
-        e.data.travelSurfaces?.overlapsDisk(xx, zz, height * 0.3 + 1)
-      )
+  const trees: ForestTree[] = cache?.trees ?? [];
+  if (cache) e.data.stanleyTreeRoadClearance = cache.stats;
+  else {
+    for (let i = 0; i < e.data.trees.trees.length; i++) {
+      const t = e.data.trees.trees[i],
+        p = project(t),
+        [lon, lat] = t;
+      if (lon < -123.165 || lon > -123.095 || lat < 49.267 || lat > 49.315)
         continue;
+      if (!e.onLand(p[0], p[1])) continue;
+      const species = String(t[4] || '');
       trees.push({
-        x: xx,
-        z: zz,
-        h: height,
-        conifer: hash(seed + 9) > 0.16,
-        seed,
+        x: p[0],
+        z: p[1],
+        h: Math.max(5, Math.min(26, Number(t[2]) || 10)),
+        conifer: /THUJA|PINUS|PICEA|PSEUDOTSUGA|TSUGA|ABIES/i.test(species),
+        seed: i,
       });
     }
-  // Broad-canopy cells from the regional survey share the existing tree LODs.
-  for (const tree of deadmanCanopy()) {
-    if (e.onLand(tree.x, tree.z) &&
-      !e.data.travelSurfaces?.overlapsDisk(tree.x, tree.z, tree.h * 0.3 + 1))
-      trees.push(tree);
+    const forest = woodPolys.length
+      ? woodPolys
+      : e.parkPolys.filter((p) => p.name === 'Stanley Park').map((p) => p.poly);
+    for (let x = -2700; x < 400; x += 13)
+      for (let z = -3180; z < 0; z += 13) {
+        const seed = x * 3.11 + z * 11.5,
+          xx = x + (hash(seed) - 0.5) * 12,
+          zz = z + (hash(seed + 2) - 0.5) * 12,
+          height = 16 + hash(seed + 3) * 21;
+        if (
+          !forest.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
+          !e.onLand(xx, zz) ||
+          inTrailLookoutClearing(xx, zz, height * 0.3) ||
+          prospectTreeClearance(xx, zz, height * 0.3) ||
+          waters.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
+          beaches.some((p: number[][][]) => inPolygon([xx, zz], p)) ||
+          // Keep the full generated crown clear of the physical road/path mesh.
+          // Surveyed municipal tree XY remains unchanged.
+          e.data.travelSurfaces?.overlapsDisk(xx, zz, height * 0.3 + 1)
+        )
+          continue;
+        trees.push({
+          x: xx,
+          z: zz,
+          h: height,
+          conifer: hash(seed + 9) > 0.16,
+          seed,
+        });
+      }
+    // Broad-canopy cells from the regional survey share the existing tree LODs.
+    for (const tree of deadmanCanopy()) {
+      if (
+        e.onLand(tree.x, tree.z) &&
+        !e.data.travelSurfaces?.overlapsDisk(tree.x, tree.z, tree.h * 0.3 + 1)
+      )
+        trees.push(tree);
+    }
   }
   const conifer = createCanopyGeometry(true),
     leaf = createCanopyGeometry(false),
     lowLeaf = createCanopyGeometry(false, 'distant');
-  reconcileParkRoadTrees(e, trees);
+  if (!cache) {
+    reconcileParkRoadTrees(e, trees);
+  }
   const mats = [
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -728,10 +746,12 @@ export function createStreetDetails(e: CityEngine): Traffic {
     lamps: lightSources,
     roads: streetRoads,
     allowed: downtownAt,
+    allowedGrid: e.data.downtownLightGrid,
     bounds: DOWNTOWN_NIGHT_BOUNDS,
     park: {
       lamps: parkLightSources,
       bounds: stanleyNightBounds(),
+      allowedGrid: e.data.parkLightGrid,
       allowed: createStanleyNightPolicy(
         stanleyPolygons,
         e.data.waterPolys || [],

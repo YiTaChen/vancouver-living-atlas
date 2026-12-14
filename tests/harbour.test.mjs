@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const json = (p) => JSON.parse(read(p));
-const { project, rings, unproject } = await import(cityModule('geo'));
+const { project, rings, sampleTerrain, unproject } = await import(cityModule('geo'));
 const { WaterWorld, lakeSurfaces, waveHeight } = await import(
   cityModule('water-world')
 );
@@ -55,11 +55,11 @@ const methodCode = ts.transpileModule(
 ).outputText;
 const Methods = new Function(
   'THREE',
-  'unproject',
+  'sampleTerrain', 'unproject',
   'updateHarbour',
   'finishLocalMapTransition',
   methodCode.replace('export class Methods', 'return class Methods'),
-)(THREE, unproject, updateHarbour, finishLocalMapTransition);
+)(THREE, sampleTerrain, unproject, updateHarbour, finishLocalMapTransition);
 const data = Object.fromEntries(
   ['land', 'context-land', 'context', 'buildings'].map((n) => [
     n,

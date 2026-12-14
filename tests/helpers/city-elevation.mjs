@@ -20,7 +20,7 @@ const methods = ['elevation', 'rawElevation'].map((name) =>
 );
 const code = ts.transpileModule(
   `import * as THREE from '${import.meta.resolve('three')}';
-   import { unproject } from '${cityModule('geo')}';
+   import { sampleTerrain,unproject } from '${cityModule('geo')}';
    export class HeightProbe { ${methods.join('\n')} }`,
   {
     compilerOptions: {

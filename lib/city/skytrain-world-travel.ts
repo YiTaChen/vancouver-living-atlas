@@ -167,17 +167,27 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   }
   private async loadWorld() {
     try {
-      const response = await fetch('/data/transit/skytrain-world-routes.json', {
-        signal: this.life.signal,
-      });
+      // Network roots are independent. Station frame adaptation, however,
+      // reads routeData from SkyTrainTravel.fetchStation: publish it first.
+      const [response, routes] = await Promise.all([
+        fetch('/data/transit/skytrain-world-routes.json', {
+          signal: this.life.signal,
+        }),
+        loadSkyTrainRoutes(this.life.signal),
+      ]);
       if (!response.ok) throw new Error('SkyTrain world service unavailable');
       const data = (await response.json()) as WorldSkyTrainData;
       if (data.schema !== 1 || data.routes.length !== 4)
         throw new Error('Invalid SkyTrain world service');
-      this.routeData = await loadSkyTrainRoutes(this.life.signal);
-      for (const station of SKYTRAIN_STATIONS)
-        this.metadata.set(station.id, await this.stations.describe(station.id));
       if (this.disposed) return;
+      this.routeData = routes;
+      const descriptions = await Promise.all(
+        SKYTRAIN_STATIONS.map((station) => this.stations.describe(station.id)),
+      );
+      if (this.disposed) return;
+      SKYTRAIN_STATIONS.forEach((station, i) =>
+        this.metadata.set(station.id, descriptions[i]),
+      );
       this.buildPaths();
       this.worldData = data;
       for (const route of data.routes) {
@@ -288,6 +298,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         this.openings.update(this.stations.owners);
         this.syncViewCutaway();
         this.updateBuildingReplacement();
+        performance.mark('atlas.station.' + station.id);
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
       this.publish();
@@ -503,6 +514,12 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       this.lightSources.set(root, lights);
     }
     return lights;
+  }
+  // Four point lights stay in the city shader layout. Station and cabin
+  // lights are used only on foot. Another exclusive mode can borrow one
+  // for a single pass without invalidating every lit city material.
+  get vehicleLight() {
+    return this.city.settings.mode === 'rocket' ? this.lightPool[0] : null;
   }
   private updateTransitLights() {
     for (const light of this.lightPool) light.intensity = 0;
@@ -1552,12 +1569,22 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     }
     this.updateTransitLights();
     for (const owner of this.stations.owners) {
-      const streetApproach = !this.active && this.city.settings.mode === 'walk' && nav;
+      const streetApproach =
+        !this.active && this.city.settings.mode === 'walk' && nav;
       owner.showPassengerSigns(
-        Boolean((this.active && owner === this.owner) || (streetApproach &&
-          owner.streetEntrances().some(({ threshold }) =>
-            Math.hypot(nav.position.x - threshold[0], nav.position.z - threshold[2]) < 32,
-          ))),
+        Boolean(
+          (this.active && owner === this.owner) ||
+          (streetApproach &&
+            owner
+              .streetEntrances()
+              .some(
+                ({ threshold }) =>
+                  Math.hypot(
+                    nav.position.x - threshold[0],
+                    nav.position.z - threshold[2],
+                  ) < 32,
+              )),
+        ),
       );
       owner.group.visible =
         this.city.settings.buildings || (this.active && owner === this.owner);

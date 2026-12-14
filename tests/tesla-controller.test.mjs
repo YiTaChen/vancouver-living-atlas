@@ -62,7 +62,7 @@ const elevationMember = engineClass.members.find(
 assert.ok(elevationMember);
 const rawElevationCode = ts.transpileModule(
   `import * as THREE from '${import.meta.resolve('three')}';
-   import { unproject } from '${cityModule('geo')}';
+   import { sampleTerrain,unproject } from '${cityModule('geo')}';
    export const actualRawElevation = ({${elevationMember.getText(engineSource)}}).rawElevation;`,
   {
     compilerOptions: {

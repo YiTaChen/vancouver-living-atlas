@@ -298,6 +298,8 @@
   "enterCanada": "Canada Place 入口",
   "enterWaterfront": "Waterfront Station 入口",
   "policeStop": "警方攔查中，請稍候",
+  "preparingTrip": "正在準備出發，再按一次可取消",
+  "overviewLoading": "可旋轉、縮放地圖，街道載入中",
   "loadingProgress": "載入進度・依階段估算",
   "view.waterfront.name": "Waterfront 海濱車站",
   "view.waterfront.tag": "地標",

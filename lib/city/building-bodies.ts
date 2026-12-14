@@ -39,7 +39,7 @@ import {
 /** One measured body and one shared facade definition per source structure.
  * All added patterns are representative architecture; source footprints/heights
  * are retained. Parts above a podium keep the same metre-based floor phase. */
-export function createBuildingBodies(e: CityEngine) {
+export function planBuildingBodies(e: Pick<CityEngine, 'data' | 'elevation'>) {
   const parts: Part[] = [];
   const prepared: {
     key: string;
@@ -129,14 +129,12 @@ export function createBuildingBodies(e: CityEngine) {
     );
     if (roof) buildingRoofs.set(part.key, roof);
   }
-  e.data.buildingRoofs = buildingRoofs;
-  e.data.flightBuildingVolumes = prepared.map(({ key, polygon, h, min }) => ({
+  const flightBuildingVolumes = prepared.map(({ key, polygon, h, min }) => ({
     polygon,
     minY: foundations.get(key)! + min,
     maxY: foundations.get(key)! + h,
   }));
-  e.data.buildingProfiles = profiles;
-  e.data.buildingFoundations = foundations;
+
   const positions: number[] = [],
     normals: number[] = [],
     colors: number[] = [],
@@ -326,6 +324,50 @@ export function createBuildingBodies(e: CityEngine) {
       count: positions.length / 3 - start,
     });
   }
+  const attributes: Record<string, { array: Float32Array; size: number }> = {};
+  for (const [name, array, size] of [
+    ['position', positions, 3],
+    ['normal', normals, 3],
+    ['color', colors, 3],
+    ['uv', uv, 2],
+    ['aStyle', styles, 1],
+    ['aRoofFinish', roofFinishes, 1],
+    ['aLayout', layouts, 4],
+    ['aTop', tops, 1],
+    ['aSeed', seeds, 1],
+    ['aBaseWindow', baseWindows, 2],
+  ] as const)
+    attributes[name] = { array: new Float32Array(array), size };
+  return {
+    attributes,
+    buildingRoofs,
+    flightBuildingVolumes,
+    profiles,
+    foundations,
+    rocketParts,
+    count: prepared.length,
+  };
+}
+export type BuildingPlan = ReturnType<typeof planBuildingBodies>;
+export function createBuildingBodies(
+  e: CityEngine,
+  plan?: BuildingPlan | null,
+) {
+  const {
+    attributes,
+    buildingRoofs,
+    flightBuildingVolumes,
+    profiles,
+    foundations,
+    rocketParts,
+    count,
+  } = plan ?? planBuildingBodies(e);
+  Object.assign(e.data, {
+    buildingRoofs,
+    flightBuildingVolumes,
+    buildingProfiles: profiles,
+    buildingFoundations: foundations,
+  });
   const materialLibrary = getCityMaterialLibrary(e);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -468,22 +510,9 @@ export function createBuildingBodies(e: CityEngine) {
   };
   material.customProgramCacheKey = () =>
     'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers';
-  const geometry = e.geometry(positions, normals, colors, uv);
-  geometry.setAttribute('aStyle', new THREE.Float32BufferAttribute(styles, 1));
-  geometry.setAttribute(
-    'aRoofFinish',
-    new THREE.Float32BufferAttribute(roofFinishes, 1),
-  );
-  geometry.setAttribute(
-    'aLayout',
-    new THREE.Float32BufferAttribute(layouts, 4),
-  );
-  geometry.setAttribute('aTop', new THREE.Float32BufferAttribute(tops, 1));
-  geometry.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 1));
-  geometry.setAttribute(
-    'aBaseWindow',
-    new THREE.Float32BufferAttribute(baseWindows, 2),
-  );
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, { array, size }] of Object.entries(attributes))
+    geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'Measured building bodies with shared facade profiles';
   mesh.castShadow = true;
@@ -491,6 +520,6 @@ export function createBuildingBodies(e: CityEngine) {
   e.buildings.add(mesh);
   e.data.rocketBuildingParts = rocketParts;
   e.data.rocketBuildingMesh = mesh;
-  e.stats.buildings = prepared.length;
+  e.stats.buildings = count;
   e.facadeDetails = new FacadeDetails(e, foundations);
 }

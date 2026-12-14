@@ -74,9 +74,9 @@ export function elevationMethods(THREE, geo) {
     },
   ).outputText;
   const loaded = { exports: {} };
-  compileFunction(output, ['THREE', 'unproject', 'module', 'exports'])(
+  compileFunction(output, ['THREE', 'sampleTerrain', 'unproject', 'module', 'exports'])(
     THREE,
-    geo.unproject,
+    geo.sampleTerrain, geo.unproject,
     loaded,
     loaded.exports,
   );

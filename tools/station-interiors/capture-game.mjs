@@ -210,7 +210,7 @@ try {
   // __atlas is exposed just before React's onReady callback commits its initial
   // Orbit settings. Let that commit finish before selecting a travel mode.
   await page
-    .locator('.loading-overlay')
+    .locator('.loading-overlay, [data-city-preview]')
     .waitFor({ state: 'detached', timeout: 30000 });
   await page.waitForTimeout(300);
   report.initial = await page.evaluate((stationId) => {

@@ -7,8 +7,9 @@
   },
   "scripts": {
     "dev": "node tools/verify-node-runtime.mjs && vinext dev --host 127.0.0.1",
-    "build": "node tools/verify-node-runtime.mjs && vinext build",
-    "build:firebase": "node tools/verify-node-runtime.mjs && VANCOUVER_STATIC_EXPORT=1 vinext build && node tools/verify-firebase-build.mjs && node tools/prepare-firebase-hosting.mjs",
+    "build:city": "node tools/verify-node-runtime.mjs && node tools/bake-startup.mjs",
+    "build": "node tools/verify-node-runtime.mjs && node tools/bake-startup.mjs && ATLAS_BAKED=1 vinext build",
+    "build:firebase": "node tools/verify-node-runtime.mjs && node tools/bake-startup.mjs && ATLAS_BAKED=1 VANCOUVER_STATIC_EXPORT=1 vinext build && node tools/verify-firebase-build.mjs && node tools/prepare-firebase-hosting.mjs",
     "deploy:firebase": "npm run build:firebase && firebase deploy --only hosting --config firebase.generated.json",
     "start": "node tools/verify-node-runtime.mjs && vinext start --hostname 127.0.0.1",
     "lint": "oxlint",

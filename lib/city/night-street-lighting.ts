@@ -29,6 +29,8 @@ export interface NightStreetFieldOptions {
   allowed: (x: number, z: number) => boolean;
   /** Smaller fields are useful for tests; production never exceeds the fixed budget. */
   size?: number;
+  /** Source-derived geographic predicates, including the one-cell border. */
+  allowedGrid?: Uint8Array;
   /** Source-local park pools never inherit the downtown road-wide fill. */
   sourceLocalOnly?: boolean;
   /** An independent bounded field, baked without its own material wrappers.
@@ -179,6 +181,8 @@ export class NightStreetLighting {
       stepZ = (maxZ - minZ) / this.size;
     const geographicAllowed = (i: number, j: number) => {
       const index = (j + 1) * allowedStride + i + 1;
+      if (options.allowedGrid?.length === allowed.length)
+        return options.allowedGrid[index] === 1;
       if (allowed[index] >= 0) return allowed[index] === 1;
       const x = minX + (i + 0.5) * stepX,
         z = minZ + (j + 0.5) * stepZ;

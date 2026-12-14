@@ -298,6 +298,8 @@
   "enterCanada": "Entrée Canada Place",
   "enterWaterfront": "Entrée Waterfront Station",
   "policeStop": "Contrôle de police · Veuillez patienter",
+  "preparingTrip": "Préparation du départ · Appuyez à nouveau pour annuler",
+  "overviewLoading": "Explorez la carte pendant le chargement des rues",
   "loadingProgress": "Progression · estimation par étape",
   "view.waterfront.name": "Gare Waterfront",
   "view.waterfront.tag": "Lieu emblématique",

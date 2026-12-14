@@ -17,6 +17,7 @@ export interface StartupJsonOptions {
 }
 
 interface StartupDataOptions {
+  validate?: (url: string, bytes: ArrayBuffer) => Promise<void>;
   probe?: StartupDataProbe | null;
   fetch?: typeof fetch;
   now?: () => number;
@@ -59,6 +60,11 @@ export function createStartupDataLoader(options: StartupDataOptions = {}) {
             `Could not load ${url} (${response.status})`,
         );
       }
+      if (options.validate) {
+        const bytes = await response.arrayBuffer();
+        await options.validate(url, bytes);
+        return JSON.parse(new TextDecoder().decode(bytes)) as T;
+      }
       return (await response.json()) as T;
     }
     const id = ++instrumented;
@@ -94,7 +100,11 @@ export function createStartupDataLoader(options: StartupDataOptions = {}) {
         );
       }
       begin('body-read');
-      const text = await response.text();
+      const bytes = options.validate ? await response.arrayBuffer() : null;
+      if (bytes) await options.validate!(url, bytes);
+      const text = bytes
+        ? new TextDecoder().decode(bytes)
+        : await response.text();
       end();
       begin('json-parse', true);
       const value = JSON.parse(text) as T;

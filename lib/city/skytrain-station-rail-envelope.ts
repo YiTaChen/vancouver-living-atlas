@@ -97,17 +97,53 @@ export function stationRailEnvelope(
       return hit ? hit.applyMatrix4(b.matrix).y : null;
     };
   if (!supports.length) return null;
+  // Most samples lie far from this station. Test its enclosing footprint
+  // once, then query the exact authored parts in the local XZ bin.
+  const extent = new THREE.Box3();
+  const buckets = (boxes: typeof supports) => {
+    const map = new Map<number, typeof boxes>();
+    for (const b of boxes) {
+      for (
+        let x = Math.floor(b.bounds.min.x / 12);
+        x <= Math.floor(b.bounds.max.x / 12);
+        x++
+      )
+        for (
+          let z = Math.floor(b.bounds.min.z / 12);
+          z <= Math.floor(b.bounds.max.z / 12);
+          z++
+        ) {
+          const key = x * 65536 + z;
+          const list = map.get(key);
+          if (list) list.push(b);
+          else map.set(key, [b]);
+        }
+    }
+    const empty: typeof boxes = [];
+    return (p: THREE.Vector3) =>
+      map.get(Math.floor(p.x / 12) * 65536 + Math.floor(p.z / 12)) ?? empty;
+  };
+  for (const b of supports) extent.union(b.bounds);
+  const floorsAt = buckets(supports),
+    roofsAt = buckets(roofs);
   return {
     stationId: data.id,
     supportPartIds: supports.map((b) => b.part.id),
     roofClearance(rail, roof) {
-      const supported = supports.some((b) => {
+      if (
+        rail.x < extent.min.x ||
+        rail.x > extent.max.x ||
+        rail.z < extent.min.z ||
+        rail.z > extent.max.z
+      )
+        return null;
+      const supported = floorsAt(rail).some((b) => {
         const top = height(b, rail, true);
         return top !== null && rail.y - top >= -0.2 && rail.y - top <= 0.9;
       });
       if (!supported) return null;
       let clearance = Infinity;
-      for (const b of roofs) {
+      for (const b of roofsAt(roof)) {
         if (b.bounds.max.y <= rail.y + 1.2) continue;
         const underside = height(b, roof, false);
         if (underside !== null)
