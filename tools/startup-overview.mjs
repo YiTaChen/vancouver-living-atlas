@@ -1,8 +1,9 @@
 // A camera-independent low-detail mesh. Quantization is ONLY for this layer.
 // The playable surfaces are stored separately, in the original Float32 format.
+import { packPositions } from './startup-vertices.mjs';
 import * as T from 'three';
 import { writePack } from './startup-pack.mjs';
-export function saveOverview(folder, e, context, roads) {
+export function saveOverview(folder, e, context, roads, readPositions) {
   const arrays = [],
     layers = [];
   const color = new T.Color(),
@@ -110,19 +111,18 @@ export function saveOverview(folder, e, context, roads) {
       for (let i = 0; i < positions.length; i++)
         if (i % 3 !== 1) positions[i] = Math.round(positions[i] / 2);
     }
-    layers.push({ count, scale });
-    const data = new ArrayBuffer(count * 10);
-    const palette = new Uint32Array(data, 0, count),
-      xyz = new Int16Array(data, count * 4);
-    palette.set(colors);
-    for (let i = 0; i < count; i++)
-      for (let k = 0; k < 3; k++) {
-        const v = positions[3 * i + k];
-        if (Math.abs(v) > 32767)
-          throw Error('Overview exceeds bounds ' + v + ' / ' + scale);
-        xyz[k * count + i] = v;
-      }
-    arrays.push(Buffer.from(data));
+    const { unique, bytes } = packPositions(positions, readPositions);
+    layers.push({ count, scale, unique });
+    // Write exactly the linear RGB and wall flag consumed by the GPU.
+    const rgba = new Uint8Array(count * 4);
+    for (let i = 0; i < count; i++) {
+      const code = colors[i];
+      color.setHex(code & 0xffffff);
+      for (let j = 0; j < 3; j++)
+        rgba[3 * i + j] = Math.round(color[['r', 'g', 'b'][j]] * 255);
+      rgba[3 * count + i] = code >>> 24;
+    }
+    arrays.push(Buffer.from(rgba.buffer), bytes);
   }
   layer(context, 1, 0);
   layer(e.terrain, 8, 0);
@@ -168,6 +168,7 @@ export function saveOverview(folder, e, context, roads) {
     ),
   );
   arrays.push(
+    Buffer.alloc(layers.reduce((n, l) => n + l.count, 0) % 2),
     Buffer.from(new Int16Array(ribbon).buffer),
     Buffer.from(forest.buffer),
     Buffer.from(shade.buffer),

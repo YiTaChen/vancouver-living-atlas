@@ -1,9 +1,17 @@
 import * as THREE from 'three';
+import { unpackGeometry, type Surface } from './startup-surfaces';
+import { SurfaceDecoder } from './startup-decoder';
+export { unpackGeometry } from './startup-surfaces';
 import { RESIDENTIAL_GROUND_LIMITS } from './residential-ground-plan';
 import type { CityEngine } from './engine';
 import { prepareRoadGraph, roadMaterialsForCity } from './road-surfaces';
 import { heritagePavingMaterial } from './heritage-paving-material';
 
+import type { StartupQueue } from './startup-queue';
+export interface District extends Part {
+  x: number;
+  z: number;
+}
 interface Part {
   file: string;
   sha: string;
@@ -15,7 +23,8 @@ interface Manifest {
   trees: Part;
   gardens: Part;
   corrections: Part;
-  roads: (Part & { x: number; z: number })[];
+  roads: District[];
+  details: District[];
   order: string[];
   paving: Record<string, number>;
 }
@@ -40,17 +49,24 @@ export function canStream() {
     : null;
 }
 
-export async function readPack(part: Part, signal: AbortSignal) {
+export async function readPack(
+  part: Part,
+  signal: AbortSignal,
+  urgent = false,
+) {
   // A stuck optional section must not block the source-based path.
   const controller = new AbortController();
   const stop = () => controller.abort();
   signal.throwIfAborted();
   signal.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, 15000);
+  const timer = setTimeout(
+    stop,
+    urgent ? 4000 : part === cityPack?.overview ? 30000 : 15000,
+  );
   try {
     const response = await fetch('/data/startup/' + part.file, {
       signal: controller.signal,
-      priority: part === cityPack?.overview ? 'high' : 'auto',
+      priority: urgent || part === cityPack?.overview ? 'high' : 'low',
     });
     if (!response.ok) throw Error('Missing startup section');
     const bytes = await response.arrayBuffer();
@@ -70,79 +86,38 @@ export async function readPack(part: Part, signal: AbortSignal) {
     signal.removeEventListener('abort', stop);
   }
 }
-type Packet = Awaited<ReturnType<typeof readPack>>;
-interface MeshRecord {
-  name: string;
-  userData?: Record<string, unknown>;
-  attributes: [string, number][];
-  count: number;
-}
-export function* unpackGeometry({ meta, buffer }: Packet) {
-  const bytes = new Uint8Array(buffer),
-    view = new DataView(buffer);
-  let cursor = 0;
-  for (const record of meta.meshes as MeshRecord[]) {
-    const geometry = new THREE.BufferGeometry();
-    for (const [key, size] of record.attributes) {
-      if (size === 0) {
-        geometry.computeVertexNormals();
-        continue;
-      }
-      const words = new Uint32Array(record.count * size);
-      for (let c = 0; c < size; c++) {
-        for (let i = c; i < words.length; i += size) {
-          let d = bytes[cursor++];
-          if (!d) {
-            words[i] = view.getUint32(cursor, true);
-            cursor += 4;
-            continue;
-          }
-          if (d >= 128) {
-            d &= 127;
-            for (let shift = 7; shift < 32; shift += 7) {
-              const v = bytes[cursor++];
-              d |= (v & 127) << shift;
-              if (v < 128) break;
-            }
-          }
-          words[i] = words[i - d * size];
-        }
-      }
-      geometry.setAttribute(
-        key,
-        new THREE.BufferAttribute(new Float32Array(words.buffer), size),
-      );
-    }
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    yield { geometry, name: record.name, userData: record.userData ?? {} };
-  }
-  if (cursor !== bytes.length)
-    throw Error('Unexpected startup geometry length');
-}
-type Surface =
-  ReturnType<typeof unpackGeometry> extends Generator<infer S> ? S : never;
-
 // Load the nearest road districts first. Chunks never become collision inputs
 // individually. The source order is restored before the bridge builder runs.
 export async function stageCity(
   pack: Manifest,
   signal: AbortSignal,
-  target: THREE.Vector3,
+  target: () => { x: number; z: number },
+  queue: StartupQueue,
 ) {
   const pending = [...pack.roads],
     roads = new Map<string, Surface>();
   const group = new AbortController();
   const abort = () => group.abort();
   signal.addEventListener('abort', abort, { once: true });
-  const fetchPart = (part: Part) => readPack(part, group.signal);
+  const fetchPart = (part: Part) =>
+    queue.background(async () => {
+      const packet = await readPack(part, group.signal);
+      await queue.unblocked();
+      group.signal.throwIfAborted();
+      return packet;
+    });
+  const decoder = new SurfaceDecoder(group.signal);
   let began = performance.now();
   async function collect(part: Part, destination: Map<string, Surface>) {
     const packet = await fetchPart(part);
-    for (const item of unpackGeometry(packet)) {
+    const decoded = await decoder.read(packet);
+    await queue.unblocked();
+    group.signal.throwIfAborted();
+    for (const item of decoded ?? unpackGeometry(packet)) {
       destination.set(item.name, item);
       if (performance.now() - began >= 4) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await queue.unblocked();
         group.signal.throwIfAborted();
         began = performance.now();
       }
@@ -151,8 +126,11 @@ export async function stageCity(
   }
   async function district() {
     while (pending.length) {
+      await queue.unblocked();
+      if (!pending.length) return;
+      const focus = target();
       const score = (p: (typeof pending)[number]) =>
-        (p.x - target.x) ** 2 + (p.z - target.z) ** 2;
+        (p.x - focus.x) ** 2 + (p.z - focus.z) ** 2;
       pending.sort((a, b) => score(a) - score(b));
       await collect(pending.shift()!, roads);
     }
@@ -162,13 +140,13 @@ export async function stageCity(
   try {
     signal.throwIfAborted();
     const gardens = new Map<string, Surface>();
-    const [, report, forest, plots] = await Promise.all([
+    const [, report, forest, , , plots] = await Promise.all([
       collect(pack.land, land),
       collect(pack.corrections, finish),
       fetchPart(pack.trees),
+      district(),
+      district(),
       collect(pack.gardens, gardens),
-      district(),
-      district(),
     ]);
     if (
       !land.has('land') ||
@@ -293,6 +271,7 @@ export async function stageCity(
     abort();
     return null;
   } finally {
+    decoder.dispose();
     signal.removeEventListener('abort', abort);
   }
 }

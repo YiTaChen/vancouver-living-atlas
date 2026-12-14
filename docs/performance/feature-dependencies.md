@@ -11,13 +11,37 @@ node tools/feature-dependencies.mjs
 node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.modules.find(m=>m.file==='lib/city/placement.ts').consumers)"
 ```
 
-## 目前順序
+## 全景與地理分區如何交接
 
-1. `app/layout.tsx` 預取帶雜湊的 overview，`app/page.tsx` 載入引擎。WebGL、相機、OrbitControls、容器與尺寸先成立。首景使用另一個 Scene，共用真實相機和 canvas。縮放、旋轉、平移、切景點、預選旅程和取消都能在這一層完成。
-2. 17 份來源並行。原始資料還在下載時全景就能畫。來源摘要全數符合才可採用預算資料。建築工作執行緒、地區解碼和周邊地形可重疊。地區依相機目標重排，兩條下載佇列，解碼每件完成後檢查 4 ms 預算，超出則讓出執行權。單一網格仍可能超時。這一版仍要收齊全區道路才會安裝。
-3. 安裝土地及原始路面 → 固定道路高度和來源圖 → 建築基座 → 橋與匝道 → 植被、岸線及路徑 → 套用精確地面校正 → 地標、公共建築與水域 → 街面、車流、港區 → 導航、遮擋、地圖落點 → 城市首幀及 React 交接。首景地形量化資料絕不參與此流程的碰撞。
-4. 完整場景接手後才提交玩家最後選定的旅程。一般啟動仍是全景。切換景點或取消會清除意圖。載具開啟前必須有真實地面或水面。快速切換時不可假設一定有三秒空檔。
-5. 城市初次繪製後，SkyTrain 服務讀路線、站體及列車。這是額外的非同步點。不可用開場遮罩消失或 station 標記宣稱乘客已搭車。
+1. HTML 預取帶雜湊的全景。相機、OrbitControls 與 WebGL 先接到同一塊 canvas，首幀不依賴 17 份來源、路網或站體。先呼叫一次 draw，再由 React 移除開場遮罩。優先驗收第一個受信任的輸入有改變實際 WebGL 矩陣。
+2. `tools/startup-vertices.mjs` 只為全景建立重複座標索引，逐軸、逐位元組儲存差值。`startup-vertices.ts` 還原既有三角形順序。色彩與牆面旗標由建置端寫入。每次建置都對照原始量化後座標。觀看用的 600 公尺分區與精確道路區塊是兩套資料。前者不供角色、交通、樓梯與碰撞查詢。
+3. `StartupQueue` 提供四個背景名額。全景送出後才讀原始資料，摘要通過才取精確幾何。建築與地表各有一個 worker。道路背景佇列有兩個消費者，取下一件前依出發點或相機焦點重排。解碼失敗沿用已驗證的資料在本地重算。精確道路仍須完整組合，以固定順序交給跨區橋梁與碰撞。
+4. `StartupOverview.focus` 收到明確選擇就取最近分區。前景請求有獨立高優先通道。排隊中的背景請求、幾何安裝與下一個 CPU 階段暫停。已出發的請求可收完，正在跑的同步程式和 worker 不會被強制中斷。細節提交下一幀後恢復，背景分頁有 100 ms 退路。切換會中止過期細節，失敗或超過四秒保留全景。最近三個分區留在記憶體供回訪，離開全景即釋放。
+5. 手勢活躍時不設強制截止時間。首次呈現後先保留 1.1 秒給操作。放開手勢後保留 1.5 秒給下一次拖曳或滾輪。這些時間只限制耗時的建模任務，鏡頭會立刻更新。選擇快速出發會解除上述保留時間，真正按住滑鼠或觸控仍優先。橋梁、匝道、植被、地標、店面與交通透過 `startup-steps.ts` 在子步驟之間檢查經過時間。8 ms 是讓出執行權的檢查值，單一步驟與首次 GPU 繪製仍可花更久。離線建置與幾何稽核同步跑完相同的產生器。
+6. `startup-models.ts` 先保留選定站體的原始資料。`skytrain-travel.ts` 取出後仍須驗證與對齊路線，模型只供一個引擎使用。若資料未到、逾時或下載失敗，正常站體管線可以自行取得。各站的 station 標記表示站體已接入，乘客控制另外驗收。
+
+| 觸發 | 在全景期間就能進行 | 完整城市負責 |
+|---|---|---|
+| 選單切換 19 個近景 | 共用鏡頭立即切換。依實際地理目標補最近的路面、人行道、路緣與步道 | 物件材質、街面裝飾、通行高度和遮擋 |
+| Waterfront Station | 同一包包含紅磚外牆、柱子、屋頂和連通道。分區畫出後才預抓 Waterfront 站體 | 車站開口、室內、電扶梯、搭車與列車服務 |
+| SkyTrain 或 Central Library | 分別預抓 Main Street–Science World 站體或圖書館室內模組 | 路線座標或圖書館入口與室內互動 |
+| 旋轉、平移、縮放 | 鏡頭操作後 130 ms 重新判斷。距焦點小於 1,450 公尺才補鄰近分區。拉遠恢復全景 | 遠近細節層級與完整材質 |
+| 步行、開車、船、水上飛機、直升機 | 依 Gastown、Robson、Coal Harbour 或起飛目標改排地區。取消可回復地圖優先序 | 最後一次選擇經正常導航或飛行檢查後出發 |
+| 回到全景、改選或銷毀引擎 | 取消過期分區且不覆蓋新目標。城市接手時釋放預覽幾何 | 保留原始相機與控制器，依設定移除全景縮放界線 |
+
+### 回歸檢查
+
+以本機正式建置伺服器為例。執行畫面測量時請避免同時開多個瀏覽器測例。比較時分開列出首景資源、全功能就緒、靜止後的長幀和操作中的最大間隔。
+
+```sh
+mkdir -p .cache/stream
+node --test tests/startup-stream.test.mjs
+node tools/check-overview-motion.mjs http://127.0.0.1:34802/ .cache/stream/motion.json
+node tools/check-overview-pauses.mjs http://127.0.0.1:34802/ .cache/stream/pauses.json
+node tools/check-overview-priority.mjs http://127.0.0.1:34802/ .cache/stream/priority
+```
+
+第一個瀏覽器測例使用 20 Mbps、35 ms、冷快取，透過真實滑鼠事件記錄每幀第一個 modelViewMatrix。這些數字量到瀏覽器提交，無法得知螢幕實際亮起的時間。第二個測例記錄 15 組移入、按下與第一段拖動的往返時間。第三個測例刻意扣住 GIS 與前景請求，驗證暫停、恢復、改選、損壞退路、最近三區回訪與站體重用。
 
 ## 各功能的父條件與可拆位置
 
@@ -26,7 +50,7 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 | 功能與程式入口 | 父條件和必要資料 | 本版 | 可再拆與交接界線 |
 |---|---|---|---|
 | 首畫面、重試、圖形相容，app/page.tsx、engine.ts | DOM、WebGL、容器尺寸、語系 | 首景獨立，保留原始建模及失敗提示 | 將相機與渲染器獨立成小入口，接手後沿用同一個 context |
-| 全景與 20 個鏡頭，types.ts、startup-overview.ts | 相機、VIEWS、首景包 | 旋轉、縮放、移動、選景點，等待期間可預選或改選 | 選景點就重排相鄰道路、入口及細節，切換時保留上一層直至新畫面可見 |
+| 全景與 20 個鏡頭，types.ts、startup-overview.ts | 相機、VIEWS、首景包 | 立即轉向、平移與縮放，點選時優先讀相應分區、重排精確道路 | 相鄰區塊邊界淡入與地標分層 |
 | 遠景地形、海岸、沙灘，context.ts、beach-ground.ts | land、context、context-land、兩份 terrain、beach-coast、shoreline | 首景量體預算，真實地形另行載入 | 可把周邊視覺網格獨立，海陸判定和高度取樣先留給路面與航行 |
 | 17 份資料，startup-data.ts、startup-cache.ts | 同一版本 manifest，來源 SHA-256 | GeoJSON 八份為 buildings、roads、parks、land、context、paths、shoreline、context-land。JSON 九份為 terrain、bridges、trees、context-terrain、railways、harbour-sites、harbour-routes、harbour-piers、beach-coast | 要延後 harbour 或 railways 下載，先把全包一致性拆成依功能驗證的摘要。不能略過摘要檢查 |
 | 路網、人行道、歷史磚，road-surfaces.ts | 道路、樹木、地形、causeway 切口及來源 ID | 保留路網運算，重用分區網格，還原原始順序及材質 | 先拆道路圖和跨區鄰接，再分區啟用。樹資料也被路網讀取 |
@@ -57,7 +81,7 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 | 迷你地圖、標籤、設定與語言，minimap.ts、app/page.tsx、lib/i18n | UI 語系、相機與選取狀態、地理資料 | 首景顯示簡化入口，主場景接回面板、指標和設定 | 低頻面板可與翻譯資料拆分。首景須保留失敗訊息、方向、取消和鍵盤焦點 |
 | 測量與驗收，startup-qa.ts、runtime-performance.ts、tools/ | QA 編譯旗標與實際事件 | 正式版只留短標記和一般產品狀態；詳細面板限 QA 編譯 | 在正式版記錄互動，在 QA 版解釋階段。不要拿 QA 的首幀代表玩家數字 |
 
-### 20 個景點如何接到父功能
+### 20 個鏡頭後續可以再細分的項目
 
 | VIEWS 的 id | 優先準備 | 可延後 |
 |---|---|---|

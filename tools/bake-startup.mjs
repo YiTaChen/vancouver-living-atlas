@@ -5,6 +5,7 @@ import {
   saveGeometry as encodeGeometry,
   digest,
 } from './startup-pack.mjs';
+import { saveDistricts } from './startup-districts.mjs';
 import { saveOverview } from './startup-overview.mjs';
 const folder = '.cache/city-bake';
 fs.mkdirSync(folder, { recursive: true });
@@ -199,7 +200,13 @@ try {
   );
   (await source('landmarks')).createLandmarks(e);
   lap('landmarks');
-  manifest.overview = saveOverview(folder, e, context, roads);
+  const { readPositions } = await source('startup-vertices');
+  manifest.overview = saveOverview(folder, e, context, roads, readPositions);
+  const { PublicInteriors } = await source('interiors');
+  const station = new PublicInteriors(e).sites.find(
+    (s) => s.id === 'waterfront',
+  );
+  manifest.details = saveDistricts(folder, e, roads, station.envelope);
   manifest.land = saveGeometry(
     folder,
     'land',
@@ -267,13 +274,11 @@ try {
     const [x, z] = mesh.name.split(' ').at(-1).split(',').map(Number);
     const key = [Math.floor(x / 3), Math.floor(z / 3)].join(',');
     if (!cells.has(key)) cells.set(key, []);
-    cells
-      .get(key)
-      .push({
-        name: mesh.name,
-        geometry: before[i + 3],
-        userData: mesh.userData,
-      });
+    cells.get(key).push({
+      name: mesh.name,
+      geometry: before[i + 3],
+      userData: mesh.userData,
+    });
   });
   manifest.roads = [];
   for (const [key, list] of cells) {
@@ -303,6 +308,7 @@ try {
     manifest.trees,
     manifest.corrections,
     ...manifest.roads,
+    ...manifest.details,
   ])
     fs.copyFileSync(folder + '/' + file, 'public/data/startup/' + file);
   fs.writeFileSync('.cache/city-startup.json', JSON.stringify(manifest));

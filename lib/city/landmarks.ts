@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import { SECONDARY_LANDMARK_PLACEMENTS } from './assets/secondary-landmarks';
 import { VANCOUVER_HOUSE_CONTRACT } from './assets/vancouver-house';
@@ -134,6 +135,9 @@ class Builder {
   }
 }
 export function createLandmarks(engine: CityEngine) {
+  return finishSteps(landmarkSteps(engine));
+}
+export function* landmarkSteps(engine: CityEngine) {
   const b = new Builder(engine);
   const marinePlacement = MARINE_ENTRY_CONTRACT.placementMustRemain;
   const sciencePlacement = SCIENCE_ENTRY_CONTRACT.placement;
@@ -186,6 +190,7 @@ export function createLandmarks(engine: CityEngine) {
     ],
     (x, z) => engine.elevation(x, z),
   );
+  yield;
   const sourceRevision = 'stage8-ground-v1';
   const plans: ResolvedLandmarkPlan[] = (
     ['marine', 'science', 'canada'] as const
@@ -235,6 +240,7 @@ export function createLandmarks(engine: CityEngine) {
     'vancouver-house',
   ] as const;
   for (const kind of order) {
+    yield;
     const plan = plans.find((plan) => plan.kind === kind)!;
     engine.landmarkDetails.push(
       new LandmarkDetail(
@@ -253,18 +259,21 @@ export function createLandmarks(engine: CityEngine) {
   } as const;
   plans.push(libraryPlan);
   engine.data.landmarkGroundPlans = plans;
+  yield;
   const libraryExterior = new LandmarkDetail(
     engine,
     (detail) => createWorkerLandmark(detail, libraryPlan),
     libraryPlan,
     site.detailDistance,
   );
+  yield;
   engine.landmarkDetails.push(libraryExterior);
   // Burrard, Granville, and Cambie: bridge decks follow actual endpoints.
   b.collisionScope = true;
   for (const s of engine.data.bridges.mainSpines)
     bridge(b, engine, s.start, s.end, s.estimatedDeckM, s.kind);
   b.collisionScope = false;
+  yield;
   b.finish();
   // Terrain-aligned offshore anchor, without new boat/flight solids.
   engine.siwashRock = new SiwashRockDetail(engine);

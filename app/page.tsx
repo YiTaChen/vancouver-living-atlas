@@ -3200,6 +3200,7 @@ function Home() {
                 aria-pressed={openingTrip === id}
                 onClick={() => {
                   const next = openingTrip === id ? null : id;
+                  engine.current?.prioritizeTrip(next);
                   setOpeningTrip(next);
                   if (next) performance.mark('atlas.select.' + next);
                 }}
@@ -3215,7 +3216,10 @@ function Home() {
               <button
                 type="button"
                 aria-label={tr('cancelPlacement')}
-                onClick={() => setOpeningTrip(null)}
+                onClick={() => {
+                  engine.current?.prioritizeTrip(null);
+                  setOpeningTrip(null);
+                }}
               >
                 <X size={16} />
               </button>

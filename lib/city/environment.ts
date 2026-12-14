@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import { deadmanCanopy } from './deadman-cover';
 import { addBrocktonFields } from './brockton-fields';
@@ -161,6 +162,12 @@ export function createNature(
   e: CityEngine,
   cache?: { trees: ForestTree[]; stats: unknown } | null,
 ) {
+  return finishSteps(natureSteps(e, cache));
+}
+export function* natureSteps(
+  e: CityEngine,
+  cache?: { trees: ForestTree[]; stats: unknown } | null,
+) {
   const woodPolys = e.data.context.features
     .filter((f: Feature) => f.properties.class === 'wood')
     .flatMap((f: Feature) => rings(f).map((p) => p.map((r) => r.map(project))));
@@ -295,6 +302,7 @@ export function createNature(
     mesh.userData.groundShoreKind = color === 0xb3b1a0 ? 'seawall' : 'rock';
     e.terrain.add(mesh);
   }
+  yield;
   // Trails are geographic source lines. Merge their geometry to keep draw calls low.
   const pathGeos: THREE.BufferGeometry[] = [
     e.geometry(e.data.beachCoast.pathPositions),
@@ -316,7 +324,9 @@ export function createNature(
   const { isParkTrail, draper } = prepareParkPaths(e);
   addBrocktonFields(e.terrain, draper);
   let drapedPaths = 0;
+  let pathIndex = 0;
   for (const f of e.data.paths.features) {
+    if (++pathIndex % 64 === 0) yield;
     // Lowden’s Lookout is a filled walkable terrace in addProspectLookout.
     if (Number(f.properties.sourceId ?? f.properties.id) === 1158086219)
       continue;
@@ -381,6 +391,7 @@ export function createNature(
     e.roads.add(m);
     pathGeos.forEach((g) => g.dispose());
   }
+  yield;
   const trees: ForestTree[] = cache?.trees ?? [];
   if (cache) e.data.stanleyTreeRoadClearance = cache.stats;
   else {
@@ -438,6 +449,7 @@ export function createNature(
         trees.push(tree);
     }
   }
+  yield;
   const conifer = createCanopyGeometry(true),
     leaf = createCanopyGeometry(false),
     lowLeaf = createCanopyGeometry(false, 'distant');
@@ -469,6 +481,7 @@ export function createNature(
       roughness: 1,
     });
   for (const cell of cells.values()) {
+    yield;
     for (const [list, geo, mat] of [
       [cell.filter((t) => t.conifer), conifer, mats[0]],
       [cell.filter((t) => !t.conifer), leaf, mats[1]],
@@ -535,6 +548,9 @@ export function createNature(
   e.detailedTrees = new DetailedTrees(e, trees);
 }
 export function createStreetDetails(e: CityEngine): Traffic {
+  return finishSteps(trafficSteps(e));
+}
+export function* trafficSteps(e: CityEngine): Generator<void, Traffic> {
   const roads = e.data.roads.features.filter(
     (f: Feature) =>
       !/bikeway|lane|private|non.city/i.test(f.properties.class || '') &&
@@ -552,6 +568,7 @@ export function createStreetDetails(e: CityEngine): Traffic {
     lampPoints = reconciled.lampPoints,
     routes: Traffic['routes'] = [],
     busRoutes: BusRoute[] = [];
+  yield;
   e.data.streetLampPoints = lampPoints;
   e.data.stanleyStreetLamps = reconciled;
   e.data.streetGeometry.lamps = lampPoints.length;
@@ -605,6 +622,7 @@ export function createStreetDetails(e: CityEngine): Traffic {
       }
     }
   }
+  yield;
   const lampGeo = mergeGeometries([
     new THREE.CylinderGeometry(0.07, 0.13, 8, 6).translate(0, 4, 0),
     new THREE.BoxGeometry(1.9, 0.12, 0.12).translate(-0.8, 7.9, 0),
@@ -675,6 +693,7 @@ export function createStreetDetails(e: CityEngine): Traffic {
   // Shared immutable map is also exposed for inventory/impact acceptance.
   e.data.streetLampLightSourceIndices = lampLightSourceIndices;
   e.roads.add(lamps, lightCaps);
+  yield;
   const body = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1.8, 0.8, 4.3),
     new THREE.MeshStandardMaterial({

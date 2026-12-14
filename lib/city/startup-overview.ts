@@ -1,6 +1,27 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
-import type { readPack } from './startup-cache';
+import { readPack, type District } from './startup-cache';
+import type { StartupQueue } from './startup-queue';
+import { readPositions } from './startup-vertices';
+import { project } from './geo';
+
+const departures: Record<string, readonly number[]> = {
+  walk: [-123.1084, 49.28428],
+  drive: [-123.1258, 49.2831],
+  boat: [-123.125, 49.295],
+  seaplane: [-123.1225, 49.293],
+  helicopter: [-123.1128, 49.2845],
+};
+const inputEvents = [
+  'pointermove',
+  'pointerdown',
+  'pointerup',
+  'pointercancel',
+  'lostpointercapture',
+  'wheel',
+  'keydown',
+  'blur',
+];
 
 /** Shares the real camera, controls, WebGL context and coordinate system.
  * No screen-space placeholder and no proxy surfaces in the physics scene. */
@@ -10,6 +31,7 @@ export class StartupOverview {
   private frame = 0;
   private changed = true;
   private inputAt = -Infinity;
+  private resumeAt = 0;
   private before = new T.Vector3();
   private responded = false;
   private pending = false;
@@ -17,13 +39,52 @@ export class StartupOverview {
   private priorPolar: number;
   private lastWidth = 0;
   private lastHeight = 0;
+  private held = new Set<number>();
+  private focusTimer?: ReturnType<typeof setTimeout>;
+  private tile?: District;
+  private visual?: T.Mesh;
+  private drawn?: string;
+  private reason?: string;
+  private surface: T.MeshBasicMaterial;
+  private centre = new T.Vector2(1e6, 1e6);
+  private recent = new Map<string, T.BufferGeometry>();
+  private departure?: { x: number; z: number };
+  get priorityTarget() {
+    return this.departure ?? this.city.controls.target;
+  }
   private input = (ev: Event) => {
+    if (!ev.isTrusted) return;
+    const canvas = ev.target === this.city.renderer.domElement;
+    const pointer = ev as PointerEvent;
+    const wasHeld = this.held.has(pointer.pointerId);
+    if (ev.type === 'blur' && ev.target === window) this.held.clear();
+    if (ev.type === 'pointerdown' && canvas) this.held.add(pointer.pointerId);
+    if (['pointerup', 'pointercancel', 'lostpointercapture'].includes(ev.type))
+      this.held.delete(pointer.pointerId);
+    if (ev.type === 'blur' || ev.type === 'lostpointercapture') return;
+    // A short pause is common between successive drags and wheel bursts.
+    // Only the expensive main-thread stages are held back. Network, worker
+    // decode and the selected district all continue.
     if (
-      !ev.isTrusted ||
-      (ev.type === 'pointermove' && !(ev as PointerEvent).buttons)
+      wasHeld ||
+      (canvas && (ev.type === 'wheel' || ev.type === 'pointerdown'))
+    )
+      this.resumeAt = performance.now() + 1500;
+    // Include the approach to the controls and pauses with a button held.
+    this.inputAt = performance.now();
+    if (
+      !canvas ||
+      !(ev.type === 'wheel' || (ev.type === 'pointermove' && pointer.buttons))
     )
       return;
-    this.inputAt = performance.now();
+    clearTimeout(this.focusTimer);
+    if (!this.departure)
+      this.focusTimer = setTimeout(() => {
+        const { camera, controls } = this.city;
+        if (camera.position.distanceTo(controls.target) < 1450)
+          this.focus('camera', controls.target);
+        else if (this.tile) this.focus(null);
+      }, 130);
     if (!this.responded && !this.pending) {
       this.pending = true;
       this.before.copy(this.city.camera.position);
@@ -36,6 +97,8 @@ export class StartupOverview {
   constructor(
     private city: CityEngine,
     packet: Awaited<ReturnType<typeof readPack>>,
+    private districts: District[],
+    private queue: StartupQueue,
   ) {
     const { meta, buffer } = packet;
     const scene = this.scene;
@@ -55,17 +118,18 @@ export class StartupOverview {
     ));
     shadow.magFilter = shadow.minFilter = T.LinearFilter;
     shadow.needsUpdate = true;
-    const surface = new T.MeshBasicMaterial({
+    const surface = (this.surface = new T.MeshBasicMaterial({
       vertexColors: true,
       side: T.DoubleSide,
       toneMapped: false,
-    });
+    }));
     // Directional lighting is baked in linear space. Floor bands are evaluated
     // only on walls and fade with pixel footprint to avoid moiré in the skyline.
     const light = (material: T.MeshBasicMaterial, walls: boolean) => {
       material.customProgramCacheKey = () =>
         walls ? 'atlas-wall' : 'atlas-street';
       material.onBeforeCompile = (s) => {
+        if (!walls) s.uniforms.districtCentre = { value: this.centre };
         s.uniforms.sunMap = { value: shadow };
         s.uniforms.sunProjection = {
           value: new T.Vector3(...meta.sunXZ, meta.span),
@@ -81,12 +145,14 @@ export class StartupOverview {
           );
         s.fragmentShader =
           `varying vec4 atlasPos;
+      uniform vec2 districtCentre;
       uniform sampler2D sunMap;
       uniform vec3 sunProjection;
       ` +
           s.fragmentShader.replace(
             '#include <color_fragment>',
             `#include <color_fragment>
+      ${walls ? '' : 'if(all(lessThan(abs(atlasPos.xz-districtCentre),vec2(299.))))discard;'}
       vec2 uvSun=(atlasPos.xz-atlasPos.y*sunProjection.xy)/sunProjection.z+.5;
       float occ=smoothstep(3.,10.,texture2D(sunMap,uvSun).r*255.-atlasPos.y);
       diffuseColor.rgb*=mix(vec3(1.),vec3(.48,.56,.66),occ);
@@ -100,23 +166,22 @@ export class StartupOverview {
     light(surface, true);
     const col = new T.Color();
     let offset = 0;
-    for (const { count, scale } of meta.layers) {
+    for (const { count, scale, unique } of meta.layers) {
       const p = new Float32Array(count * 3),
-        color = new Uint8Array(count * 3),
-        walls = new Uint8Array(count);
-      const codes = new DataView(buffer, offset, count * 4),
-        coords = new Int16Array(buffer, offset + count * 4, count * 3);
-      offset += count * 10;
+        color = new Uint8Array(buffer, offset, count * 3),
+        walls = new Uint8Array(buffer, offset + count * 3, count);
+      const { coords, indices, next } = readPositions(
+        buffer,
+        offset + count * 4,
+        count,
+        unique,
+      );
+      offset = next;
       for (let i = 0; i < count; i++) {
-        p[i * 3] = coords[i] / scale;
-        p[i * 3 + 1] = coords[i + count] / 8;
-        p[i * 3 + 2] = coords[i + 2 * count] / scale;
-        const code = codes.getUint32(4 * i, true);
-        walls[i] = code >>> 24;
-        col.setHex(code & 0xffffff);
-        color[3 * i] = Math.round(col.r * 255);
-        color[3 * i + 1] = Math.round(col.g * 255);
-        color[3 * i + 2] = Math.round(col.b * 255);
+        const k = indices[i];
+        p[i * 3] = coords[k] / scale;
+        p[i * 3 + 1] = coords[k + unique] / 8;
+        p[i * 3 + 2] = coords[k + 2 * unique] / scale;
       }
       const g = new T.BufferGeometry();
       g.setAttribute('position', new T.BufferAttribute(p, 3));
@@ -126,6 +191,7 @@ export class StartupOverview {
       mesh.frustumCulled = false;
       scene.add(mesh);
     }
+    offset += offset % 2;
     const street = new T.BufferGeometry();
     street.setAttribute(
       'position',
@@ -170,12 +236,13 @@ export class StartupOverview {
     controls.minDistance = 260;
     controls.maxPolarAngle = Math.PI * 0.405;
     controls.addEventListener('change', this.invalidate);
-    for (const type of ['wheel', 'pointermove'])
-      city.renderer.domElement.addEventListener(type, this.input, {
+    for (const type of inputEvents)
+      window.addEventListener(type, this.input, {
         capture: true,
         passive: true,
       });
     this.draw();
+    this.resumeAt = performance.now() + 1100;
   }
   private draw = () => {
     const { renderer, camera, controls, container } = this.city;
@@ -198,6 +265,11 @@ export class StartupOverview {
     } finally {
       renderer.shadowMap.needsUpdate = update;
     }
+    if (this.drawn) {
+      performance.mark('atlas.detail-rendered.' + this.drawn);
+      this.city.startupModels?.warm(this.drawn);
+      this.drawn = undefined;
+    }
     if (
       this.pending &&
       camera.position.distanceToSquared(this.before) > 0.0001
@@ -207,16 +279,131 @@ export class StartupOverview {
       performance.mark('atlas.camera-response');
     }
   };
-  /** Let active gestures run between indivisible legacy factories. Limit
-   * starvation even for continuous touch or trackpad input. */
+  view(id: string) {
+    this.departure = undefined;
+    this.focus(id === 'overview' ? null : id, this.city.controls.target);
+  }
+  trip(mode: string | null) {
+    const coords = mode && departures[mode];
+    if (!coords) {
+      this.departure = undefined;
+      this.focus(null);
+      return;
+    }
+    const [x, z] = project(coords);
+    this.resumeAt = 0;
+    this.departure = { x, z };
+    this.focus(mode, this.departure);
+  }
+  private focus(reason: string | null, target?: { x: number; z: number }) {
+    clearTimeout(this.focusTimer);
+    this.inputAt = performance.now();
+    let selected: District | undefined;
+    if (reason && target) {
+      let nearest = 850;
+      for (const d of this.districts) {
+        const distance = Math.hypot(d.x - target.x, d.z - target.z);
+        if (distance < nearest) {
+          nearest = distance;
+          selected = d;
+        }
+      }
+    }
+    if (selected === this.tile) {
+      if (reason && selected && reason !== 'camera') {
+        this.reason = reason;
+        if (this.visual) {
+          this.drawn = reason;
+          this.changed = true;
+        }
+      }
+      return;
+    }
+    this.city.startupModels?.cancel();
+    this.reason = reason ?? undefined;
+    this.tile = selected;
+    if (this.visual) this.scene.remove(this.visual);
+    this.visual = undefined;
+    this.drawn = undefined;
+    this.centre.setScalar(1e6);
+    this.changed = true;
+    if (!selected) {
+      this.queue.cancel();
+      return;
+    }
+    const part = selected;
+    performance.mark('atlas.detail-request.' + reason);
+    void this.queue.prioritize(async (signal) => {
+      try {
+        let geometry = this.recent.get(part.file);
+        if (!geometry) {
+          const { meta, buffer } = await readPack(part, signal, true);
+          signal.throwIfAborted();
+          const { count, x, z } = meta;
+          if (
+            x !== part.x ||
+            z !== part.z ||
+            !Number.isInteger(count) ||
+            count % 3 ||
+            buffer.byteLength !== count * 9
+          )
+            throw Error('Invalid district');
+          const q = new Int16Array(buffer, 0, count * 3),
+            p = new Float32Array(count * 3);
+          for (let i = 0; i < count; i++) {
+            p[3 * i] = x + q[i] / 32;
+            p[3 * i + 1] = q[count + i] / 64;
+            p[3 * i + 2] = z + q[2 * count + i] / 32;
+          }
+          geometry = new T.BufferGeometry();
+          geometry.setAttribute('position', new T.BufferAttribute(p, 3));
+          geometry.setAttribute(
+            'wall',
+            new T.BufferAttribute(new Uint8Array(count), 1),
+          );
+          geometry.setAttribute(
+            'color',
+            new T.BufferAttribute(new Uint8Array(buffer, count * 6), 3, true),
+          );
+        }
+        this.recent.delete(part.file);
+        this.recent.set(part.file, geometry);
+        if (this.recent.size > 3) {
+          const oldest = this.recent.keys().next().value!;
+          this.recent.get(oldest)!.dispose();
+          this.recent.delete(oldest);
+        }
+        this.visual = new T.Mesh(geometry, this.surface);
+        this.visual.frustumCulled = false;
+        this.scene.add(this.visual);
+        this.centre.set(part.x, part.z);
+        this.changed = true;
+        this.drawn = this.reason;
+        // Draw runs first in the next frame. Keep background slots parked until then.
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 100);
+          requestAnimationFrame(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      } catch {
+        if (signal.aborted) return;
+        this.tile = undefined;
+        performance.mark('atlas.detail-fallback.' + reason);
+      }
+    });
+  }
+  // Never impose a fixed maximum gesture duration. Allow the lightweight
+  // network and worker jobs to progress while the user controls the map.
   async yieldForInput() {
-    const deadline = performance.now() + 6000;
-    while (
-      !this.city.disposed &&
-      performance.now() - this.inputAt < 160 &&
-      performance.now() < deadline
-    )
-      await new Promise<void>((resolve) => setTimeout(resolve, 40));
+    while (!this.city.disposed && !this.city.contextLost) {
+      if (this.queue.paused) await this.queue.unblocked();
+      const now = performance.now();
+      if (!this.held.size && now >= this.resumeAt && now - this.inputAt >= 280)
+        return;
+      await new Promise<void>((resolve) => setTimeout(resolve, 32));
+    }
   }
   dispose() {
     cancelAnimationFrame(this.frame);
@@ -224,8 +411,13 @@ export class StartupOverview {
     controls.removeEventListener('change', this.invalidate);
     controls.minDistance = this.priorMin;
     controls.maxPolarAngle = this.priorPolar;
-    for (const type of ['wheel', 'pointermove'])
-      this.city.renderer.domElement.removeEventListener(type, this.input, true);
+    for (const type of inputEvents)
+      window.removeEventListener(type, this.input, true);
+    clearTimeout(this.focusTimer);
+    this.queue.cancel();
+    if (this.visual) this.scene.remove(this.visual);
+    this.recent.forEach((g) => g.dispose());
+    this.recent.clear();
     const materials = new Set<T.Material>();
     this.scene.traverse((m) => {
       if (!(m instanceof T.Mesh)) return;

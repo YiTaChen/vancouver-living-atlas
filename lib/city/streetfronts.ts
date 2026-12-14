@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import { CITY_REGION_SELECTORS } from './region-rules';
 import * as THREE from 'three';
 import { getCityMaterialLibrary } from './material-library';
@@ -30,6 +31,9 @@ import {
 // Original architectural embellishments for the close-view Gastown corridor.
 // These are representative street detail, not claims about current businesses.
 export function createStreetfronts(e: CityEngine, loader?: StreetBayLoader) {
+  return finishSteps(frontageSteps(e, loader));
+}
+export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
   type Fallback = StreetBaySource & {
     handles: {
       mesh: THREE.InstancedMesh;
@@ -91,7 +95,9 @@ export function createStreetfronts(e: CityEngine, loader?: StreetBayLoader) {
   const sidewalks = new GroundSurfaceIndex(sidewalkMeshes),
     profiles = e.data.buildingProfiles as Map<string, Profile>,
     foundations = e.data.buildingFoundations as Map<string, number>;
+  let featureIndex = 0;
   for (const f of e.data.buildings.features) {
+    if (++featureIndex % 64 === 0) yield;
     if (
       replacedBuilding(f.properties) ||
       !CITY_REGION_SELECTORS.heritageStreetfrontHeight(
@@ -389,6 +395,7 @@ export function createStreetfronts(e: CityEngine, loader?: StreetBayLoader) {
       }
     }
   }
+  yield;
   const detailGeometry = batches.size
       ? new THREE.BoxGeometry(1, 1, 1)
       : undefined,
@@ -459,8 +466,10 @@ export function createStreetfronts(e: CityEngine, loader?: StreetBayLoader) {
   // Modern entries use the same measured wall and pavement tests. Their opaque
   // shallow back panel covers the body shader's generic ground glazing. There
   // is no old physical shop to hide on these non-heritage edges.
+  yield;
   const modernLocations = new Set<string>();
   for (const feature of e.compatibleGraphics ? [] : e.data.buildings.features) {
+    if (++featureIndex % 64 === 0) yield;
     const p = feature.properties,
       height = Number(p.height);
     if (replacedBuilding(p) || p.minHeight > 0 || height < 18 || height > 180)
@@ -548,6 +557,7 @@ export function createStreetfronts(e: CityEngine, loader?: StreetBayLoader) {
   e.data.streetFrontageApproaches = [...new Map(approaches.map((approach) => [
     `${approach.x.toFixed(2)}:${approach.z.toFixed(2)}:${approach.yaw.toFixed(3)}`, approach,
   ])).values()];
+  yield;
   // Gastown's steam clock, positioned from its map location. Original clock-face art.
   const [cx, cz] = project([-123.10865, 49.28443]),
     ground = e.elevation(cx, cz) + 1.3,
