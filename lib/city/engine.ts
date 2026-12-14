@@ -1954,6 +1954,13 @@ export class CityEngine {
         toTarget: target,
       };
     else {
+      // Drain the old pan/rotation inertia before a direct jump. Otherwise
+      // OrbitControls keeps displacing the newly selected district every frame.
+      if (this.overview && this.controls.enableDamping) {
+        this.controls.enableDamping = false;
+        this.controls.update();
+        this.controls.enableDamping = true;
+      }
       this.camera.position.copy(pos);
       this.controls.target.copy(target);
       this.controls.update();

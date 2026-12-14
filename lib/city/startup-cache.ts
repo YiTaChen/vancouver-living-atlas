@@ -9,6 +9,7 @@ import { heritagePavingMaterial } from './heritage-paving-material';
 
 import type { StartupQueue } from './startup-queue';
 export interface District extends Part {
+  region?: Part;
   x: number;
   z: number;
 }

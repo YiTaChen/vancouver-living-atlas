@@ -109,7 +109,7 @@ export function prepareDistricts(folder, e, roads, envelope) {
   }
   const tallest = new Set(canopy.values());
   for (const tree of e.detailedTrees.trees) {
-    const cell = cellAt(tree.x, tree.z);
+    const cell = cellAt(Math.round(tree.x * 4) / 4, Math.round(tree.z * 4) / 4);
     if (!cell || tallest.has(tree)) trees.push(tree);
     else cell.trees.push(tree);
   }
@@ -140,9 +140,11 @@ export function prepareDistricts(folder, e, roads, envelope) {
     deferred.size,
     e.detailedTrees.trees.length - trees.length,
   );
+  const forests = new Map();
   const details = Array.from(
     cells.values(),
     ({ x, z, xyz, rgb, station, buildings, walls, trees }, i) => {
+      forests.set(x + ',' + z, trees);
       const count = rgb.length / 3;
       if (
         xyz.some((a) =>
@@ -163,10 +165,8 @@ export function prepareDistricts(folder, e, roads, envelope) {
             station,
             buildings,
             bodyVertices: walls.length,
-            trees: trees.length,
           },
           [
-            packForest(trees),
             ...xyz.map((a) => Buffer.from(new Int16Array(a).buffer)),
             Buffer.from(rgb),
             Buffer.from(walls),
@@ -175,7 +175,7 @@ export function prepareDistricts(folder, e, roads, envelope) {
       };
     },
   );
-  return { deferred, trees, extraTrees, details };
+  return { deferred, trees, extraTrees, details, forests };
 }
 export function packForest(trees) {
   const forest = new Int16Array(trees.length * 4);

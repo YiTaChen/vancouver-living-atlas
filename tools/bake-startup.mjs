@@ -6,6 +6,7 @@ import {
   digest,
 } from './startup-pack.mjs';
 import { saveLaunches } from './startup-launch.mjs';
+import { saveRegions } from './startup-regions.mjs';
 import { prepareDistricts } from './startup-districts.mjs';
 import { saveOverview } from './startup-overview.mjs';
 const folder = '.cache/city-bake';
@@ -241,6 +242,8 @@ try {
     inset,
     scenery,
   );
+  saveRegions(folder, e, gardens, scenery, readPositions);
+  lap('local map regions');
   manifest.launches = await saveLaunches(folder, e, source);
   manifest.land = saveGeometry(
     folder,
@@ -344,6 +347,7 @@ try {
     manifest.corrections,
     ...manifest.roads,
     ...manifest.details,
+    ...manifest.details.map((district) => district.region),
     ...Object.values(manifest.launches),
   ])
     fs.copyFileSync(folder + '/' + file, 'public/data/startup/' + file);
