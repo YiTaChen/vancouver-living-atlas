@@ -87,12 +87,29 @@ export function headingVector(yaw: number) {
 }
 
 /** Keep a destination readable at the edge when it is outside the local map. */
-export function destinationMapPoint(x: number, y: number, width: number, height: number) {
-  const cx = width / 2, cy = height / 2;
-  const dx = x - cx, dy = y - cy;
-  const halfWidth = Math.max(1, cx - 16), halfHeight = Math.max(1, cy - 34);
-  const fraction = Math.min(1, halfWidth / (Math.abs(dx) || 1), halfHeight / (Math.abs(dy) || 1));
-  return { x: cx + dx * fraction, y: cy + dy * fraction, angle: Math.atan2(dy, dx), clipped: fraction < 1 };
+export function destinationMapPoint(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  const cx = width / 2,
+    cy = height / 2;
+  const dx = x - cx,
+    dy = y - cy;
+  const halfWidth = Math.max(1, cx - 16),
+    halfHeight = Math.max(1, cy - 34);
+  const fraction = Math.min(
+    1,
+    halfWidth / (Math.abs(dx) || 1),
+    halfHeight / (Math.abs(dy) || 1),
+  );
+  return {
+    x: cx + dx * fraction,
+    y: cy + dy * fraction,
+    angle: Math.atan2(dy, dx),
+    clipped: fraction < 1,
+  };
 }
 
 interface MapPath {
@@ -126,6 +143,13 @@ function mapPath(polygons: number[][][], close = true): MapPath {
   return { path, xmin, xmax, zmin, zmax };
 }
 
+export interface OverviewInset {
+  regional: number[][][][];
+  land: number[][][][];
+  parks: number[][][][];
+  roads: number[][][];
+}
+
 /** A bounded 2D overlay: preproject once, cull off-screen paths, repaint at 10 Hz. */
 export class LocalMinimap {
   span = DEFAULT_MINIMAP_SPAN;
@@ -150,7 +174,23 @@ export class LocalMinimap {
     public e: CityEngine,
     public canvas: HTMLCanvasElement,
     public landmarkName: (id: string) => string,
+    public inset?: OverviewInset,
   ) {
+    if (inset) {
+      this.regional = inset.regional.map((p) => mapPath(p));
+      this.land = inset.land.map((p) => mapPath(p));
+      this.landClip = mapPath(inset.land.flat()).path;
+      this.parks = inset.parks.map((p) => mapPath(p));
+      this.roads = inset.roads.map((line) => ({
+        ...mapPath([line], false),
+        major: true,
+      }));
+      this.beaches = [];
+      this.water = [];
+      this.piers = [];
+      this.buildings = [];
+      return;
+    }
     this.regional = e.waterWorld.regional.map((p) => mapPath(p));
     this.land = e.landPolys.map((p) => mapPath(p));
     this.landClip = mapPath(e.landPolys.flat()).path;
@@ -217,11 +257,15 @@ export class LocalMinimap {
       }
     }
   }
-  draw(time: number, force = false) {
+  draw(time: number, force = false, target?: { x: number; z: number }) {
     if (time - this.lastDraw < 100 && !force) return;
     this.lastDraw = time;
     if (!this.canvas.clientWidth || !this.canvas.clientHeight) return;
-    const pose = this.e.tesla?.pose || this.e.flight?.pose || minimapPose(this.e.navigation, this.e.controls.target);
+    const pose = this.inset
+      ? minimapPose(null, target ?? this.e.controls.target)
+      : this.e.tesla?.pose ||
+        this.e.flight?.pose ||
+        minimapPose(this.e.navigation, this.e.controls.target);
     const key = [
       pose.x.toFixed(2),
       pose.z.toFixed(2),
@@ -393,7 +437,12 @@ export class LocalMinimap {
     }
     const destination = this.e.discoveryTarget;
     if (destination) {
-      const marker = destinationMapPoint(px(destination.x), py(destination.z), w, h);
+      const marker = destinationMapPoint(
+        px(destination.x),
+        py(destination.z),
+        w,
+        h,
+      );
       ctx.save();
       ctx.translate(marker.x, marker.y);
       ctx.rotate(marker.clipped ? marker.angle : Math.PI / 4);

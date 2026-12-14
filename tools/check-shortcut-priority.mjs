@@ -82,9 +82,7 @@ for (const scenario of cases.length
       { timeout: 12000 },
     );
   const focus = async (id) => {
-    await page
-      .locator('.overview-controls select')
-      .selectOption(id, { timeout: 3500 });
+    await page.locator('[data-view="' + id + '"]').click({ timeout: 3500 });
     await mark('atlas.view-rendered.' + id);
     assert.equal(
       await page.locator('main').getAttribute('data-opening-phase'),
@@ -92,7 +90,15 @@ for (const scenario of cases.length
     );
     assert.equal(await page.locator('canvas[data-trip-position]').count(), 0);
   };
+  const chooseMode = async (mode) => {
+    await tap(
+      '[data-start=' + (mode === 'helicopter' ? 'seaplane' : mode) + ']',
+    );
+    if (mode === 'helicopter') await tap('[data-aircraft=helicopter]');
+    assert.equal(await page.locator('[data-quick]').count(), 1);
+  };
   const trip = async (id) => {
+    await chooseMode(id);
     await tap('[data-quick=' + id + ']');
     await page.waitForFunction(
       (id) => {
@@ -208,7 +214,9 @@ for (const scenario of cases.length
               : '[data-city-preview]::after {content:"";display:block;position:fixed;inset:0;background:#234;z-index:9999;pointer-events:auto}',
         })
       : null;
-    await page.waitForSelector('.overview-controls', { timeout: 22000 });
+    await page.waitForSelector('[data-city-preview] .mode-switch', {
+      timeout: 22000,
+    });
     if (cover) {
       await page.waitForFunction(() =>
         performance
@@ -243,7 +251,9 @@ for (const scenario of cases.length
           throw Error('first speculative request not observed');
         }),
       ]);
+      await chooseMode('helicopter');
       await tap('[data-quick=helicopter]');
+      await chooseMode('boat');
       await tap('[data-quick=boat]');
       await mark('atlas.playable.boat');
       await mark('atlas.detail-rendered.boat');
@@ -254,7 +264,7 @@ for (const scenario of cases.length
       await waitWarm();
       assert(!(await marks()).some(([n]) => n === 'atlas.playable.helicopter'));
       assert.equal(
-        await page.locator('.overview-controls select').inputValue(),
+        await page.locator('.view-button.selected').getAttribute('data-view'),
         'science',
       );
     } else if (scenario === 'tools') {
@@ -291,13 +301,10 @@ for (const scenario of cases.length
       fly.resolve();
       await page.waitForTimeout(500);
       assert.equal(
-        await page.locator('.overview-controls select').inputValue(),
+        await page.locator('.view-button.selected').getAttribute('data-view'),
         'waterfront',
       );
-      assert.equal(
-        await page.locator('[data-early-tool][aria-pressed=true]').count(),
-        0,
-      );
+      assert.equal(await page.locator('[data-early-tool].active').count(), 0);
     } else if (scenario === 'tesla') {
       await tap('[data-early-tool=tesla]');
       await mark('atlas.module-ready.tesla');
@@ -336,23 +343,17 @@ for (const scenario of cases.length
       ) {
         await mark('atlas.travel-warm');
         await save('overview');
-        const buttons = page.locator('[data-quick]');
-        const positions = () =>
-          buttons.evaluateAll((b) =>
-            b.map((el) => [
-              el.getBoundingClientRect().x,
-              el.getBoundingClientRect().y,
-            ]),
-          );
-        const positionsBefore = await positions();
+        assert.equal(await page.locator('[data-quick]').count(), 0);
+        const modeBar = await page.locator('.mode-switch').boundingBox();
         for (const id of ['walk', 'drive', 'boat', 'seaplane', 'helicopter']) {
           await trip(id);
           await mark('atlas.detail-rendered.' + id);
           assert.deepEqual(
-            await positions(),
-            positionsBefore,
-            'target moved during click',
+            await page.locator('.mode-switch').boundingBox(),
+            modeBar,
+            'Mode selector moved',
           );
+          assert.equal(await page.locator('[data-quick]').count(), 0);
         }
         assert.deepEqual(
           record.requests,

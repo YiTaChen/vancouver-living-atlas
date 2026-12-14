@@ -1,0 +1,205 @@
+/* Alternate controls only. No page visibility or layout overrides. */
+.overview-controls {
+  position: absolute;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  gap: 8px 15px;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  width: min(710px, 95vw);
+  max-width: 94%;
+  transform: translateX(-50%);
+  border-radius: 14px;
+  padding: 12px 16px;
+  font-size: 13px;
+  color: #e1eee9;
+}
+.overview-controls select {
+  font: inherit;
+  color: inherit;
+  background: #183439;
+  border: 1px solid #66948b;
+  border-radius: 8px;
+  padding: 9px;
+  max-width: 42vw;
+}
+.overview-controls progress {
+  grid-column: 1/-1;
+  width: 100%;
+  height: 4px;
+  accent-color: #b8efa0;
+}
+.opening-trips {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.opening-trips button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  color: #f4f6f0;
+  border-radius: 8px 8px 3px 3px;
+  background: #ffffff0c;
+  border: 1px solid #ffffff1c;
+  font: inherit;
+  min-width: 0;
+  min-height: 36px;
+  line-height: 1.15;
+  padding: 5px 6px;
+}
+.opening-trips button:hover {
+  background: #ffffff20;
+}
+.opening-trips button[aria-pressed='true'] {
+  background: #bfeb9e;
+  color: #12272a;
+}
+.overview-controls output {
+  max-width: 365px;
+}
+.compact-choice {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.opening-trips button,
+.compact-choice button {
+  touch-action: none;
+  user-select: none;
+}
+.compact-choice button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #c1e3d452;
+  color: inherit;
+  background: #173b3d;
+  border-radius: 8px;
+  font: inherit;
+  min-width: 50px;
+  min-height: 38px;
+  padding: 5px 14px;
+}
+.compact-choice button:is(:hover, :active) {
+  background: #c3eeac;
+  color: #132526;
+}
+.opening-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.opening-tools button {
+  display: flex;
+  gap: 5px;
+  color: inherit;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 38px;
+  border-radius: 8px;
+  background: #ffffff0c;
+  border: 1px solid #ffffff1c;
+  font: inherit;
+  padding: 7px;
+}
+.opening-tools button:hover {
+  background: #ffffff22;
+}
+.opening-tools button[aria-pressed='true'] {
+  background: #bfeb9e;
+  color: #12272a;
+}
+.opening-tools select {
+  width: 145px;
+  min-width: 0;
+}
+.opening-mode {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: 3px;
+  min-width: 0;
+}
+.opening-mode button[data-quick] {
+  color: #c0ebae;
+  font-size: 12px;
+  gap: 3px;
+  border-radius: 3px 3px 8px 8px;
+  background: #a0dc9c10;
+  border-color: #a0dc9c29;
+}
+.opening-mode button[data-quick]:hover {
+  background: #b0e89929;
+}
+.opening-mode button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.opening-mode button svg {
+  flex-shrink: 0;
+}
+@media (max-width: 780px), (max-height: 520px) {
+  .overview-controls {
+    font-size: 11px;
+    padding: 8px 10px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    max-height: 58dvh;
+    overflow: auto;
+    grid-template-columns: minmax(0, 1fr);
+    width: min(565px, 96vw);
+    gap: 5px;
+  }
+  .opening-tools select {
+    flex: 1 1 80px;
+    max-width: none;
+  }
+  .overview-controls output {
+    max-width: none;
+    line-height: 1.35;
+    min-height: 2.7em;
+    display: flex;
+    align-items: center;
+  }
+  .opening-trips {
+    gap: 4px;
+  }
+  .opening-mode button {
+    padding: 4px 2px;
+    gap: 3px;
+    flex-direction: column;
+    font-size: 10px;
+  }
+  .opening-mode button[data-quick] {
+    font-size: 10px;
+    height: 100%;
+  }
+  .opening-mode button[data-quick] svg {
+    display: none;
+  }
+  .opening-tools button {
+    padding: 5px;
+    gap: 3px;
+  }
+}
+/* Keep the five hit targets stationary when a trip starts. */
+.overview-controls .compact-choice {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+}
+@media (max-width: 780px), (max-height: 520px) {
+  .overview-controls:has(.compact-choice) {
+    overflow: visible;
+  }
+}

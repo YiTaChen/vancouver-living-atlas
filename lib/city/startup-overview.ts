@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { sampleAtmosphere } from './atmosphere';
+import type { OverviewInset } from './minimap';
 import type { CityEngine } from './engine';
 import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
@@ -30,6 +32,17 @@ export class StartupOverview {
   private scene = new T.Scene();
   private frame = 0;
   private changed = true;
+  private lastHud = -Infinity;
+  private sampledAt = performance.now();
+  private renderedFrames = 0;
+  private night = 0;
+  private baseBuildings: number;
+  private baseTrees: number;
+  private extraTreeLimit: number;
+  private updateForest: (extra?: Int16Array) => void;
+  readonly inset?: OverviewInset;
+  private syncLayers: () => void;
+  private tint: (night: number, overcast: boolean) => void;
   private inputAt = -Infinity;
   private resumeAt = 0;
   private before = new T.Vector3();
@@ -101,6 +114,12 @@ export class StartupOverview {
     private queue: StartupQueue,
   ) {
     const { meta, buffer } = packet;
+    this.inset = meta.inset;
+    // Use the source counts of this particular bake, never the final scene's
+    // in-progress construction counters.
+    this.baseBuildings = meta.buildings ?? 0;
+    this.baseTrees = meta.trees;
+    this.extraTreeLimit = meta.extraTrees ?? 0;
     const scene = this.scene;
     scene.background = new T.Color(0xc4deea);
     scene.fog = new T.FogExp2(0xc4deea, 0.000035);
@@ -225,47 +244,102 @@ export class StartupOverview {
     light(ribbons.material, false);
     ribbons.scale.setScalar(0.25);
     scene.add(ribbons);
-    const trees = new Int16Array(buffer, offset + meta.streets * 2);
+    const trees = new Int16Array(
+      buffer,
+      offset + meta.streets * 2,
+      meta.trees * 4,
+    );
     const canopy = new T.InstancedMesh(
       new T.IcosahedronGeometry(1, 0),
       new T.MeshBasicMaterial({ toneMapped: false }),
-      meta.trees,
+      meta.trees + this.extraTreeLimit,
     );
     const trunks = new T.InstancedMesh(
       new T.CylinderGeometry(0.11, 0.19, 1, 5),
       new T.MeshBasicMaterial({ color: 0x685240 }),
-      meta.trees,
+      meta.trees + this.extraTreeLimit,
     );
     const mat = new T.Matrix4();
-    for (let i = 0; i < meta.trees; i++) {
-      const j = i * 4,
-        h = Math.abs(trees[j + 3]) / 4;
-      const needle = trees[j + 3] < 0;
-      const stem = Math.min(h * 0.7, Math.max(3.5, h * 0.4)),
-        crown = (h - stem) / 2;
-      mat.makeScale(1, stem + crown, 1);
-      mat.setPosition(
-        trees[j] / 4,
-        trees[j + 1] / 4 + (stem + crown) / 2,
-        trees[j + 2] / 4,
-      );
-      trunks.setMatrixAt(i, mat);
-      const width = h * (needle ? 0.23 : 0.34);
-      mat.makeScale(width, crown, width);
-      mat.setPosition(
-        trees[j] / 4,
-        trees[j + 1] / 4 + stem + crown,
-        trees[j + 2] / 4,
-      );
-      canopy.setMatrixAt(i, mat);
-      canopy.setColorAt(
-        i,
-        col
-          .setHex(needle ? 0x315c45 : 0x63844f)
-          .multiplyScalar(0.8 + 0.12 * (i % 5)),
-      );
-    }
+    const placeTrees = (trees: Int16Array, start: number) => {
+      for (let j = 0; j < trees.length; j += 4) {
+        const i = start + j / 4,
+          h = Math.abs(trees[j + 3]) / 4;
+        const needle = trees[j + 3] < 0;
+        const stem = Math.min(h * 0.7, Math.max(3.5, h * 0.4)),
+          crown = (h - stem) / 2;
+        mat.makeScale(1, stem + crown, 1);
+        mat.setPosition(
+          trees[j] / 4,
+          trees[j + 1] / 4 + (stem + crown) / 2,
+          trees[j + 2] / 4,
+        );
+        trunks.setMatrixAt(i, mat);
+        const width = h * (needle ? 0.23 : 0.34);
+        mat.makeScale(width, crown, width);
+        mat.setPosition(
+          trees[j] / 4,
+          trees[j + 1] / 4 + stem + crown,
+          trees[j + 2] / 4,
+        );
+        canopy.setMatrixAt(i, mat);
+        canopy.setColorAt(
+          i,
+          col
+            .setHex(needle ? 0x315c45 : 0x63844f)
+            .multiplyScalar(0.8 + 0.12 * (i % 5)),
+        );
+      }
+    };
+    placeTrees(trees, 0);
+    // Only the selected cell occupies the tail of these buffers. Reusing
+    // the same two draw calls avoids allocating a mesh for every district.
+    this.updateForest = (extra) => {
+      const n = extra ? extra.length / 4 : 0;
+      canopy.count = trunks.count = this.baseTrees + n;
+      if (!n || !extra) return;
+      placeTrees(extra, this.baseTrees);
+      for (const attr of [
+        canopy.instanceMatrix,
+        trunks.instanceMatrix,
+        canopy.instanceColor!,
+      ]) {
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(this.baseTrees * attr.itemSize, n * attr.itemSize);
+        attr.needsUpdate = true;
+      }
+    };
+    this.updateForest();
+    canopy.frustumCulled = trunks.frustumCulled = false;
     scene.add(canopy, trunks);
+    this.syncLayers = () => {
+      buildings.visible = landmarks.visible = city.settings.buildings;
+      canopy.visible = trunks.visible = city.settings.trees;
+      const detail = this.visual?.geometry;
+      if (detail)
+        detail.setDrawRange(
+          0,
+          city.settings.buildings ? Infinity : detail.userData.pavement,
+        );
+    };
+    this.tint = (night, overcast) => {
+      const light = (overcast ? 0.74 : 1) * (1 - 0.86 * night);
+      surface.color.setRGB(light, light, light + 0.1 * night);
+      for (const material of [
+        sea.material,
+        ribbons.material,
+        canopy.material,
+        trunks.material,
+      ]) {
+        const original = (material.userData.day ??= material.color.clone());
+        material.color.copy(original).multiplyScalar(light);
+      }
+      const haze = scene.background as T.Color;
+      haze
+        .setHex(overcast ? 0x95a5b3 : 0xc4deea)
+        .multiplyScalar(1 - 0.97 * night);
+      scene.fog?.color.copy(haze);
+    };
+    this.syncLayers();
     const controls = city.controls;
     this.priorMin = controls.minDistance;
     this.priorPolar = controls.maxPolarAngle;
@@ -292,6 +366,19 @@ export class StartupOverview {
     this.draw();
     this.resumeAt = performance.now() + 1100;
   }
+  settingsChanged(night: number) {
+    this.syncLayers();
+    this.night = night;
+    this.tint(night, this.city.atmosphere === 'overcast');
+    this.changed = true;
+  }
+  screenshot() {
+    this.city.renderer.render(
+      this.scene,
+      this.travel.camera ?? this.city.camera,
+    );
+    return this.city.renderer.domElement.toDataURL('image/png');
+  }
   private draw = () => {
     const { renderer, camera, controls, container } = this.city;
     if (this.city.disposed || this.city.contextLost) return;
@@ -299,6 +386,54 @@ export class StartupOverview {
     if (document.hidden || this.city.pageSuspended) return;
     if (!this.travel.active) controls.update();
     this.travel.update();
+    const time = performance.now();
+    this.city.minimap?.draw(time, false, this.travel.minimapTarget);
+    if (time - this.lastHud >= 125) {
+      this.lastHud = time;
+      const clock = this.city.clock;
+      const before = Math.floor(clock.hour * 60);
+      clock.tick(time);
+      const minuteChanged = before !== Math.floor(clock.hour * 60);
+      // Advance the same clock without updating the full sky or shadows in
+      // the background. The overview only needs a redraw around twilight.
+      if (minuteChanged) {
+        const next = sampleAtmosphere(clock.hour).night;
+        if (next !== this.night) this.settingsChanged(next);
+      }
+      const distance = Math.round(camera.position.distanceTo(controls.target));
+      const heading = controls.getAzimuthalAngle();
+      const stats = this.city.stats;
+      const interval = time - this.sampledAt;
+      const sample = interval >= 750;
+      if (sample) {
+        // Static maps draw on demand. A single invalidation isn't a frame rate.
+        stats.fps =
+          this.renderedFrames > 1
+            ? Math.round((this.renderedFrames * 1000) / interval)
+            : 0;
+        this.sampledAt = time;
+        this.renderedFrames = 0;
+      }
+      if (
+        sample ||
+        distance !== stats.distance ||
+        heading !== stats.heading ||
+        !stats.clock ||
+        minuteChanged
+      ) {
+        stats.distance = distance;
+        stats.heading = heading;
+        stats.clock = this.city.clock.snapshot();
+        const detail = this.visual?.geometry.userData;
+        // Background construction owns city.stats. Publish only the visible
+        // layers here and leave the final scene counters intact for handoff.
+        this.city.onStats({
+          ...stats,
+          buildings: this.baseBuildings + (detail?.buildings ?? 0),
+          trees: this.baseTrees + (detail?.trees?.length ?? 0) / 4,
+        });
+      }
+    }
     if (
       !this.changed &&
       this.lastWidth === container.clientWidth &&
@@ -311,7 +446,9 @@ export class StartupOverview {
     const update = renderer.shadowMap.needsUpdate;
     try {
       renderer.render(this.scene, this.travel.camera ?? camera);
+      this.renderedFrames++;
       this.travel.submitted();
+      this.city.updateLabels();
       if (this.viewFrame) {
         performance.mark('atlas.view-rendered.' + this.viewFrame);
         this.viewFrame = undefined;
@@ -432,6 +569,8 @@ export class StartupOverview {
     this.tile = selected;
     if (this.visual) this.scene.remove(this.visual);
     this.visual = undefined;
+    this.updateForest();
+    this.lastHud = -Infinity;
     this.travel.surface();
     this.drawn = undefined;
     this.centre.setScalar(1e6);
@@ -448,16 +587,32 @@ export class StartupOverview {
         if (!geometry) {
           const { meta, buffer } = await this.shortcuts.read(part, signal);
           signal.throwIfAborted();
-          const { count, x, z } = meta;
+          const {
+            count,
+            x,
+            z,
+            trees = 0,
+            buildings = 0,
+            bodyVertices = 0,
+            station = 0,
+          } = meta;
+          const treeBytes = trees * 8;
+          const pavement = count - station * 3 - bodyVertices;
           if (
             x !== part.x ||
             z !== part.z ||
             !Number.isInteger(count) ||
             count % 3 ||
-            buffer.byteLength !== count * 9
+            ![trees, buildings, bodyVertices, station].every(
+              (v) => Number.isSafeInteger(v) && v >= 0,
+            ) ||
+            trees > this.extraTreeLimit ||
+            bodyVertices % 3 ||
+            pavement < 0 ||
+            buffer.byteLength !== treeBytes + count * 9 + bodyVertices
           )
             throw Error('Invalid district');
-          const q = new Int16Array(buffer, 0, count * 3),
+          const q = new Int16Array(buffer, treeBytes, count * 3),
             p = new Float32Array(count * 3);
           for (let i = 0; i < count; i++) {
             p[3 * i] = x + q[i] / 32;
@@ -465,15 +620,23 @@ export class StartupOverview {
             p[3 * i + 2] = z + q[2 * count + i] / 32;
           }
           geometry = new T.BufferGeometry();
-          geometry.userData.pavement = count - (meta.station || 0) * 3;
-          geometry.setAttribute('position', new T.BufferAttribute(p, 3));
-          geometry.setAttribute(
-            'wall',
-            new T.BufferAttribute(new Uint8Array(count), 1),
+          geometry.userData.pavement = pavement;
+          geometry.userData.buildings = buildings;
+          geometry.userData.trees = new Int16Array(buffer, 0, trees * 4);
+          const walls = new Uint8Array(count);
+          walls.set(
+            new Uint8Array(buffer, treeBytes + count * 9, bodyVertices),
+            count - bodyVertices,
           );
+          geometry.setAttribute('position', new T.BufferAttribute(p, 3));
+          geometry.setAttribute('wall', new T.BufferAttribute(walls, 1));
           geometry.setAttribute(
             'color',
-            new T.BufferAttribute(new Uint8Array(buffer, count * 6), 3, true),
+            new T.BufferAttribute(
+              new Uint8Array(buffer, treeBytes + count * 6, count * 3),
+              3,
+              true,
+            ),
           );
         }
         this.recent.delete(part.file);
@@ -485,8 +648,11 @@ export class StartupOverview {
         }
         this.visual = new T.Mesh(geometry, this.surface);
         this.visual.frustumCulled = false;
-        // The station shell is rendered last. Exclude its roof and walls
-        // from the temporary street height index and placement raycasts.
+        this.updateForest(geometry.userData.trees);
+        this.syncLayers();
+        this.lastHud = -Infinity;
+        // Only pavement may participate in placement or street heights.
+        // Both the station and the optional building shells follow it.
         const road = new T.BufferGeometry();
         road.setAttribute('position', geometry.attributes.position);
         road.setDrawRange(0, geometry.userData.pavement);

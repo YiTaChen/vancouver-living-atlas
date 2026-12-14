@@ -1,9 +1,18 @@
+import { packForest } from './startup-districts.mjs';
 // A camera-independent low-detail mesh. Quantization is ONLY for this layer.
 // The playable surfaces are stored separately, in the original Float32 format.
 import { packPositions } from './startup-vertices.mjs';
 import * as T from 'three';
 import { writePack } from './startup-pack.mjs';
-export function saveOverview(folder, e, context, roads, readPositions) {
+export function saveOverview(
+  folder,
+  e,
+  context,
+  roads,
+  readPositions,
+  inset,
+  { deferred, trees, extraTrees },
+) {
   const arrays = [],
     layers = [];
   const color = new T.Color(),
@@ -73,6 +82,12 @@ export function saveOverview(folder, e, context, roads, readPositions) {
         b = a.clone(),
         d = a.clone();
       for (let i = 0; i < (g.index?.count ?? p.count); i += 3) {
+        // Body geometry is non-indexed. Skip whole vertex spans, never
+        // individual faces, so the skyline has no partially drawn buildings.
+        if (m === e.data.rocketBuildingMesh && deferred.has(i)) {
+          i += deferred.get(i) - 3;
+          continue;
+        }
         if (minArea) {
           a.fromBufferAttribute(p, ix(i));
           b.fromBufferAttribute(p, ix(i + 1));
@@ -154,29 +169,26 @@ export function saveOverview(folder, e, context, roads, readPositions) {
     }
     streets.length = 0;
   }
-  const trees = e.detailedTrees.trees;
-  const forest = new Int16Array(trees.length * 4);
-  trees.forEach((t, i) =>
-    forest.set(
-      [
-        Math.round(t.x * 4),
-        Math.round(t.y * 4),
-        Math.round(t.z * 4),
-        Math.round(t.h * 4) * (t.conifer ? -1 : 1),
-      ],
-      4 * i,
-    ),
-  );
   arrays.push(
     Buffer.alloc(layers.reduce((n, l) => n + l.count, 0) % 2),
     Buffer.from(new Int16Array(ribbon).buffer),
-    Buffer.from(forest.buffer),
+    packForest(trees),
     Buffer.from(shade.buffer),
   );
   return writePack(
     folder,
     'overview',
-    { layers, streets: ribbon.length, trees: trees.length, size, span, sunXZ },
+    {
+      inset,
+      buildings: e.stats.buildings - deferred.size,
+      extraTrees,
+      layers,
+      streets: ribbon.length,
+      trees: trees.length,
+      size,
+      span,
+      sunXZ,
+    },
     arrays,
   );
 }

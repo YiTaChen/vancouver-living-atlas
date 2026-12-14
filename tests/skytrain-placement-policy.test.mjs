@@ -151,6 +151,7 @@ const modeBindingCode = ts.transpileModule(
   export function renderedModeBindings(m, actions, state) {
     const {dragFigure,dragAircraft,beginFlight,switchMode,chooseRocket,beginRocket,engine,setRocketChoosing} = actions;
     const {skyTrainActive,ready,teslaPreparing} = state;
+    const interactive = ready || !!state.overview;
     return {
       onPointerDownCapture: ${modeExpression('label', 'onPointerDownCapture')},
       onClickCapture: ${modeExpression('label', 'onClickCapture')},

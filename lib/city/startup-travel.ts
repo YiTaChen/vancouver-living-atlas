@@ -99,6 +99,10 @@ export class StartupTravel {
   get camera() {
     return this.active ? this.local?.camera : undefined;
   }
+  get minimapTarget() {
+    if (!this.active || !this.local) return;
+    return this.local.flight?.state ?? this.local.navigation?.position;
+  }
   get interacting() {
     const nav = this.local?.navigation,
       flight = this.local?.flight;

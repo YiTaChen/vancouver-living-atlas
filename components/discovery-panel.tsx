@@ -31,6 +31,7 @@ import {
   discoveryCopy,
   discoveryRoute,
   discoveryRouteLength,
+  discoveryLegStart,
   type DiscoveryRoute,
 } from '@/lib/city/discovery-routes';
 import {
@@ -174,6 +175,12 @@ export interface DiscoveryTarget {
   label: string;
 }
 interface Props {
+  onRequest(
+    id: string,
+    label: string,
+    run: () => void,
+    point?: readonly [number, number],
+  ): void;
   city: CityEngine | null;
   locale: Locale;
   visible: boolean;
@@ -240,6 +247,7 @@ function DiscoveryMoveButton({
 }
 
 export function DiscoveryPanel({
+  onRequest,
   city,
   locale,
   visible,
@@ -353,6 +361,7 @@ export function DiscoveryPanel({
     const nextSave = startDiscovery(saveRef.current, selected);
     const next = nextSave.routes[selected.id].next;
     if (!onBegin(selected, next)) {
+      setOpen(true);
       setFailure(true);
       return;
     }
@@ -697,7 +706,9 @@ export function DiscoveryPanel({
                   onClick={() => {
                     pause();
                     setOpen(false);
-                    setLabRequest((value) => value + 1);
+                    onRequest('science', labText.title, () =>
+                      setLabRequest((value) => value + 1),
+                    );
                   }}
                 >
                   {labText.open}
@@ -735,7 +746,17 @@ export function DiscoveryPanel({
                     </small>
                     <button
                       className="discovery-primary"
-                      onClick={() => begin(item)}
+                      onClick={() => {
+                        const next = startDiscovery(saveRef.current, item)
+                          .routes[item.id].next;
+                        setOpen(false);
+                        onRequest(
+                          item.id,
+                          discoveryCopy(item.title, locale),
+                          () => begin(item),
+                          discoveryLegStart(item, next),
+                        );
+                      }}
                     >
                       {stored.next === item.stops.length
                         ? text.replay

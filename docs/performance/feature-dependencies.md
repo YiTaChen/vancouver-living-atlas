@@ -11,6 +11,15 @@ node tools/feature-dependencies.mjs
 node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.modules.find(m=>m.file==='lib/city/placement.ts').consumers)"
 ```
 
+## 首個全景沿用標準介面
+
+桌機的頁首、景點清單、模式列、城市筆記、視角工具、小地圖和底欄共用 `app/page.tsx` 的正式元件。從首張可操作地圖到完整場景都保留這些 DOM 節點。手機沿用觸控配置。桌機和手機共用一列模式選擇，選好模式後只在放置提示中顯示該模式的建議出發地。獨立保留的 `components/compact-overview.tsx` 與對應 CSS 不在預設入口匯入。
+
+- `overview` 期間可使用鏡頭、語言、圖層、時間和小地圖。小地圖從首景包讀取簡化輪廓，主場景準備好後在原畫布切換完整地圖。
+- 需要正式控制器的入口由 `requestVisit` 先對準地點，啟動鄰近街區。進室內、尋找列車、港口載具、步行任務與光學實驗在正式控制器接手後執行。地點、模式、捷徑及取消動作會取代待執行項目。不得在載入時隱藏整套介面。
+- `prepareDistricts` 將較小建築與樹群細節放入各自的 600 公尺分區。全景只帶必要外殼與樹冠，底欄顯示當前全景與已掛載分區的數量。分區中的站體和建築頂點排在路面之後，必須排除在落點與高度查詢之外。全景期間地圖靜止時採按需繪製，尚無連續幀樣本時 FPS 顯示破折號。
+- 用 `tools/check-opening-interface.mjs` 延後公園資料回應，在這段期間實際操作桌機與手機控制項，檢查切換後的目的地及同一組 DOM 節點。驗收首屏時要在 `data-city-preview` 仍存在時截圖。
+
 ## 全景與地理分區如何交接
 
 1. HTML 預取帶雜湊的全景。相機、OrbitControls 與 WebGL 先接到同一塊 canvas，首幀不依賴 17 份來源、路網或站體。先呼叫一次 draw，再由 React 移除開場遮罩。優先驗收第一個受信任的輸入有改變實際 WebGL 矩陣。
@@ -41,16 +50,16 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 
 | 自動順序 | 捷徑 | 分區中心 x, z（公尺） | 此版分區 | 壓縮位元組 |
 |---|---|---|---|---:|
-| 1 | Gastown 步行與 Harbour Road 直升機 | 1200, 0 | detail-14 | 281,984 |
-| 2 | Robson 開車 | 600, 0 | detail-10 | 290,038 |
-| 3 | Coal Harbour 搭船 | 0, −1200 | detail-47 | 64,760 |
-| 4 | Coal Harbour 水上飛機 | 600, −600 | detail-21 | 42,631 |
+| 1 | Gastown 步行與 Harbour Road 直升機 | 1200, 0 | detail-14 | 283,447 |
+| 2 | Robson 開車 | 600, 0 | detail-10 | 292,523 |
+| 3 | Coal Harbour 搭船 | 0, −1200 | detail-47 | 67,476 |
+| 4 | Coal Harbour 水上飛機 | 600, −600 | detail-21 | 45,156 |
 
-本版合計 679,413 位元組，不含 HTTP 標頭。使用者手動搶先或中途放棄可能改變總傳輸量。分區中心僅供預判。步行及直升機共區，兩個港區出發點分屬不同區。Waterfront 也可重用 detail-14，站內模型另有獨立請求。更改出生點、橋面合法性、地圖座標系或分區格線時，請對照實際落點修改 `startup-shortcuts.ts` 的 centres，並重跑五個捷徑。執行時依 manifest 座標找檔案，避免綁定會變動的內容雜湊。
+本版合計 688,602 位元組，不含 HTTP 標頭。使用者手動搶先或中途放棄可能改變總傳輸量。分區中心僅供預判。步行及直升機共區，兩個港區出發點分屬不同區。Waterfront 也可重用 detail-14，站內模型另有獨立請求。更改出生點、橋面合法性、地圖座標系或分區格線時，請對照實際落點修改 `startup-shortcuts.ts` 的 centres，並重跑五個捷徑。執行時依 manifest 座標找檔案，避免綁定會變動的內容雜湊。
 
 ### 從第一次按下到完整世界
 
-自選落點入口為 `app/page.tsx` 的 `chooseOpening`，下排地名則由 `shortcut` 直接呼叫 `CityEngine.suggestedTrip`。程式透過 `CityEngine.prioritizeTrip` 到 `StartupOverview.trip` 及 `StartupTravel.select`。按鈕使用 pointerdown，以涵蓋尚未放手的拖曳，鍵盤啟動則使用 click。圖示下的 Gastown、Robson 等地名只提供捷徑，按下圖示不會自行出發。首次按下不需要知道最後目的地。
+自選落點入口為 `app/page.tsx` 的 `chooseOpening`，對應模式的建議地名則由 `shortcut` 直接呼叫 `CityEngine.suggestedTrip`。程式透過 `CityEngine.prioritizeTrip` 到 `StartupOverview.trip` 及 `StartupTravel.select`。按鈕使用 pointerdown，以涵蓋尚未放手的拖曳，鍵盤啟動則使用 click。圖示下的 Gastown、Robson 等地名只提供捷徑，按下圖示不會自行出發。首次按下不需要知道最後目的地。
 
 | 行為 | 需要的資料與工作 | 可以稍後完成 |
 |---|---|---|
@@ -84,6 +93,7 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 ```sh
 mkdir -p .cache/stream
 node --test tests/startup-stream.test.mjs
+node tools/check-opening-interface.mjs http://127.0.0.1:34802/ .cache/stream/interface
 node tools/check-overview-motion.mjs http://127.0.0.1:34802/ .cache/stream/motion.json
 node tools/check-overview-pauses.mjs http://127.0.0.1:34802/ .cache/stream/pauses.json
 node tools/check-overview-priority.mjs http://127.0.0.1:34802/ .cache/stream/priority

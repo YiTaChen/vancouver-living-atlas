@@ -654,6 +654,8 @@ export class CityEngine {
             );
             performance.mark('atlas.overview-submitted');
             this.startupQA?.mark('overview.submitted');
+            // Retain the user's audio gesture. World sampling starts later.
+            this.soundscape = new CitySoundscape();
             this.onOverview();
           })
           .catch(() => {
@@ -1040,7 +1042,7 @@ export class CityEngine {
           if (!this.disposed) installOpenWorldTransitQA(this);
         },
       );
-    this.soundscape = new CitySoundscape();
+    this.soundscape ??= new CitySoundscape();
     this.soundscapeWorld = new CitySoundscapeWorld(this);
     this.soundscape.setPageActive(
       !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
@@ -1875,6 +1877,9 @@ export class CityEngine {
   prioritizeTrip(mode: Departure | null, drag?: PointerEvent) {
     this.overview?.trip(mode, drag);
   }
+  get previewing() {
+    return !!this.overview;
+  }
   overviewInteractive() {
     this.overview?.interactive();
   }
@@ -1893,6 +1898,14 @@ export class CityEngine {
   openingControl(key: string, down: boolean) {
     this.overview?.travel.control(key, down);
   }
+  previewActivity(id: string, [x, z]: readonly [number, number]) {
+    if (!this.overview) return;
+    this.fly(
+      { ...VIEWS[0], coord: unproject(x, z), distance: 550, elevation: 0.82 },
+      false,
+    );
+    this.overview.view(id);
+  }
   flyTo(id: string, animate = true) {
     this.overview?.travel.cancel();
     this.rocket?.returnToCity();
@@ -1904,7 +1917,7 @@ export class CityEngine {
     this.placement?.cancel();
     const v = VIEWS.find((p) => p.id === id) || VIEWS[0];
     if (v.id === 'central-library') void this.libraryVisit?.prepare();
-    this.fly(v, animate);
+    this.fly(v, animate && !this.overview);
     this.overview?.view(v.id);
   }
   fly(v: Viewpoint, animate = true) {
@@ -2299,6 +2312,7 @@ export class CityEngine {
       { angle: a, night } = lighting;
     this.pilotBaseLighting = lighting;
     this.uniforms.night.value = night;
+    this.overview?.settingsChanged(night);
     this.traffic?.streetLighting.update(hour, night);
     for (const n of this.data.nightMaterials || [])
       n.material.emissiveIntensity = night * n.intensity;
@@ -2641,7 +2655,12 @@ export class CityEngine {
       (v) => v.id !== 'overview' && v.id !== 'downtown',
     )) {
       const [x, z] = project(v.coord),
-        el = document.createElement('button');
+        existing = this.labelElements.find((label) => label.id === v.id);
+      if (existing) {
+        existing.position.y = this.elevation(x, z) + heights[v.id];
+        continue;
+      }
+      const el = document.createElement('button');
       el.className = 'map-label';
       const name = viewText(this.locale, v.id, 'name');
       el.textContent = name;
@@ -2701,9 +2720,14 @@ export class CityEngine {
     this.minimap?.draw(performance.now(), true);
   }
   drawMinimap(canvas: HTMLCanvasElement) {
-    if (this.minimap?.canvas !== canvas)
-      this.minimap = new LocalMinimap(this, canvas, (id) =>
-        viewText(this.locale, id, 'name'),
+    const inset = this.overview?.inset;
+    if (this.overview && !inset) return;
+    if (this.minimap?.canvas !== canvas || this.minimap.inset !== inset)
+      this.minimap = new LocalMinimap(
+        this,
+        canvas,
+        (id) => viewText(this.locale, id, 'name'),
+        inset,
       );
     this.minimap.draw(performance.now(), true);
   }
@@ -2715,7 +2739,7 @@ export class CityEngine {
   navigateMinimap(event: MouseEvent) {
     if (this.skyTrainTravel?.active) return;
     const map = this.minimap;
-    if (!map || this.navigation?.mode !== 'orbit') return;
+    if (!map || (!this.overview && this.navigation?.mode !== 'orbit')) return;
     const canvas = map.canvas,
       rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -2724,15 +2748,20 @@ export class CityEngine {
       (((event.clientY - rect.top) / rect.height) * canvas.height) / 2,
       map.transform,
     );
-    this.fly({
-      ...VIEWS[0],
-      coord: unproject(point.x, point.z),
-      distance: 1300,
-      elevation: 0.8,
-    });
+    this.fly(
+      {
+        ...VIEWS[0],
+        coord: unproject(point.x, point.z),
+        distance: 1300,
+        elevation: 0.8,
+      },
+      !this.overview,
+    );
+    this.overview?.view('camera');
   }
 
   screenshot() {
+    if (this.overview) return this.overview.screenshot();
     this.renderScene();
     return this.renderer.domElement.toDataURL('image/png');
   }
