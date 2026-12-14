@@ -462,3 +462,89 @@ test('direct rendering warms canvas shaders and uploads into RGBA8, without an H
   );
   warmer.dispose();
 });
+
+const { stageStartup } = await import(cityModule('stage-startup'));
+
+test('city staging uploads shared visible geometry once, then warms each clipped material without touching city ownership', async () => {
+  const { renderer, scene, camera } = setup();
+  const geometry = new THREE.SphereGeometry(3, 64, 32);
+  const clipped = new THREE.MeshStandardMaterial({
+    clippingPlanes: [new THREE.Plane()],
+  });
+  const second = clipped.clone();
+  const add = (geo, material = clipped) => {
+    const mesh = new THREE.Mesh(geo, material);
+    scene.add(mesh);
+    return mesh;
+  };
+  const visible = add(geometry);
+  add(geometry);
+  add(geometry, second);
+  add(geometry.clone()).visible = false;
+  add(geometry.clone()).layers.set(4);
+  add(geometry.clone()).position.y = 100000;
+  const disposed = [];
+  for (const resource of [geometry, clipped, second])
+    resource.addEventListener('dispose', () => disposed.push(resource));
+  const before = snapshot(renderer);
+  let checkpoints = 0;
+  await stageStartup(renderer, scene, camera, async () => {
+    checkpoints++;
+    assert.deepEqual(snapshot(renderer), before);
+    return true;
+  });
+  assert.equal(checkpoints, 4);
+  assert.equal(renderer.calls.length, 3);
+  assert.equal(renderer.calls[0].objects[0].material.visible, false);
+  assert.deepEqual(
+    renderer.calls.slice(1).map((c) => c.objects[0].material),
+    [clipped, second],
+  );
+  for (const call of renderer.calls) {
+    assert.equal(call.objects.length, 1);
+    assert.equal(call.objects[0].geometry, geometry);
+    assert.notEqual(call.objects[0], visible);
+    assert.equal(call.target.width, 1);
+    assert.equal(call.shadow.needsUpdate, false);
+    assert.equal(call.shadow.autoUpdate, false);
+  }
+  assert.equal(visible.parent, scene);
+  assert.equal(visible.material, clipped);
+  assert.deepEqual(disposed, []);
+});
+
+test('city staging yields between batches and releases only its scratch resources on cancel or render error', async () => {
+  for (const fail of [false, true]) {
+    const { renderer, scene, camera } = setup();
+    for (let i = 0; i < 2; i++) {
+      const g = new THREE.BoxGeometry();
+      g.setAttribute(
+        'large',
+        new THREE.BufferAttribute(new Float32Array(2097152), 1),
+      );
+      scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial()));
+    }
+    const before = snapshot(renderer);
+    let disposed = 0;
+    renderer.onRender = () => {
+      renderer.target.addEventListener('dispose', () => disposed++);
+      renderer.calls[0].objects[0].material.addEventListener(
+        'dispose',
+        () => disposed++,
+      );
+      if (fail) throw Error('interrupted upload');
+    };
+    const pending = stageStartup(
+      renderer,
+      scene,
+      camera,
+      async () => renderer.calls.length === 0,
+    );
+    if (fail) await assert.rejects(pending, /interrupted upload/);
+    else await pending;
+    assert.equal(renderer.calls.length, 1);
+    assert.equal(renderer.calls[0].objects.length, 1);
+    assert.equal(disposed, 2);
+    assert.deepEqual(snapshot(renderer), before);
+  }
+});

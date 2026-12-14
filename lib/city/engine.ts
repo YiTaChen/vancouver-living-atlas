@@ -39,6 +39,8 @@ import {
   type ShadowCoverage,
 } from './shadow-policy';
 import { LandmarkGpuWarmup } from './gpu-landmark-warmup';
+import { withRendererState } from './renderer-state';
+import { stageStartup } from './stage-startup';
 import { warmComposer } from './warm-composer';
 import { CityPedestrians } from './city-life/city-pedestrians';
 import { installPedestrianOverrideMaterial } from './city-life/pedestrian-renderer';
@@ -1066,7 +1068,25 @@ export class CityEngine {
       this.startupQA?.phase('render.scene-programs', 'async-wall');
     }
     if (!(await checkpoint())) return;
-    await this.prepareScenePrograms();
+    if (cached && this.overview) {
+      // Install interior cutaway planes before choosing the first shader variants.
+      this.interiors?.update();
+      const target = this.composer?.readBuffer;
+      // compile() runs synchronously. Restore the panorama target before
+      // awaiting the asynchronous link checks, including on a compile error.
+      const programs = target
+        ? withRendererState(this.renderer, () => {
+            this.renderer.setRenderTarget(target);
+            return this.prepareScenePrograms();
+          })
+        : this.prepareScenePrograms();
+      await programs;
+      if (!(await checkpoint())) return;
+      performance.mark('atlas.city-staging');
+      await stageStartup(this.renderer, this.scene, this.camera, checkpoint);
+      if (this.disposed || this.contextLost || signal.aborted) return;
+      performance.mark('atlas.city-staged');
+    } else await this.prepareScenePrograms();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.endPhase();
       this.startupQA?.mark('render.scene-programs.resolved');
