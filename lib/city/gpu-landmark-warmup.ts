@@ -251,7 +251,7 @@ function pipelineSignature(
     visibleLights(scene, camera).map((light) => [light.type, light.castShadow]),
   ]);
 }
-function makeLightingScene(source: THREE.Scene, camera: THREE.Camera) {
+export function makeLightingScene(source: THREE.Scene, camera: THREE.Camera) {
   const scene = new THREE.Scene();
   scene.environment = source.environment;
   scene.environmentIntensity = source.environmentIntensity;
