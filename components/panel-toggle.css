@@ -40,7 +40,6 @@
 .collapsible-panel[data-panel-collapsed='false']
   > :is(
     header,
-    .explore-heading,
     .street-title,
     .mini-title,
     .panel-collapse-heading

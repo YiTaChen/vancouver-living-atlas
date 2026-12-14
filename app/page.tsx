@@ -21,7 +21,6 @@ import {
   RotateCcw,
   MapPin,
   Mountain,
-  MoveUpRight,
   Play,
   Pause,
   Layers,
@@ -217,6 +216,7 @@ function CharacterOptions({
 function Home() {
   const host = useRef<HTMLDivElement>(null),
     labelHost = useRef<HTMLDivElement>(null),
+    selectedView = useRef<HTMLButtonElement>(null),
     minimap = useRef<HTMLCanvasElement>(null),
     engine = useRef<CityEngine | null>(null);
   const [flight, setFlight] = useState<FlightSnapshot>(EMPTY_FLIGHT);
@@ -709,6 +709,14 @@ function Home() {
   useEffect(() => {
     engine.current?.applySettings(settings);
   }, [settings]);
+  // Keep map and tour selections in the short list without moving keyboard focus.
+  useEffect(() => {
+    if (!collapsedPanels.explore && !localOrbit && settings.mode === 'orbit')
+      selectedView.current?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      });
+  }, [view, localOrbit, collapsedPanels.explore, settings.mode]);
   useEffect(() => {
     if (!tour) return;
     tourIndex.current = 0;
@@ -2451,16 +2459,25 @@ function Home() {
           expanded={!collapsedPanels.explore}
           onToggle={() => togglePanel('explore')}
         />
-        <div className="explore-heading">
-          <div className="eyebrow">{tr('exploreCoast')}</div>
-          <h1>{tr('exploreTitle')}</h1>
-          <p className="panel-intro">{tr('exploreIntro')}</p>
-        </div>
+        <h1 className="sr-only">{tr('exploreTitle')}</h1>
+        <button
+          className={`tour-button tour-toggle ${tour ? 'active' : ''}`}
+          title={tr('viewpointCount', { count: VIEWS.length })}
+          onClick={() => setTour((t) => !t)}
+        >
+          {tour ? <Pause size={16} /> : <Play size={16} />}
+          <span>{tour ? tr('pauseTour') : tr('startTour')}</span>
+          <span className="tour-time">
+            {localOrbit ? '–' : VIEWS.indexOf(current) + 1}/{VIEWS.length}
+          </span>
+        </button>
         <div className="view-list">
           {VIEWS.map((v, i) => (
             <button
               key={v.id}
+              ref={view === v.id ? selectedView : null}
               data-view={v.id}
+              title={`${viewText(locale, v.id, 'name')} · ${viewText(locale, v.id, 'tag')}`}
               aria-pressed={!localOrbit && view === v.id}
               className={`view-button ${!localOrbit && view === v.id ? 'selected' : ''}`}
               onClick={() => selectView(v.id)}
@@ -2472,7 +2489,6 @@ function Home() {
                 <b>{viewText(locale, v.id, 'name')}</b>
                 <small>{viewText(locale, v.id, 'tag')}</small>
               </span>
-              <MoveUpRight size={15} />
             </button>
           ))}
         </div>
@@ -2493,21 +2509,6 @@ function Home() {
               <Footprints size={17} /> {tr('enterLibrary')}
             </button>
           )}
-        <button
-          className={`tour-button ${tour ? 'active' : ''}`}
-          onClick={() => setTour((t) => !t)}
-        >
-          {tour ? <Pause size={16} /> : <Play size={16} />}
-          <span>{tour ? tr('pauseTour') : tr('startTour')}</span>
-          <span className="tour-time">
-            {tour
-              ? `${tourIndex.current + 1} / ${VIEWS.length}`
-              : tr('viewpointCount', { count: VIEWS.length })}
-          </span>
-        </button>
-        <div className="panel-foot">
-          <span className="status-dot" /> {tr('originalBuild')}
-        </div>
       </section>
       <div
         className="nav-tools glass ui-chrome collapsible-panel"
