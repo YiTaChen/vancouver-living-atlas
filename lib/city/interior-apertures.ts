@@ -77,7 +77,39 @@ export function carveApertures(root: THREE.Group, boxes: Aperture[]) {
       }
       return { inside, outside };
     };
+    // The vast majority of shell triangles cannot touch a doorway. Apply
+    // exactly the same separating planes as the clipping loop before allocating
+    // interpolated vertices (and before even reading non-position attributes).
+    const attributes = names.map((name) => geometry.getAttribute(name).array);
+    const possible = (i: number) => {
+      const p = pos.array,
+        start = i * 3;
+      box: for (const b of boxes) {
+        for (let axis = 0; axis < 3; axis++) {
+          const j = start + axis,
+            x = p[j],
+            y = p[j + 3],
+            z = p[j + 6];
+          if (
+            Math.max(x, y, z) <= b.min[axis] ||
+            Math.min(x, y, z) >= b.max[axis]
+          )
+            continue box;
+        }
+        return true;
+      }
+      return false;
+    };
     for (let i = 0; i < pos.count; i += 3) {
+      if (!possible(i)) {
+        for (let a = 0; a < sizes.length; a++) {
+          const attr = attributes[a],
+            values = out[a],
+            end = (i + 3) * sizes[a];
+          for (let k = i * sizes[a]; k < end; k++) values.push(attr[k]);
+        }
+        continue;
+      }
       let pieces: Vertex[][] = [
         Array.from({ length: 3 }, (_, j) =>
           names.flatMap((n) => {

@@ -45,6 +45,7 @@ export class FlightController {
   model: ReturnType<typeof makeAircraft> | null = null;
   private floatWake: FloatplaneWake | null = null;
   placing = false;
+  placementKind?: AircraftKind;
   warning = '';
   distance = 28;
   renderedDistance = 28;
@@ -77,6 +78,9 @@ export class FlightController {
     figure: boolean;
   } | null = null;
   private ring: THREE.Mesh;
+  get placementPosition() {
+    return this.ring.position;
+  }
   private effects: { group: THREE.Group; age: number }[] = [];
   onChange: (value: FlightSnapshot) => void = () => {};
   constructor(public e: CityEngine) {
@@ -239,9 +243,13 @@ export class FlightController {
       this.e.buildings,
       this.e.landmarks,
     ]);
-    const launch =
+    const candidate =
       point && (!obstacle || obstacle.distance >= distance - 1)
         ? this.world.launch(point.x, point.z)
+        : null;
+    const launch =
+      !this.placementKind || candidate?.kind === this.placementKind
+        ? candidate
         : null;
     if (point) {
       this.ring.visible = true;
@@ -311,6 +319,9 @@ export class FlightController {
     this.lookPitch = 0.18;
     this.warning = '';
     this.attach();
+  }
+  finishApproach() {
+    this.blend = null;
   }
   attach() {
     if (!this.state || this.state.phase === 'crashed') return false;

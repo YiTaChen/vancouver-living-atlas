@@ -14,10 +14,10 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 ## 全景與地理分區如何交接
 
 1. HTML 預取帶雜湊的全景。相機、OrbitControls 與 WebGL 先接到同一塊 canvas，首幀不依賴 17 份來源、路網或站體。先呼叫一次 draw，再由 React 移除開場遮罩。優先驗收第一個受信任的輸入有改變實際 WebGL 矩陣。
-2. `tools/startup-vertices.mjs` 只為全景建立重複座標索引，逐軸、逐位元組儲存差值。`startup-vertices.ts` 還原既有三角形順序。色彩與牆面旗標由建置端寫入。每次建置都對照原始量化後座標。觀看用的 600 公尺分區與精確道路區塊是兩套資料。前者不供角色、交通、樓梯與碰撞查詢。
+2. `tools/startup-vertices.mjs` 只為全景建立重複座標索引，逐軸、逐位元組儲存差值。`startup-vertices.ts` 還原既有三角形順序。色彩與牆面旗標由建置端寫入。每次建置都對照原始量化後座標。全景期間的 600 公尺分區與精確道路區塊是兩套資料。前者不供角色、交通、樓梯與碰撞查詢。
 3. `StartupQueue` 提供四個背景名額。全景送出後才讀原始資料，摘要通過才取精確幾何。建築與地表各有一個 worker。道路背景佇列有兩個消費者，取下一件前依出發點或相機焦點重排。解碼失敗沿用已驗證的資料在本地重算。精確道路仍須完整組合，以固定順序交給跨區橋梁與碰撞。
 4. `StartupOverview.focus` 收到明確選擇就取最近分區。前景請求有獨立高優先通道。排隊中的背景請求、幾何安裝與下一個 CPU 階段暫停。已出發的請求可收完，正在跑的同步程式和 worker 不會被強制中斷。細節提交下一幀後恢復，背景分頁有 100 ms 退路。切換會中止過期細節，失敗或超過四秒保留全景。最近三個分區留在記憶體供回訪，離開全景即釋放。
-5. 手勢活躍時不設強制截止時間。首次呈現後先保留 1.1 秒給操作。放開手勢後保留 1.5 秒給下一次拖曳或滾輪。這些時間只限制耗時的建模任務，鏡頭會立刻更新。選擇快速出發會解除上述保留時間，真正按住滑鼠或觸控仍優先。橋梁、匝道、植被、地標、店面與交通透過 `startup-steps.ts` 在子步驟之間檢查經過時間。8 ms 是讓出執行權的檢查值，單一步驟與首次 GPU 繪製仍可花更久。離線建置與幾何稽核同步跑完相同的產生器。
+5. 手勢活躍時不設強制截止時間。首次呈現後先保留 1.1 秒給操作。放開手勢後保留 1.5 秒給下一次拖曳或滾輪。這些時間只限制耗時的建模任務，鏡頭會立刻更新。選擇模式會解除前一個手勢的保留時間。開始移動後的 900 ms、持續按鍵、拖曳或觸控仍優先。橋梁、匝道、植被、地標、店面與交通透過 `startup-steps.ts` 在子步驟之間檢查經過時間。8 ms 是讓出執行權的檢查值，單一步驟與首次 GPU 繪製仍可花更久。離線建置與幾何稽核同步跑完相同的產生器。
 6. `startup-models.ts` 先保留選定站體的原始資料。`skytrain-travel.ts` 取出後仍須驗證與對齊路線，模型只供一個引擎使用。若資料未到、逾時或下載失敗，正常站體管線可以自行取得。各站的 station 標記表示站體已接入，乘客控制另外驗收。
 
 | 觸發 | 在全景期間就能進行 | 完整城市負責 |
@@ -26,8 +26,34 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 | Waterfront Station | 同一包包含紅磚外牆、柱子、屋頂和連通道。分區畫出後才預抓 Waterfront 站體 | 車站開口、室內、電扶梯、搭車與列車服務 |
 | SkyTrain 或 Central Library | 分別預抓 Main Street–Science World 站體或圖書館室內模組 | 路線座標或圖書館入口與室內互動 |
 | 旋轉、平移、縮放 | 鏡頭操作後 130 ms 重新判斷。距焦點小於 1,450 公尺才補鄰近分區。拉遠恢復全景 | 遠近細節層級與完整材質 |
-| 步行、開車、船、水上飛機、直升機 | 依 Gastown、Robson、Coal Harbour 或起飛目標改排地區。取消可回復地圖優先序 | 最後一次選擇經正常導航或飛行檢查後出發 |
+| 步行、開車、船、水上飛機、直升機 | 按下立即準備控制器。可拖放、二次選點或另按建議地點。所選位置決定 600 公尺分區 | 交接現在的位置、朝向、速度、鏡頭距離或飛行狀態，補齊交通和互動 |
 | 回到全景、改選或銷毀引擎 | 取消過期分區且不覆蓋新目標。城市接手時釋放預覽幾何 | 保留原始相機與控制器，依設定移除全景縮放界線 |
+
+### 從第一次按下到完整世界
+
+入口為 `app/page.tsx` 的 `chooseOpening`。程式透過 `CityEngine.prioritizeTrip` 到 `StartupOverview.trip` 及 `StartupTravel.select`。按鈕使用 pointerdown，以涵蓋尚未放手的拖曳，鍵盤啟動則使用 click。圖示下的 Gastown、Robson 等地名只提供捷徑，按下圖示不會自行出發。首次按下不需要知道最後目的地。
+
+| 行為 | 需要的資料與工作 | 可以稍後完成 |
+|---|---|---|
+| 全景可旋轉時 | HTML 預取全景。提交後才啟動共用的 buildings 和 terrain。啟動三份旅程資料的低優先背景請求 | 任意一包尚未到達都能操作鏡頭 |
+| 船 | 共用來源、travel-shore，建立 WaterWorld、船控制器與陸水判斷 | 不等 street 或 air。港區航線、背景交通、詳細碼頭之後接手 |
+| 步行、汽車 | 船使用的共用地理資料，另加 travel-streets 的路網、橋面和建議街段 | 不等 air、正式交通、行人或完整城市地表校正 |
+| 水上飛機、直升機 | 上述兩組及 travel-air 的建築高度、橋體體積。依所選機型檢查放置 | 地標在首景共用繪製批次，飛行碰撞另分為 40 公尺的小組。正式世界另有精確幾何 |
+| 游標與放下 | 有效預覽停留 100 ms 就優先取分區。放下立即採所選區域，移動跨區重排。早於下載的放下保留原始畫面位置與鏡頭 | 陸地或水面先可用。路面抵達後用當地三角形建索引，排除站體外殼。海面上可能沒有道路分區 |
+| 閒置與交接 | 地面校正前的安全檢查點預建臨時操控器。正在選點時保留該手勢直到放下或取消。移動中使用原本的導航、船或飛行邏輯 | 完整場景接手後釋放臨時角色、事件、相機、地表和 GPU 資源。設定中的畫質檔位仍由玩家決定 |
+
+`tools/startup-launch.mjs` 於建置時產生資料。flightBuildingVolumes 與原始輪廓都先去掉封閉尾點。只有完全一致者可改存原始資料索引，幾何處理後有差異的多邊形必須保留。建物與地形下載及解析共用一次，摘要不符不能套索引。若臨時包失效，等正式控制器重驗已選位置。禁止在失敗後把任意位置替換成建議地點。
+
+`startup-inputs.ts` 對每份資料只保留一個進行中的 Promise。選擇可以繞過尚未開始的背景項目。已在傳送中的共用資料可收完，取消只淘汰過時的使用意圖。分區採最近一次請求優先。主執行緒只能在檢查點讓出時間，不能打斷已開始的一次 GPU 提交。長時間按鍵時，分區仍能補圖，昂貴的全城工作會等到放手。
+
+`SkyTrainWorldTravel.prepareOpenings` 先把開口數為零的材質掛到城市，在第一輪編譯後再用著色器的 uniform更新各站開口。`buildPathSteps` 每段路線之間讓瀏覽器繪製，七站逐一移交。Waterfront 的門洞裁切先排除不相交的三角形，命中的面保留原插值演算法。站體完成不代表所有樓層、遊戲功能或列車都已可操作。
+
+### 量測定義
+
+- `atlas.arm.<mode>` 是使用者按下模式，`atlas.armed.<mode>` 是選點可判斷。經過這段時間仍可能正在拖曳。
+- 用最後一次可信 pointerup 與 `atlas.playable.<mode>` 之差判斷落點到第一個送出的可玩畫面。用 `atlas.moved.<mode>`、經緯度或飛行動力確認實際操控。光看 React 狀態不能驗證移動。
+- `atlas.detail-rendered.<mode>` 代表當地預覽分區，`atlas.handoff.<mode>` 代表控制器轉移，`atlas.city-submitted` 代表首次完整城市送出。前兩項可能早於 SkyTrain 各站。
+- `check-opening-placement.mjs` 以一般滑鼠或觸控從非捷徑位置出發。除 late 外刻意扣住 parks，switch 額外扣住飛行資料。carry 放行後比對座標。late 於全景顯示後等待 12 秒。此測例假設限速時全景仍存在。
 
 ### 回歸檢查
 
@@ -39,6 +65,7 @@ node --test tests/startup-stream.test.mjs
 node tools/check-overview-motion.mjs http://127.0.0.1:34802/ .cache/stream/motion.json
 node tools/check-overview-pauses.mjs http://127.0.0.1:34802/ .cache/stream/pauses.json
 node tools/check-overview-priority.mjs http://127.0.0.1:34802/ .cache/stream/priority
+node tools/check-opening-placement.mjs http://127.0.0.1:34802/ .cache/stream/placement
 ```
 
 第一個瀏覽器測例使用 20 Mbps、35 ms、冷快取，透過真實滑鼠事件記錄每幀第一個 modelViewMatrix。這些數字量到瀏覽器提交，無法得知螢幕實際亮起的時間。第二個測例記錄 15 組移入、按下與第一段拖動的往返時間。第三個測例刻意扣住 GIS 與前景請求，驗證暫停、恢復、改選、損壞退路、最近三區回訪與站體重用。
@@ -61,13 +88,13 @@ node tools/check-overview-priority.mjs http://127.0.0.1:34802/ .cache/stream/pri
 | 地標與建築細節，landmarks.ts、landmark-worker-service.ts、facade-details.ts、architecture-details.ts | 校正後基座、品質、距離、對象仍存活 | 中階先建，近景另排程和 GPU 準備 | 拆入口、克隆材質與可見裝飾。Camera 和 FlightWorld 仍讀中階實體 |
 | 街景、商店、屋頂、路燈，streetfronts.ts、night-street-lighting.ts | sidewalk、WaterWorld、建築輪廓、道路及燈源 | 屋頂已有排程，夜間地區遮罩預算 | 先保留門口接近點和行人通路，招牌、家具及屋頂細節可按路段排程 |
 | 天色、天氣、陰影、畫質，atmosphere.ts、sky-effects.ts、engine.ts | 時間、品質、相機、環境貼圖、HDR 能力 | 首景獨立著色。完整畫面省掉重複離屏預熱，保留程式編譯 | 環境與特效按所選模式啟用。避免任意增減可見光源數，會使整套場景重編譯 |
-| 路面落點、拖放、快速出發，placement.ts | walkableGroundMeshes、橋面、真實道路、WaterWorld、導航 | 主場景末段建立；預選經既有快速出發邏輯 | 快速出發可先用已驗證地點。任意點擊才需完整 raycast 代理，注意火箭放置也讀 groundMeshes |
-| 步行、人物、座椅，navigation.ts、citizen.ts、city-interactions.ts | 地面索引、障礙物、人物及相機 | 地面校正後開放，角色有備援 | 先備街口和回程，接近座椅、門或樓梯才建互動細節。移動至少 5 m 再驗收 |
+| 路面落點與拖放，placement.ts | 地面、可辨識橋面、路網、WaterWorld、導航 | 首次按下就啟動 MapPlacement。建議地點需要另按捷徑 | 火箭仍依賴正式的 groundMeshes。不要用全景代理做室內與月台定位 |
+| 步行、人物、座椅，navigation.ts、citizen.ts、city-interactions.ts | 地面索引、障礙物、人物及相機 | 先用簡化角色與所選區域的路面，可移動。正式場景完成後接手 | 座椅、門與樓梯保留完整互動條件。交接前後比對地理座標 |
 | 開車與車輛狀態，navigation.ts、vehicle-impact-world.ts、vehicle-condition.ts | 道路、橋、交通、動態障礙、攝影機 | 一般車和共用車損邏輯仍在城市層 | 可按選車載入車內裝飾；市區車流及行人不能跟著玩家的 Drive 按鈕延後 |
 | Tesla，tesla-controller.ts、tesla-city-world.ts | 玩家選 Tesla、共用車體環境、道路和屋頂高度 | 正式版點選後才 import，原有 preparing 畫面和 localOnly 進入流程保留 | 切勿把一般車共用的 TeslaWorld 一起移走。QA 直接呼叫控制器，會提前準備 |
 | 船與玩家航行，boat-controller.ts、water-world.ts | 可航水域、岸線、碼頭及障礙 | 船控制器隨 StreetNavigation 建立 | 船體、浪花及駕駛艙可於選船準備。水域與港區碰撞同時供步行、飛行和落點判斷 |
 | 港區、渡輪、航線、背景水上飛機，harbour.ts | 三份 harbour 資料、WaterWorld、建築輪廓 | 公共交通屬於地圖場景 | 可先顯示遠景船與航跡，靠近後換細模。切勿等玩家按 Boat 才運行渡輪 |
-| 飛行，flight-controller.ts、flight-world.ts | 海陸支撐、橋面、建築及中階地標體積 | 初始只有控制器及指示環，開始放置才建 FlightWorld，兩種機型走原有 quick 流程 | 選機型後才要專屬機艙，起飛前要具備完整支撐和航行範圍。不可共用會被其他模式改寫的實例 |
+| 飛行，flight-controller.ts、flight-world.ts | 海陸支撐、橋面、建築及地標 | 全景時以選擇的機型驗證落點。海上須有起飛空間，陸上要靠合適道路。捷徑可另選 | 機艙、細部幾何和地標碰撞以正式世界為準，切換不得重設飛行動力 |
 | 火箭，rocket-controller.ts、assets/rocket.ts | Rocket 選單、型號、合法選點、支撐 | 點選才下載控制器和模型程式，確認位置才生成模型，建造期間並行載入後續模組 | 保留下文的任務世代和就緒檢查。水面等特殊分支沒有一般建造時間 |
 | 公車與搭車，bus-world-service.ts、bus-assets.ts、bus-visit.ts | 公車路網、車輛位置、服務資料、乘客可達性 | 城市背景交通獨立，車廂由 prepareService 或 prepare 觸發 | 車燈、低模與位置先留。接近站點或車門後載入車廂，進入前確認同一車次和門狀態 |
 | 鐵路與背景列車，railway.ts | railways、地形、模擬時鐘 | 先運行背景列車，世界服務 ready 後隱藏重複 SkyTrain 車輛 | 不可在替代車輛可見前撤去舊車。保留不屬 SkyTrain 的鐵路 |

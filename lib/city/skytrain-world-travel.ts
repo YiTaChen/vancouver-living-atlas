@@ -165,6 +165,35 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     this.loadingWorld = this.loadWorld();
     return this.loadingWorld;
   }
+  // Install the zero-aperture shader before city program compilation. The
+  // real stations update its uniforms later without recompiling the city.
+  prepareOpenings() {
+    if (this.openings || this.disposed) return;
+    this.openings = applySkyTrainWorldOpenings(
+      [
+        this.city.terrain,
+        this.city.roads,
+        this.city.buildings,
+        this.city.landmarks,
+      ],
+      this.city.water ? [this.city.water] : [],
+    );
+    this.bindGroundOpeningMaterials();
+  }
+  private nextFrame() {
+    return new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        setTimeout(resolve, 0);
+        return;
+      }
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 100);
+      requestAnimationFrame(() => setTimeout(done, 0));
+    });
+  }
   private async loadWorld() {
     try {
       // Network roots are independent. Station frame adaptation, however,
@@ -188,7 +217,12 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       SKYTRAIN_STATIONS.forEach((station, i) =>
         this.metadata.set(station.id, descriptions[i]),
       );
-      this.buildPaths();
+      // Publish fleet and route readiness only after every segment is built.
+      for (const _step of this.buildPathSteps()) {
+        await this.nextFrame();
+        if (this.disposed) return;
+      }
+      performance.mark('atlas.routes-aligned');
       this.worldData = data;
       for (const route of data.routes) {
         for (let i = 0; i < route.segments.length; i++) {
@@ -256,16 +290,9 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         }
       }
       this.ready = true;
-      this.openings = applySkyTrainWorldOpenings(
-        [
-          this.city.terrain,
-          this.city.roads,
-          this.city.buildings,
-          this.city.landmarks,
-        ],
-        this.city.water ? [this.city.water] : [],
-      );
-      this.bindGroundOpeningMaterials();
+      this.prepareOpenings();
+      const openings = this.openings!;
+      await this.nextFrame();
       // Retain the seven actual geographic stations. Construction is spread
       // over turns; a camera change never disposes the station under a rider.
       for (const station of SKYTRAIN_STATIONS) {
@@ -295,11 +322,11 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
             console.warn(this.error, error);
           }
         }
-        this.openings.update(this.stations.owners);
+        openings.update(this.stations.owners);
         this.syncViewCutaway();
         this.updateBuildingReplacement();
         performance.mark('atlas.station.' + station.id);
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await this.nextFrame();
       }
       this.publish();
     } catch (error) {

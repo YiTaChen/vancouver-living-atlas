@@ -646,6 +646,11 @@ export class SkyTrainTravel {
     }
   }
   protected buildPaths() {
+    for (const _step of this.buildPathSteps()) {
+      /* Explicit trip needs the entire route. */
+    }
+  }
+  protected *buildPathSteps() {
     this.paths.clear();
     for (const segment of this.routeData!.segments) {
       const a = this.metadata.get(segment.from)!,
@@ -700,6 +705,7 @@ export class SkyTrainTravel {
             ),
         ),
       );
+      yield;
     }
   }
   protected createJourney() {

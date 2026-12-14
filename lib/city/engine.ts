@@ -146,6 +146,8 @@ import type { BuildingPlan } from './building-bodies';
 import { runSteps } from './startup-steps';
 import { StartupModels } from './startup-models';
 import { StartupQueue } from './startup-queue';
+import { StartupInputs } from './startup-inputs';
+import type { Departure, TripPhase } from './startup-destinations';
 import { StartupOverview } from './startup-overview';
 export class CityEngine {
   private overview: StartupOverview | null = null;
@@ -679,7 +681,6 @@ export class CityEngine {
     }
 
     const names = [
-      'buildings',
       'roads',
       'parks',
       'land',
@@ -689,20 +690,70 @@ export class CityEngine {
       'context-land',
     ];
     let validated = 0;
+    let staleTravel = false;
     const dataLoader = createStartupDataLoader({
       probe: this.startupQA,
       fetch: queue
-        ? (url, options) => fetch(url, { ...options, priority: 'low' })
+        ? (url, options) =>
+            fetch(url, {
+              ...options,
+              priority:
+                url === '/data/buildings.geojson' ||
+                url === '/data/terrain.json'
+                  ? 'high'
+                  : 'low',
+            })
         : undefined,
       validate: pack
         ? async (url, bytes) => {
             if (await matchesDigest(bytes, pack.sources[url])) validated++;
+            else if (
+              url === '/data/buildings.geojson' ||
+              url === '/data/terrain.json'
+            )
+              staleTravel = true;
           }
         : undefined,
     });
     const source = (read: () => Promise<unknown>) =>
       queue ? queue.background(read) : read();
+    // These two sources are shared by both worlds. Start them before
+    // anything can park the background queue, and never fetch them twice.
+    const common = Promise.all([
+      dataLoader
+        .json('/data/buildings.geojson', {
+          signal,
+          label: 'buildings',
+          errorMessage: (status) => `Could not load buildings data (${status})`,
+        })
+        .then((data) => {
+          this.data.buildings = data;
+          fileDone();
+        }),
+      dataLoader
+        .json('/data/terrain.json', {
+          signal,
+          required: false,
+          label: 'terrain',
+          errorMessage: (status) => `Could not load terrain (${status})`,
+        })
+        .then((data) => {
+          if (data !== undefined) this.data.elevation = data;
+          fileDone();
+        }),
+    ]);
+    if (this.overview && pack && queue)
+      this.overview.connect(
+        new StartupInputs(
+          pack.launches,
+          signal,
+          common,
+          queue,
+          () => !staleTravel,
+        ),
+      );
     await Promise.all([
+      common,
       ...names.map(async (n) => {
         this.data[n] = await source(() =>
           dataLoader.json(`/data/${n}.geojson`, {
@@ -714,7 +765,6 @@ export class CityEngine {
         fileDone();
       }),
       ...[
-        ['terrain', 'elevation', false],
         ['bridges', 'bridges', false],
         ['trees', 'trees', false],
         ['context-terrain', 'contextTerrain', false],
@@ -834,6 +884,7 @@ export class CityEngine {
       this.startupQA?.phase('geometry.ground-harmonization');
     }
     if (!(await checkpoint())) return;
+    if (cached) this.overview?.travel.warm();
     if (cached) cached.finish(this);
     else harmonizeGround(this);
     performance.mark('atlas.ground-corrected');
@@ -976,6 +1027,10 @@ export class CityEngine {
     performance.mark('atlas.placement-created');
     this.startupQA?.mark('controller.placement.created');
     if (!cached) void this.skyTrainTravel.load();
+    else {
+      this.skyTrainTravel.prepareOpenings();
+      if (!(await checkpoint())) return;
+    }
     this.interactions = new CityInteractions(this);
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       void import('./open-world-transit-qa').then(
@@ -1083,6 +1138,18 @@ export class CityEngine {
       this.startupQA?.mark('engine.onReady.called');
       this.startupQA?.begin('react.onReady-callback');
     }
+    // Keep the placement gesture and its map coordinates intact across readiness.
+    while (this.overview && !this.overview.travel.failed) {
+      if (this.overview.travel.choosing)
+        await new Promise((resolve) => setTimeout(resolve, 32));
+      else {
+        await this.overview.yieldForInput();
+        if (!this.overview?.travel.choosing) break;
+      }
+      if (this.disposed || this.contextLost) return;
+    }
+    if (this.disposed || this.contextLost) return;
+    this.openingHandoff = this.overview?.travel.handoff() ?? false;
     this.overview?.dispose();
     this.overview = null;
     this.onProgress(100);
@@ -1782,10 +1849,19 @@ export class CityEngine {
   makeRoads() {
     createRoadSurfaces(this);
   }
-  prioritizeTrip(mode: string | null) {
-    this.overview?.trip(mode);
+  onOpeningState: (phase: TripPhase) => void = () => {};
+  openingHandoff = false;
+  prioritizeTrip(mode: Departure | null, drag?: PointerEvent) {
+    this.overview?.trip(mode, drag);
+  }
+  suggestedTrip() {
+    this.overview?.travel.suggest();
+  }
+  openingControl(key: string, down: boolean) {
+    this.overview?.travel.control(key, down);
   }
   flyTo(id: string, animate = true) {
+    this.overview?.travel.cancel();
     this.rocket?.returnToCity();
     if (this.navigation?.walkSeat && !this.navigation.leaveWalkSeat()) return;
     if (this.skyTrainTravel?.active) this.skyTrainTravel.setOverview(true);

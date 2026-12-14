@@ -134,8 +134,10 @@ try {
   for (const id of ['walk', 'drive', 'boat', 'seaplane', 'helicopter']) {
     const button = page.locator('[data-start=' + id + ']');
     await button.click();
+    await page.locator('[data-suggested]').click();
+    await mark('atlas.playable.' + id);
     await mark('atlas.detail-rendered.' + id);
-    await button.click();
+    await page.locator('[data-trip-cancel]').click();
   }
   await page.waitForFunction(
     () => performance.getEntriesByName('atlas.city-submitted').length,

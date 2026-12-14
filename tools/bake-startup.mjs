@@ -5,6 +5,7 @@ import {
   saveGeometry as encodeGeometry,
   digest,
 } from './startup-pack.mjs';
+import { saveLaunches } from './startup-launch.mjs';
 import { saveDistricts } from './startup-districts.mjs';
 import { saveOverview } from './startup-overview.mjs';
 const folder = '.cache/city-bake';
@@ -207,6 +208,7 @@ try {
     (s) => s.id === 'waterfront',
   );
   manifest.details = saveDistricts(folder, e, roads, station.envelope);
+  manifest.launches = await saveLaunches(folder, e, source);
   manifest.land = saveGeometry(
     folder,
     'land',
@@ -309,6 +311,7 @@ try {
     manifest.corrections,
     ...manifest.roads,
     ...manifest.details,
+    ...Object.values(manifest.launches),
   ])
     fs.copyFileSync(folder + '/' + file, 'public/data/startup/' + file);
   fs.writeFileSync('.cache/city-startup.json', JSON.stringify(manifest));

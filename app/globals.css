@@ -3111,3 +3111,35 @@ a {
     font-size: 9px;
   }
 }
+.overview-controls output {
+  max-width: 365px;
+}
+.opening-choice {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.opening-trips button,
+.opening-choice button {
+  touch-action: none;
+  user-select: none;
+}
+.opening-choice button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #c1e3d452;
+  color: inherit;
+  background: #173b3d;
+  border-radius: 8px;
+  font: inherit;
+  min-width: 50px;
+  min-height: 38px;
+  padding: 5px 14px;
+}
+.opening-choice button:is(:hover, :active) {
+  background: #c3eeac;
+  color: #132526;
+}

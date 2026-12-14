@@ -1,4 +1,8 @@
 'use client';
+import type {
+  Departure as OpeningTrip,
+  TripPhase,
+} from '@/lib/city/startup-destinations';
 import {
   lazy,
   Suspense,
@@ -309,8 +313,10 @@ function Home() {
   const cabinActiveChange = useCallback((active: boolean) => {
     engine.current?.setCabinDisplayActive(active);
   }, []);
-  type OpeningTrip = 'walk' | 'drive' | 'boat' | 'seaplane' | 'helicopter';
+
   const [openingTrip, setOpeningTrip] = useState<OpeningTrip | null>(null);
+  const [openingPhase, setOpeningPhase] = useState<TripPhase>('map');
+  const suggested = useRef(false);
   const [overview, setOverview] = useState(false);
   const [ready, setReady] = useState(false),
     [error, setError] = useState<ReturnType<
@@ -501,6 +507,11 @@ function Home() {
               if (!stopped) setOverview(true);
             },
           );
+          engine.current.onOpeningState = (phase) => {
+            if (stopped) return;
+            setOpeningPhase(phase);
+            if (phase === 'map') setOpeningTrip(null);
+          };
         } catch (e) {
           if (!stopped) setError(startupErrorMessageKey(e));
         }
@@ -1109,15 +1120,35 @@ function Home() {
     change({ mode: actual, autoRotate: false });
     setNotice('streetNotice');
   };
-  // A selection made during the overview is an intent, not a placement.
-  // Commit through the same checked quick-start paths once controls are bound.
+  const chooseOpening = (id: OpeningTrip | null, event?: PointerEvent) => {
+    suggested.current = false;
+    engine.current?.prioritizeTrip(id, event);
+    setOpeningTrip(id);
+    if (id) performance.mark('atlas.select.' + id);
+  };
+  useEffect(() => {
+    if (!overview || !openingTrip) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') chooseOpening(null);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [overview, openingTrip]);
   useEffect(() => {
     const city = engine.current;
     if (!ready || !openingTrip || !city?.navigation || !city.flight) return;
     setOpeningTrip(null);
+    if (city.openingHandoff) {
+      performance.mark('atlas.trip.' + openingTrip);
+      return;
+    }
+    // A failed optional travel packet falls back to normal map placement.
     if (openingTrip === 'helicopter' || openingTrip === 'seaplane') {
       city.flight.beginPlacement();
-      city.flight.quick(openingTrip);
+      if (suggested.current) city.flight.quick(openingTrip);
+    } else if (!suggested.current) {
+      city.placement?.begin(openingTrip);
+      setPlacing(openingTrip);
     } else {
       city.navigation.setMode(
         openingTrip,
@@ -1187,7 +1218,14 @@ function Home() {
   }, []);
   return (
     <main
-      data-travel-mode={settings.mode}
+      data-opening-phase={overview ? openingPhase : undefined}
+      data-travel-mode={
+        overview && openingPhase === 'moving'
+          ? openingTrip === 'helicopter' || openingTrip === 'seaplane'
+            ? 'flight'
+            : openingTrip
+          : settings.mode
+      }
       data-city-preview={overview ? 'active' : undefined}
       className={`atlas ${clean ? 'clean' : ''} ${settings.mode !== 'orbit' ? 'street-mode' : ''} ${placing || flight.placing || rocket.placing || rocketChoosing ? 'placement-mode' : ''} ${flight.placing ? 'flight-placement-mode' : ''} ${settings.mode === 'flight' ? 'flight-mode' : ''} ${settings.mode === 'tesla' ? 'tesla-mode' : ''} ${rocket.placing || rocketChoosing ? 'rocket-placement-mode' : ''} ${settings.mode === 'rocket' ? 'rocket-mode' : ''} ${touchUI ? 'touch-ui' : ''} ${hudHidden ? 'hud-hidden' : ''} ${collapsedPanels.tools ? 'tools-collapsed' : ''} ${collapsedPanels.map ? 'map-collapsed' : ''} ${mobilePanel ? `mobile-${mobilePanel}-open` : ''}`}
     >
@@ -3159,7 +3197,7 @@ function Home() {
             value={view}
             onChange={(event) => {
               const id = event.target.value;
-              setOpeningTrip(null);
+              chooseOpening(null);
               setView(id);
               engine.current?.flyTo(id, false);
             }}
@@ -3171,7 +3209,28 @@ function Home() {
             ))}
           </select>
           <output>
-            {openingTrip ? tr('preparingTrip') : tr('overviewLoading')}
+            {!openingTrip
+              ? tr('overviewLoading')
+              : openingPhase === 'pending'
+                ? tr('preparingTrip')
+                : openingPhase === 'valid'
+                  ? tr('placementReady')
+                  : openingPhase === 'invalid'
+                    ? tr(
+                        openingTrip === 'drive'
+                          ? 'placementRoadRequired'
+                          : openingTrip === 'boat' || openingTrip === 'seaplane'
+                            ? 'placementWaterRequired'
+                            : 'placementInvalid',
+                      )
+                    : openingPhase === 'moving'
+                      ? tr(
+                          openingTrip === 'seaplane' ||
+                            openingTrip === 'helicopter'
+                            ? 'placementStarted'
+                            : openingTrip,
+                        )
+                      : tr('placementMoveHint')}
           </output>
           <fieldset className="opening-trips" aria-label={tr('placementQuick')}>
             {(
@@ -3198,11 +3257,15 @@ function Home() {
                 key={id}
                 data-start={id}
                 aria-pressed={openingTrip === id}
-                onClick={() => {
-                  const next = openingTrip === id ? null : id;
-                  engine.current?.prioritizeTrip(next);
-                  setOpeningTrip(next);
-                  if (next) performance.mark('atlas.select.' + next);
+                onPointerDown={(event) => {
+                  if (event.button === 0 && event.isPrimary) {
+                    if (event.pointerType !== 'mouse')
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    chooseOpening(id, event.nativeEvent);
+                  }
+                }}
+                onClick={(event) => {
+                  if (event.detail === 0) chooseOpening(id);
                 }}
               >
                 <Icon size={16} />
@@ -3216,15 +3279,71 @@ function Home() {
               <button
                 type="button"
                 aria-label={tr('cancelPlacement')}
-                onClick={() => {
-                  engine.current?.prioritizeTrip(null);
-                  setOpeningTrip(null);
-                }}
+                data-trip-cancel
+                onClick={() => chooseOpening(null)}
               >
                 <X size={16} />
               </button>
             )}
           </fieldset>
+          {openingTrip && (
+            <div className="opening-choice">
+              {openingPhase === 'moving' ? (
+                (openingTrip === 'seaplane' || openingTrip === 'helicopter'
+                  ? ['R', 'F', 'A', 'D']
+                  : ['W', 'S', 'A', 'D']
+                ).map((key) => (
+                  <button
+                    type="button"
+                    key={key}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      engine.current?.openingControl(key.toLowerCase(), true);
+                    }}
+                    onLostPointerCapture={() =>
+                      engine.current?.openingControl(key.toLowerCase(), false)
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === ' ' || e.key === 'Enter')
+                        engine.current?.openingControl(key.toLowerCase(), true);
+                    }}
+                    onKeyUp={() =>
+                      engine.current?.openingControl(key.toLowerCase(), false)
+                    }
+                    onBlur={() =>
+                      engine.current?.openingControl(key.toLowerCase(), false)
+                    }
+                  >
+                    {key}
+                  </button>
+                ))
+              ) : (
+                <button
+                  type="button"
+                  data-suggested={openingTrip}
+                  onClick={() => {
+                    suggested.current = true;
+                    engine.current?.suggestedTrip();
+                  }}
+                >
+                  {tr('placementQuick')} ·{' '}
+                  {openingTrip === 'walk'
+                    ? 'Gastown'
+                    : openingTrip === 'drive'
+                      ? 'Robson'
+                      : openingTrip === 'boat'
+                        ? tr('coalHarbour')
+                        : flightText(
+                            locale,
+                            openingTrip === 'seaplane'
+                              ? 'quickPlane'
+                              : 'quickHeli',
+                          )}{' '}
+                  <ArrowUpRight size={14} />
+                </button>
+              )}
+            </div>
+          )}
           <progress
             max="100"
             value={loadProgress}

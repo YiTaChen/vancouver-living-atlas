@@ -169,6 +169,8 @@ for (const scenario of scenarios) {
         await page.mouse.click(x, y, { delay: 65 });
       }
     }
+    if (mobile) await page.locator('[data-suggested]').tap();
+    else if (travel) await page.locator('[data-suggested]').click();
     await page.waitForFunction(() => window.journey.ready, null, {
       timeout: 90000,
     });

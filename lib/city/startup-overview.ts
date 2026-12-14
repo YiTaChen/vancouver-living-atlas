@@ -3,15 +3,10 @@ import type { CityEngine } from './engine';
 import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
 import { readPositions } from './startup-vertices';
-import { project } from './geo';
 
-const departures: Record<string, readonly number[]> = {
-  walk: [-123.1084, 49.28428],
-  drive: [-123.1258, 49.2831],
-  boat: [-123.125, 49.295],
-  seaplane: [-123.1225, 49.293],
-  helicopter: [-123.1128, 49.2845],
-};
+import { StartupTravel } from './startup-travel';
+import type { StartupInputs } from './startup-inputs';
+import type { Departure } from './startup-destinations';
 const inputEvents = [
   'pointermove',
   'pointerdown',
@@ -24,8 +19,9 @@ const inputEvents = [
 ];
 
 /** Shares the real camera, controls, WebGL context and coordinate system.
- * No screen-space placeholder and no proxy surfaces in the physics scene. */
+ * Temporary street samples are scoped to the opening controllers. */
 export class StartupOverview {
+  readonly travel: StartupTravel;
   private shadow: T.DataTexture;
   private scene = new T.Scene();
   private frame = 0;
@@ -78,7 +74,7 @@ export class StartupOverview {
     )
       return;
     clearTimeout(this.focusTimer);
-    if (!this.departure)
+    if (!this.departure && !this.travel.mode)
       this.focusTimer = setTimeout(() => {
         const { camera, controls } = this.city;
         if (camera.position.distanceTo(controls.target) < 1450)
@@ -152,21 +148,35 @@ export class StartupOverview {
           s.fragmentShader.replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-      ${walls ? '' : 'if(all(lessThan(abs(atlasPos.xz-districtCentre),vec2(299.))))discard;'}
+      ${walls ? '' : 'if(distance(cameraPosition,atlasPos.xyz)<45.||all(lessThan(abs(atlasPos.xz-districtCentre),vec2(299.))))discard;'}
       vec2 uvSun=(atlasPos.xz-atlasPos.y*sunProjection.xy)/sunProjection.z+.5;
       float occ=smoothstep(3.,10.,texture2D(sunMap,uvSun).r*255.-atlasPos.y);
       diffuseColor.rgb*=mix(vec3(1.),vec3(.48,.56,.66),occ);
       float floorNo=atlasPos.y/3.2;
       float w=max(fwidth(floorNo),.001);
       float band=1.-smoothstep(.25-w,.25+w,abs(fract(floorNo)-.5));
-      diffuseColor.rgb*=1.-atlasPos.w*band*(1.-smoothstep(.35,1.1,w))*.45;`,
+      // Derive narrow panes from the wall plane only at street distances.
+      vec3 normalWall=cross(dFdx(atlasPos.xyz),dFdy(atlasPos.xyz));
+      float along=abs(normalWall.x)>abs(normalWall.z)?atlasPos.z:atlasPos.x;
+      float pane=along/1.8;
+      float widthPx=max(fwidth(pane),.001);
+      float grid=1.-smoothstep(.34-widthPx,.34+widthPx,abs(fract(pane)-.5));
+      float nearWall=1.-smoothstep(.14,.48,widthPx);
+      float windowMask=atlasPos.w*band*(1.-smoothstep(.35,1.1,w));
+      vec3 glazing=diffuseColor.rgb*.23+vec3(.026,.071,.093);
+      vec3 wallColour=mix(diffuseColor.rgb*.55,mix(diffuseColor.rgb*.83,glazing,grid),nearWall);
+      diffuseColor.rgb=mix(diffuseColor.rgb,wallColour,windowMask);`,
           );
       };
     };
     light(surface, true);
     const col = new T.Color();
     let offset = 0;
-    for (const { count, scale, unique } of meta.layers) {
+    const buildings = new T.Group(),
+      landmarks = new T.Group();
+    scene.add(buildings, landmarks);
+    let land!: T.Mesh;
+    for (const [index, { count, scale, unique }] of meta.layers.entries()) {
       const p = new Float32Array(count * 3),
         color = new Uint8Array(buffer, offset, count * 3),
         walls = new Uint8Array(buffer, offset + count * 3, count);
@@ -189,7 +199,10 @@ export class StartupOverview {
       g.setAttribute('wall', new T.BufferAttribute(walls, 1));
       const mesh = new T.Mesh(g, surface);
       mesh.frustumCulled = false;
-      scene.add(mesh);
+      if (index === 1) land = mesh;
+      if (index === 3) buildings.add(mesh);
+      else if (index === 4) landmarks.add(mesh);
+      else scene.add(mesh);
     }
     offset += offset % 2;
     const street = new T.BufferGeometry();
@@ -210,8 +223,13 @@ export class StartupOverview {
     scene.add(ribbons);
     const trees = new Int16Array(buffer, offset + meta.streets * 2);
     const canopy = new T.InstancedMesh(
-      new T.ConeGeometry(1, 1, 5),
+      new T.IcosahedronGeometry(1, 0),
       new T.MeshBasicMaterial({ toneMapped: false }),
+      meta.trees,
+    );
+    const trunks = new T.InstancedMesh(
+      new T.CylinderGeometry(0.11, 0.19, 1, 5),
+      new T.MeshBasicMaterial({ color: 0x685240 }),
       meta.trees,
     );
     const mat = new T.Matrix4();
@@ -219,8 +237,22 @@ export class StartupOverview {
       const j = i * 4,
         h = Math.abs(trees[j + 3]) / 4;
       const needle = trees[j + 3] < 0;
-      mat.makeScale(h * (needle ? 0.26 : 0.38), h, h * (needle ? 0.26 : 0.38));
-      mat.setPosition(trees[j] / 4, trees[j + 1] / 4 + h / 2, trees[j + 2] / 4);
+      const stem = Math.min(h * 0.7, Math.max(3.5, h * 0.4)),
+        crown = (h - stem) / 2;
+      mat.makeScale(1, stem + crown, 1);
+      mat.setPosition(
+        trees[j] / 4,
+        trees[j + 1] / 4 + (stem + crown) / 2,
+        trees[j + 2] / 4,
+      );
+      trunks.setMatrixAt(i, mat);
+      const width = h * (needle ? 0.23 : 0.34);
+      mat.makeScale(width, crown, width);
+      mat.setPosition(
+        trees[j] / 4,
+        trees[j + 1] / 4 + stem + crown,
+        trees[j + 2] / 4,
+      );
       canopy.setMatrixAt(i, mat);
       canopy.setColorAt(
         i,
@@ -229,7 +261,7 @@ export class StartupOverview {
           .multiplyScalar(0.8 + 0.12 * (i % 5)),
       );
     }
-    scene.add(canopy);
+    scene.add(canopy, trunks);
     const controls = city.controls;
     this.priorMin = controls.minDistance;
     this.priorPolar = controls.maxPolarAngle;
@@ -241,6 +273,17 @@ export class StartupOverview {
         capture: true,
         passive: true,
       });
+    this.travel = new StartupTravel(
+      city,
+      scene,
+      { land, buildings, landmarks, sea },
+      queue,
+      this.invalidate,
+      (id, x, z) => {
+        this.departure = { x, z };
+        this.focus(id, this.departure);
+      },
+    );
     this.draw();
     this.resumeAt = performance.now() + 1100;
   }
@@ -249,7 +292,8 @@ export class StartupOverview {
     if (this.city.disposed || this.city.contextLost) return;
     this.frame = requestAnimationFrame(this.draw);
     if (document.hidden || this.city.pageSuspended) return;
-    controls.update();
+    if (!this.travel.active) controls.update();
+    this.travel.update();
     if (
       !this.changed &&
       this.lastWidth === container.clientWidth &&
@@ -261,7 +305,8 @@ export class StartupOverview {
     this.changed = false;
     const update = renderer.shadowMap.needsUpdate;
     try {
-      renderer.render(this.scene, camera);
+      renderer.render(this.scene, this.travel.camera ?? camera);
+      this.travel.submitted();
     } finally {
       renderer.shadowMap.needsUpdate = update;
     }
@@ -283,17 +328,15 @@ export class StartupOverview {
     this.departure = undefined;
     this.focus(id === 'overview' ? null : id, this.city.controls.target);
   }
-  trip(mode: string | null) {
-    const coords = mode && departures[mode];
-    if (!coords) {
-      this.departure = undefined;
-      this.focus(null);
-      return;
-    }
-    const [x, z] = project(coords);
+  connect(inputs: StartupInputs) {
+    this.travel.connect(inputs);
+  }
+  trip(mode: Departure | null, event?: PointerEvent) {
+    this.queue.cancel();
+    this.departure = undefined;
+    this.focus(null);
     this.resumeAt = 0;
-    this.departure = { x, z };
-    this.focus(mode, this.departure);
+    this.travel.select(mode, event);
   }
   private focus(reason: string | null, target?: { x: number; z: number }) {
     clearTimeout(this.focusTimer);
@@ -324,6 +367,7 @@ export class StartupOverview {
     this.tile = selected;
     if (this.visual) this.scene.remove(this.visual);
     this.visual = undefined;
+    this.travel.surface();
     this.drawn = undefined;
     this.centre.setScalar(1e6);
     this.changed = true;
@@ -356,6 +400,7 @@ export class StartupOverview {
             p[3 * i + 2] = z + q[2 * count + i] / 32;
           }
           geometry = new T.BufferGeometry();
+          geometry.userData.pavement = count - (meta.station || 0) * 3;
           geometry.setAttribute('position', new T.BufferAttribute(p, 3));
           geometry.setAttribute(
             'wall',
@@ -375,6 +420,12 @@ export class StartupOverview {
         }
         this.visual = new T.Mesh(geometry, this.surface);
         this.visual.frustumCulled = false;
+        // The station shell is rendered last. Exclude its roof and walls
+        // from the temporary street height index and placement raycasts.
+        const road = new T.BufferGeometry();
+        road.setAttribute('position', geometry.attributes.position);
+        road.setDrawRange(0, geometry.userData.pavement);
+        this.travel.surface(new T.Mesh(road, this.surface));
         this.scene.add(this.visual);
         this.centre.set(part.x, part.z);
         this.changed = true;
@@ -400,12 +451,18 @@ export class StartupOverview {
     while (!this.city.disposed && !this.city.contextLost) {
       if (this.queue.paused) await this.queue.unblocked();
       const now = performance.now();
-      if (!this.held.size && now >= this.resumeAt && now - this.inputAt >= 280)
+      if (
+        !this.held.size &&
+        !this.travel.interacting &&
+        now >= this.resumeAt &&
+        now - this.inputAt >= 280
+      )
         return;
       await new Promise<void>((resolve) => setTimeout(resolve, 32));
     }
   }
   dispose() {
+    this.travel.dispose();
     cancelAnimationFrame(this.frame);
     const controls = this.city.controls;
     controls.removeEventListener('change', this.invalidate);

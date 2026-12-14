@@ -16,7 +16,13 @@ interface Part {
   file: string;
   sha: string;
 }
+export interface TravelParts {
+  water: Part;
+  roads: Part;
+  air: Part;
+}
 interface Manifest {
+  launches: TravelParts;
   sources: Record<string, string>;
   overview: Part;
   land: Part;
