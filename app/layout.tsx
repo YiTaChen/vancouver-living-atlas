@@ -6,6 +6,9 @@ const geistMono = Geist_Mono({
   variable: '--font-geist-mono',
   subsets: ['latin'],
 });
+declare const __CITY_PACK__: { overview: { file: string } } | null;
+const firstMap =
+  typeof __CITY_PACK__ === 'undefined' ? null : __CITY_PACK__?.overview.file;
 export const metadata: Metadata = {
   title: 'Vancouver · Living Atlas',
   description:
@@ -19,6 +22,17 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <head>
+        {firstMap && (
+          <link
+            rel="preload"
+            href={'/data/startup/' + firstMap}
+            as="fetch"
+            crossOrigin="anonymous"
+            fetchPriority="high"
+          />
+        )}
+      </head>
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         {children}
       </body>

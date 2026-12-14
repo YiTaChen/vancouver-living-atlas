@@ -1,4 +1,4 @@
-import type { Coord, Feature } from './types';
+import type { Coord, Feature, TerrainData } from './types';
 export const ORIGIN: Coord = [-123.128, 49.286];
 export const MX = 111320 * Math.cos((ORIGIN[1] * Math.PI) / 180),
   MZ = 111320;
@@ -82,4 +82,34 @@ export function inPolygon(p: number[], poly: number[][][]) {
 export function hash(n: number) {
   const a = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return a - Math.floor(a);
+}
+
+/** Identical bilinear source sampling in the engine and building worker. */
+export function sampleTerrain(
+  d: TerrainData | null | undefined,
+  x: number,
+  z: number,
+): number {
+  const clamp = (n: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, n));
+  if (!d) return 8;
+  const c = unproject(x, z);
+  const b = d.bbox || d.bounds;
+  const w = d.width || d.cols,
+    n = d.height || d.rows;
+  const values = d.heights || d.elevations || d.data || d.values;
+  if (!b || !values || !w || !n) return 8;
+  const u = clamp(((c[0] - b[0]) / (b[2] - b[0])) * (w - 1), 0, w - 1),
+    v = clamp(((b[3] - c[1]) / (b[3] - b[1])) * (n - 1), 0, n - 1);
+  const i = Math.min(w - 2, Math.floor(u)),
+    j = Math.min(n - 2, Math.floor(v)),
+    a = u - i,
+    bv = v - j;
+  const at = (xx: number, yy: number) =>
+    Array.isArray(values[yy]) ? values[yy][xx] : values[yy * w + xx];
+  return Math.max(
+    1.2,
+    (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - bv) +
+      (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * bv,
+  );
 }

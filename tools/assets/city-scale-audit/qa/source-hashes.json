@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "inputFingerprint": "caeca9ea7b0e67c8762ec001cb42ab10d23402d2c278a7742de8cfb595772dc6",
+  "inputFingerprint": "9ecb567ed21c17040f8cf457f00c60a14abfd412fa04e35da06de0824280d623",
   "files": [
     {
       "file": "AI_AGENT_POLICY.md",
@@ -259,8 +259,8 @@
     },
     {
       "file": "tools/assets/city-scale-audit/cpu-modules.mjs",
-      "bytes": 2736,
-      "sha256": "12891f052639d6f9621884c17144a31b86b955265966e5978a6ad91358bd796f"
+      "bytes": 2772,
+      "sha256": "cfc46021e78aab5c6b919c8c84ecce2639b82138d3032650f679c24ec79b15fa"
     },
     {
       "file": "tools/assets/city-scale-audit/source-rules.json",

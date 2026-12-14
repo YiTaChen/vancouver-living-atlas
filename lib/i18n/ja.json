@@ -298,6 +298,8 @@
   "enterCanada": "カナダプレイス入口",
   "enterWaterfront": "ウォーターフロント駅入口",
   "policeStop": "警察による停止 · お待ちください",
+  "preparingTrip": "出発準備中・もう一度選択してキャンセル",
+  "overviewLoading": "街路の読み込み中も地図を操作できます",
   "loadingProgress": "読み込み進捗・段階ごとの目安",
   "view.waterfront.name": "ウォーターフロント駅",
   "view.waterfront.tag": "ランドマーク",

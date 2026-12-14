@@ -165,20 +165,64 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     this.loadingWorld = this.loadWorld();
     return this.loadingWorld;
   }
+  // Install the zero-aperture shader before city program compilation. The
+  // real stations update its uniforms later without recompiling the city.
+  prepareOpenings() {
+    if (this.openings || this.disposed) return;
+    this.openings = applySkyTrainWorldOpenings(
+      [
+        this.city.terrain,
+        this.city.roads,
+        this.city.buildings,
+        this.city.landmarks,
+      ],
+      this.city.water ? [this.city.water] : [],
+    );
+    this.bindGroundOpeningMaterials();
+  }
+  private nextFrame() {
+    return new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'undefined') {
+        setTimeout(resolve, 0);
+        return;
+      }
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 100);
+      requestAnimationFrame(() => setTimeout(done, 0));
+    });
+  }
   private async loadWorld() {
     try {
-      const response = await fetch('/data/transit/skytrain-world-routes.json', {
-        signal: this.life.signal,
-      });
+      // Network roots are independent. Station frame adaptation, however,
+      // reads routeData from SkyTrainTravel.fetchStation: publish it first.
+      const [response, routes] = await Promise.all([
+        fetch('/data/transit/skytrain-world-routes.json', {
+          signal: this.life.signal,
+        }),
+        loadSkyTrainRoutes(this.life.signal),
+      ]);
       if (!response.ok) throw new Error('SkyTrain world service unavailable');
       const data = (await response.json()) as WorldSkyTrainData;
       if (data.schema !== 1 || data.routes.length !== 4)
         throw new Error('Invalid SkyTrain world service');
-      this.routeData = await loadSkyTrainRoutes(this.life.signal);
-      for (const station of SKYTRAIN_STATIONS)
-        this.metadata.set(station.id, await this.stations.describe(station.id));
       if (this.disposed) return;
-      this.buildPaths();
+      this.routeData = routes;
+      const descriptions = await Promise.all(
+        SKYTRAIN_STATIONS.map((station) => this.stations.describe(station.id)),
+      );
+      if (this.disposed) return;
+      SKYTRAIN_STATIONS.forEach((station, i) =>
+        this.metadata.set(station.id, descriptions[i]),
+      );
+      // Publish fleet and route readiness only after every segment is built.
+      for (const _step of this.buildPathSteps()) {
+        await this.nextFrame();
+        if (this.disposed) return;
+      }
+      performance.mark('atlas.routes-aligned');
       this.worldData = data;
       for (const route of data.routes) {
         for (let i = 0; i < route.segments.length; i++) {
@@ -246,16 +290,9 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         }
       }
       this.ready = true;
-      this.openings = applySkyTrainWorldOpenings(
-        [
-          this.city.terrain,
-          this.city.roads,
-          this.city.buildings,
-          this.city.landmarks,
-        ],
-        this.city.water ? [this.city.water] : [],
-      );
-      this.bindGroundOpeningMaterials();
+      this.prepareOpenings();
+      const openings = this.openings!;
+      await this.nextFrame();
       // Retain the seven actual geographic stations. Construction is spread
       // over turns; a camera change never disposes the station under a rider.
       for (const station of SKYTRAIN_STATIONS) {
@@ -285,10 +322,11 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
             console.warn(this.error, error);
           }
         }
-        this.openings.update(this.stations.owners);
+        openings.update(this.stations.owners);
         this.syncViewCutaway();
         this.updateBuildingReplacement();
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        performance.mark('atlas.station.' + station.id);
+        await this.nextFrame();
       }
       this.publish();
     } catch (error) {
@@ -477,7 +515,11 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       if (this.disposed || vehicle.detail !== train) return;
       this.captureLights(train.group);
       this.applyPose(vehicle);
-      await this.precompile(train.group);
+      // captureLights hides the cabin lamps and uses the fixed city light
+      // pool. Warm only the arriving train against the existing city lights.
+      // Recompiling the entire world here also queues unrelated, short-lived
+      // programs as passengers move between the street and the station.
+      await this.city.prepareScenePrograms(train.group);
       if (this.disposed || vehicle.detail !== train) return;
       vehicle.prepared = true;
     } catch {
@@ -503,6 +545,12 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       this.lightSources.set(root, lights);
     }
     return lights;
+  }
+  // Four point lights stay in the city shader layout. Station and cabin
+  // lights are used only on foot. Another exclusive mode can borrow one
+  // for a single pass without invalidating every lit city material.
+  get vehicleLight() {
+    return this.city.settings.mode === 'rocket' ? this.lightPool[0] : null;
   }
   private updateTransitLights() {
     for (const light of this.lightPool) light.intensity = 0;
@@ -1552,12 +1600,22 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     }
     this.updateTransitLights();
     for (const owner of this.stations.owners) {
-      const streetApproach = !this.active && this.city.settings.mode === 'walk' && nav;
+      const streetApproach =
+        !this.active && this.city.settings.mode === 'walk' && nav;
       owner.showPassengerSigns(
-        Boolean((this.active && owner === this.owner) || (streetApproach &&
-          owner.streetEntrances().some(({ threshold }) =>
-            Math.hypot(nav.position.x - threshold[0], nav.position.z - threshold[2]) < 32,
-          ))),
+        Boolean(
+          (this.active && owner === this.owner) ||
+          (streetApproach &&
+            owner
+              .streetEntrances()
+              .some(
+                ({ threshold }) =>
+                  Math.hypot(
+                    nav.position.x - threshold[0],
+                    nav.position.z - threshold[2],
+                  ) < 32,
+              )),
+        ),
       );
       owner.group.visible =
         this.city.settings.buildings || (this.active && owner === this.owner);

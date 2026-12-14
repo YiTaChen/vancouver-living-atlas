@@ -510,7 +510,7 @@ async function openCity(browser, query, profile = 'default') {
       timeout: 60_000,
     });
     await page
-      .locator('.loading-overlay')
+      .locator('.loading-overlay, [data-city-preview]')
       .waitFor({ state: 'detached', timeout: 120_000 });
     assert(
       await page

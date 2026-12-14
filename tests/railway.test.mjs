@@ -61,7 +61,7 @@ const methods = engineClass.members
   .map((n) => n.getText(ast));
 const { EngineMethods } = await import(
   compile(
-    `import * as THREE from 'three';import {unproject} from './geo';import {updateRailway} from './railway';import {finishLocalMapTransition} from './local-map-camera';export class EngineMethods {${methods.join('\n')}}`,
+    `import * as THREE from 'three';import {sampleTerrain,unproject} from './geo';import {updateRailway} from './railway';import {finishLocalMapTransition} from './local-map-camera';export class EngineMethods {${methods.join('\n')}}`,
     {
       three: import.meta.resolve('three'),
       './geo': geoUrl,

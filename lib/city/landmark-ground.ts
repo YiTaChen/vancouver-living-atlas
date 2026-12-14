@@ -70,10 +70,10 @@ export function createLandmarkGroundSampler(
             .applyMatrix4(object.matrixWorld);
         if (
           !intersects(
-            Math.min(...points.map((p) => p.x)),
-            Math.min(...points.map((p) => p.z)),
-            Math.max(...points.map((p) => p.x)),
-            Math.max(...points.map((p) => p.z)),
+            Math.min(points[0].x, points[1].x, points[2].x),
+            Math.min(points[0].z, points[1].z, points[2].z),
+            Math.max(points[0].x, points[1].x, points[2].x),
+            Math.max(points[0].z, points[1].z, points[2].z),
           )
         )
           continue;

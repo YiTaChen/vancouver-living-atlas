@@ -50,3 +50,4 @@ __pycache__/
 
 # Generated per-build CSP includes exact inline hydration script hashes.
 /firebase.generated.json
+/public/data/startup/

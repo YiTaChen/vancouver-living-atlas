@@ -130,10 +130,15 @@ export class SkyTrainTravel {
         city.interiors?.prepareWaterfrontStationAuthority?.(data),
       scene: city.scene,
       fetchStation: async (id, signal) => {
-        const response = await fetch(`/models/skytrain-stations/${id}.json`, {
-          signal,
-          cache: 'no-cache',
-        });
+        const model = city.startupModels?.take(id);
+        const bytes = model && (await model);
+        signal.throwIfAborted();
+        const response = bytes
+          ? new Response(bytes)
+          : await fetch(`/models/skytrain-stations/${id}.json`, {
+              signal,
+              cache: 'no-cache',
+            });
         if (!response.ok) throw new Error('Station unavailable');
         const data = validateRuntimeStation(await response.json(), id);
         if (!this.routeData) throw new Error('Route unavailable');
@@ -641,6 +646,11 @@ export class SkyTrainTravel {
     }
   }
   protected buildPaths() {
+    for (const _step of this.buildPathSteps()) {
+      /* Explicit trip needs the entire route. */
+    }
+  }
+  protected *buildPathSteps() {
     this.paths.clear();
     for (const segment of this.routeData!.segments) {
       const a = this.metadata.get(segment.from)!,
@@ -695,6 +705,7 @@ export class SkyTrainTravel {
             ),
         ),
       );
+      yield;
     }
   }
   protected createJourney() {

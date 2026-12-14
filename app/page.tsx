@@ -1,9 +1,14 @@
 'use client';
+import type {
+  Departure as OpeningTrip,
+  TripPhase,
+} from '@/lib/city/startup-destinations';
 import {
   lazy,
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -309,6 +314,48 @@ function Home() {
   const cabinActiveChange = useCallback((active: boolean) => {
     engine.current?.setCabinDisplayActive(active);
   }, []);
+
+  const [queuedTool, setQueuedTool] = useState<'tesla' | 'rocket' | null>(null);
+  const [openingTrip, setOpeningTrip] = useState<OpeningTrip | null>(null);
+  const [openingPhase, setOpeningPhase] = useState<TripPhase>('map');
+  const suggested = useRef(false);
+  const [overview, setOverview] = useState(false);
+  useEffect(() => {
+    if (!overview) return;
+    const city = engine.current;
+    if (!city) return;
+    const canvas = city.renderer.domElement;
+    // React has committed the controls and removed the loading overlay.
+    // Wait for a visible paint opportunity, including when opened in a hidden tab.
+    let frame = 0,
+      visible = false;
+    const check = () => {
+      if (city.disposed || city.contextLost || city !== engine.current) return;
+      const rect = canvas.getBoundingClientRect();
+      const mounted =
+        !document.hidden &&
+        canvas.isConnected &&
+        rect.width > 0 &&
+        rect.height > 0 &&
+        // Verify the map can actually receive pointer input, even if
+        // the loading layer stayed on top during a slow first paint.
+        [0.4, 0.3, 0.5].some(
+          (y) =>
+            document.elementFromPoint(
+              rect.left + rect.width * 0.5,
+              rect.top + rect.height * y,
+            ) === canvas,
+        );
+      if (mounted && visible) {
+        city.overviewInteractive();
+        return;
+      }
+      visible = mounted;
+      frame = requestAnimationFrame(check);
+    };
+    frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  }, [overview]);
   const [ready, setReady] = useState(false),
     [error, setError] = useState<ReturnType<
       typeof startupErrorMessageKey
@@ -343,9 +390,14 @@ function Home() {
   const [placementPreview, setPlacementPreview] =
     useState<PlacementPreview | null>(null);
   const compactDrivingModes =
-    touchUI && phoneLandscape &&
-    settings.mode !== 'orbit' && settings.mode !== 'walk' &&
-    !placing && !flight.placing && !rocket.placing && !rocketChoosing;
+    touchUI &&
+    phoneLandscape &&
+    settings.mode !== 'orbit' &&
+    settings.mode !== 'walk' &&
+    !placing &&
+    !flight.placing &&
+    !rocket.placing &&
+    !rocketChoosing;
   const modeOptionsOpen = mobilePanel === 'modes';
   const [minimapSpan, setMinimapSpan] = useState<number>(DEFAULT_MINIMAP_SPAN);
   const [stats, setStats] = useState<SceneStats>({
@@ -453,6 +505,12 @@ function Home() {
   useEffect(() => {
     let stopped = false;
     setReady(false);
+    setOverview(false);
+    setQueuedTool(null);
+    setRocketController(null);
+    setTeslaController(null);
+    setRocketChoosing(false);
+    setOpeningTrip(null);
     setError(null);
     setLoadProgress(0);
     import('@/lib/city/engine')
@@ -467,6 +525,7 @@ function Home() {
             () => {
               if (stopped) return;
               setReady(true);
+              setOverview(false);
               if (engine.current) setSettings({ ...engine.current.settings });
               engine.current?.setLocale(localeRef.current);
               if (labelHost.current)
@@ -477,12 +536,21 @@ function Home() {
               if (stopped) return;
               setError(startupErrorMessageKey(message));
               setReady(false);
+              setOverview(false);
             },
             (percent) => {
               if (!stopped)
                 setLoadProgress((previous) => Math.max(previous, percent));
             },
+            () => {
+              if (!stopped) setOverview(true);
+            },
           );
+          engine.current.onOpeningState = (phase) => {
+            if (stopped) return;
+            setOpeningPhase(phase);
+            if (phase === 'map') setOpeningTrip(null);
+          };
         } catch (e) {
           if (!stopped) setError(startupErrorMessageKey(e));
         }
@@ -789,9 +857,20 @@ function Home() {
   };
   const visitLibrary = () => {
     const city = engine.current;
-    if (!ready || !city?.navigation || !city.libraryVisit || !prepareTravelPlacement()) return;
+    if (
+      !ready ||
+      !city?.navigation ||
+      !city.libraryVisit ||
+      !prepareTravelPlacement()
+    )
+      return;
     city.placement?.cancel();
-    city.applySettings({ ...city.settings, mode: 'walk', buildings: true, autoRotate: false });
+    city.applySettings({
+      ...city.settings,
+      mode: 'walk',
+      buildings: true,
+      autoRotate: false,
+    });
     if (!city.navigation.startAt('walk', city.libraryVisit.entry())) return;
     setSettings({ ...city.settings });
     setTour(false);
@@ -894,6 +973,29 @@ function Home() {
     setClean(false);
     engine.current?.flight?.beginPlacement();
   };
+  useEffect(() => {
+    const city = engine.current;
+    if (!ready || !rocketChoosing || !city || rocketController) return;
+    let cancelled = false;
+    performance.mark('atlas.rocket.chooser');
+    void city
+      .prepareRocket()
+      .then((controller) => {
+        if (cancelled || city !== engine.current || !controller) return;
+        controller.onChange = setRocket;
+        setRocketController(controller);
+        setRocket(controller.snapshot);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRocketChoosing(false);
+          setNotice('placementUnavailable');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, rocketChoosing, rocketController]);
   const beginTesla = async () => {
     if (!ready || teslaEntering.current || !prepareTravelPlacement()) return;
     setRocketChoosing(false);
@@ -910,6 +1012,14 @@ function Home() {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
+      const city = engine.current;
+      if (city && !city.tesla) {
+        const controller = await city.prepareTesla();
+        if (!controller || engine.current !== city) return;
+        controller.onChange = setTesla;
+        setTeslaController(controller);
+        setTesla(controller.snapshot);
+      }
       if (!engine.current?.tesla?.enter({ localOnly: true }))
         setNotice('placementUnavailable');
     } catch {
@@ -1049,6 +1159,107 @@ function Home() {
     change({ mode: actual, autoRotate: false });
     setNotice('streetNotice');
   };
+  const chooseOpening = (id: OpeningTrip | null, event?: PointerEvent) => {
+    setQueuedTool(null);
+    suggested.current = false;
+    engine.current?.prioritizeTrip(id, event);
+    setOpeningTrip(id);
+    if (id) performance.mark('atlas.select.' + id);
+  };
+  const shortcut = (mode: OpeningTrip) => {
+    performance.mark('atlas.shortcut.' + mode);
+    setQueuedTool(null);
+    suggested.current = true;
+    engine.current?.suggestedTrip(mode);
+    setOpeningTrip(mode);
+  };
+  const queueTool = (kind: 'rocket' | 'tesla') => {
+    chooseOpening(null);
+    if (queuedTool === kind) return;
+    setQueuedTool(kind);
+    engine.current?.prioritizeTool(kind);
+  };
+  const activateTool = useEffectEvent((kind: 'tesla' | 'rocket') => {
+    setQueuedTool(null);
+    if (kind === 'rocket') chooseRocket();
+    else void beginTesla();
+  });
+  useEffect(() => {
+    if (!ready || !queuedTool) return;
+    // Let the first full-city frame settle. A fresh input on those controls
+    // supersedes a tool requested while the overview was still active.
+    const frame = requestAnimationFrame(() => activateTool(queuedTool));
+    const supersede = () => {
+      cancelAnimationFrame(frame);
+      setQueuedTool(null);
+    };
+    window.addEventListener('pointerdown', supersede, true);
+    window.addEventListener('keydown', supersede, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointerdown', supersede, true);
+      window.removeEventListener('keydown', supersede, true);
+    };
+  }, [ready, queuedTool]);
+  const visitFromTrip = (id: string) => {
+    const city = engine.current;
+    if (!ready || !city || !prepareTravelPlacement()) return;
+    setTour(false);
+    setPlacing(null);
+    setPanel(null);
+    setMobilePanel(null);
+    setLocalOrbit(false);
+    setRocketChoosing(false);
+    city.placement?.cancel();
+    city.flight?.cancelPlacement();
+    city.rocket?.cancelPlacement();
+    city.applySettings({ ...city.settings, mode: 'orbit', autoRotate: false });
+    city.transition = null;
+    city.flyTo(id, false);
+    setSettings({ ...city.settings });
+    setView(id);
+    performance.mark('atlas.trip-view.' + id);
+  };
+  useEffect(() => {
+    if (!overview || (!openingTrip && !queuedTool)) return;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') chooseOpening(null);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [overview, openingTrip, queuedTool]);
+  useEffect(() => {
+    const city = engine.current;
+    if (!ready || !openingTrip || !city?.navigation || !city.flight) return;
+    setOpeningTrip(null);
+    if (city.openingHandoff) {
+      performance.mark('atlas.trip.' + openingTrip);
+      return;
+    }
+    // A failed optional travel packet falls back to normal map placement.
+    if (openingTrip === 'helicopter' || openingTrip === 'seaplane') {
+      city.flight.beginPlacement();
+      if (suggested.current) city.flight.quick(openingTrip);
+    } else if (!suggested.current) {
+      city.placement?.begin(openingTrip);
+      setPlacing(openingTrip);
+    } else {
+      city.navigation.setMode(
+        openingTrip,
+        openingTrip === 'boat'
+          ? 'coal-harbour'
+          : openingTrip === 'drive'
+            ? 'ROBSON ST'
+            : 'WATER ST',
+      );
+      const mode = city.navigation.mode;
+      city.settings.mode = mode;
+      setSettings({ ...city.settings, mode, autoRotate: false });
+      setNotice('streetNotice');
+    }
+    city.renderer.domElement.focus({ preventScroll: true });
+    performance.mark('atlas.trip.' + openingTrip);
+  }, [ready, openingTrip]);
   const helmControl = (direction: string) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
       if (settings.mode !== 'boat') return;
@@ -1101,9 +1312,29 @@ function Home() {
   }, []);
   return (
     <main
-      data-travel-mode={settings.mode}
+      data-opening-phase={overview ? openingPhase : undefined}
+      data-travel-mode={
+        overview && openingPhase === 'moving'
+          ? openingTrip === 'helicopter' || openingTrip === 'seaplane'
+            ? 'flight'
+            : openingTrip
+          : settings.mode
+      }
+      data-city-preview={overview ? 'active' : undefined}
       className={`atlas ${clean ? 'clean' : ''} ${settings.mode !== 'orbit' ? 'street-mode' : ''} ${placing || flight.placing || rocket.placing || rocketChoosing ? 'placement-mode' : ''} ${flight.placing ? 'flight-placement-mode' : ''} ${settings.mode === 'flight' ? 'flight-mode' : ''} ${settings.mode === 'tesla' ? 'tesla-mode' : ''} ${rocket.placing || rocketChoosing ? 'rocket-placement-mode' : ''} ${settings.mode === 'rocket' ? 'rocket-mode' : ''} ${touchUI ? 'touch-ui' : ''} ${hudHidden ? 'hud-hidden' : ''} ${collapsedPanels.tools ? 'tools-collapsed' : ''} ${collapsedPanels.map ? 'map-collapsed' : ''} ${mobilePanel ? `mobile-${mobilePanel}-open` : ''}`}
     >
+      {rocketChoosing && !rocketController && (
+        <output className="tesla-preparing glass ui-chrome">
+          <Rocket size={19} /> {rocketText(locale, 'loading')}
+          <button
+            type="button"
+            aria-label={tr('cancelPlacement')}
+            onClick={() => setRocketChoosing(false)}
+          >
+            <X size={16} />
+          </button>
+        </output>
+      )}
       {teslaPreparing && (
         <output className="tesla-preparing glass ui-chrome">
           <FlyingCarIcon size={19} /> {teslaText(locale, 'preparing')}
@@ -1745,11 +1976,38 @@ function Home() {
             <ChevronDown size={14} aria-hidden="true" />
           </button>
         )}
-        <div className="header-meta">
-          <span className="status-dot" />
-          {tr('region')}
-          <span className="coord">49°17′ N · 123°08′ W</span>
-        </div>
+        {ready &&
+        (settings.mode !== 'orbit' ||
+          placing ||
+          flight.placing ||
+          rocket.placing ||
+          rocketChoosing) &&
+        !teslaPreparing ? (
+          <label className="travel-places">
+            <MapPin size={16} aria-hidden="true" />
+            <select
+              aria-label={tr('exploreTitle')}
+              data-trip-view
+              value=""
+              onChange={(event) => visitFromTrip(event.target.value)}
+            >
+              <option value="" disabled>
+                {tr('exploreTitle')}
+              </option>
+              {VIEWS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {viewText(locale, v.id, 'name')}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <div className="header-meta">
+            <span className="status-dot" />
+            {tr('region')}
+            <span className="coord">49°17′ N · 123°08′ W</span>
+          </div>
+        )}
         <div className="language-control">
           <Select value={locale} onValueChange={chooseLocale}>
             <SelectTrigger
@@ -1913,8 +2171,13 @@ function Home() {
             <PanelToggle
               dockId="placement"
               icon={
-                placing === 'walk' ? <Footprints size={18} /> :
-                placing === 'boat' ? <Ship size={18} /> : <Car size={18} />
+                placing === 'walk' ? (
+                  <Footprints size={18} />
+                ) : placing === 'boat' ? (
+                  <Ship size={18} />
+                ) : (
+                  <Car size={18} />
+                )
               }
               locale={locale}
               title={tr(
@@ -2107,11 +2370,17 @@ function Home() {
             </button>
           ))}
         </div>
-        {view === 'central-library' && !localOrbit && settings.mode === 'orbit' && !placing && (
-          <button className="tour-button library-visit-action" onClick={visitLibrary}>
-            <Footprints size={17} /> {tr('enterLibrary')}
-          </button>
-        )}
+        {view === 'central-library' &&
+          !localOrbit &&
+          settings.mode === 'orbit' &&
+          !placing && (
+            <button
+              className="tour-button library-visit-action"
+              onClick={visitLibrary}
+            >
+              <Footprints size={17} /> {tr('enterLibrary')}
+            </button>
+          )}
         <button
           className={`tour-button ${tour ? 'active' : ''}`}
           onClick={() => setTour((t) => !t)}
@@ -2747,8 +3016,13 @@ function Home() {
             <PanelToggle
               dockId="travel"
               icon={
-                settings.mode === 'walk' ? <Footprints size={18} /> :
-                settings.mode === 'boat' ? <Ship size={18} /> : <Car size={18} />
+                settings.mode === 'walk' ? (
+                  <Footprints size={18} />
+                ) : settings.mode === 'boat' ? (
+                  <Ship size={18} />
+                ) : (
+                  <Car size={18} />
+                )
               }
               locale={locale}
               title={tr(
@@ -3037,7 +3311,189 @@ function Home() {
           </div>
         </DialogContent>
       </Dialog>
-      {!ready && (
+      {overview && (
+        <div className="overview-controls glass">
+          <div className="opening-tools">
+            <select
+              aria-label={tr('exploreTitle')}
+              value={openingTrip || queuedTool ? '' : view}
+              onChange={(event) => {
+                const id = event.target.value;
+                performance.mark('atlas.select-view.' + id);
+                // flyTo cancels travel and preserves a matching in-flight district.
+                suggested.current = false;
+                setQueuedTool(null);
+                setOpeningTrip(null);
+                setView(id);
+                engine.current?.flyTo(id, false);
+              }}
+            >
+              {(openingTrip || queuedTool) && (
+                <option disabled value="">
+                  {tr('exploreTitle')}
+                </option>
+              )}
+              {VIEWS.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {viewText(locale, v.id, 'name')}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              data-early-tool="tesla"
+              aria-pressed={queuedTool === 'tesla'}
+              onClick={() => queueTool('tesla')}
+            >
+              <FlyingCarIcon size={16} />
+              Tesla
+            </button>
+            <button
+              type="button"
+              data-early-tool="rocket"
+              aria-pressed={queuedTool === 'rocket'}
+              onClick={() => queueTool('rocket')}
+            >
+              <Rocket size={16} />
+              {rocketText(locale, 'rocket')}
+            </button>
+            {(openingTrip || queuedTool) && (
+              <button
+                type="button"
+                aria-label={tr('cancelPlacement')}
+                data-trip-cancel
+                onClick={() => chooseOpening(null)}
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+          <output>
+            {queuedTool
+              ? queuedTool === 'tesla'
+                ? teslaText(locale, 'preparing')
+                : rocketText(locale, 'loading')
+              : !openingTrip
+                ? tr('overviewLoading')
+                : openingPhase === 'pending'
+                  ? tr('preparingTrip')
+                  : openingPhase === 'valid'
+                    ? tr('placementReady')
+                    : openingPhase === 'invalid'
+                      ? tr(
+                          openingTrip === 'drive'
+                            ? 'placementRoadRequired'
+                            : openingTrip === 'boat' ||
+                                openingTrip === 'seaplane'
+                              ? 'placementWaterRequired'
+                              : 'placementInvalid',
+                        )
+                      : openingPhase === 'moving'
+                        ? tr(
+                            openingTrip === 'seaplane' ||
+                              openingTrip === 'helicopter'
+                              ? 'placementStarted'
+                              : openingTrip,
+                          )
+                        : tr('placementMoveHint')}
+          </output>
+          <fieldset className="opening-trips" aria-label={tr('placementQuick')}>
+            {(
+              [
+                ['walk', PersonStanding, tr('walk'), 'Gastown'],
+                ['drive', Car, tr('drive'), 'Robson'],
+                ['boat', Ship, tr('boat'), tr('coalHarbour')],
+                [
+                  'seaplane',
+                  Plane,
+                  flightText(locale, 'seaplane'),
+                  flightText(locale, 'quickPlane'),
+                ],
+                [
+                  'helicopter',
+                  Helicopter,
+                  flightText(locale, 'helicopter'),
+                  flightText(locale, 'quickHeli'),
+                ],
+              ] as const
+            ).map(([id, Icon, label, place]) => (
+              <div key={id} className="opening-mode">
+                <button
+                  type="button"
+                  aria-label={label}
+                  title={tr('placementMoveHint')}
+                  data-start={id}
+                  aria-pressed={openingTrip === id}
+                  onPointerDown={(event) => {
+                    if (event.button === 0 && event.isPrimary) {
+                      if (event.pointerType !== 'mouse')
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                      chooseOpening(id, event.nativeEvent);
+                    }
+                  }}
+                  onClick={(event) => {
+                    if (event.detail === 0) chooseOpening(id);
+                  }}
+                >
+                  <Icon size={16} />
+                  <span>{label}</span>
+                </button>
+                <button
+                  type="button"
+                  data-quick={id}
+                  data-suggested={openingTrip === id ? id : undefined}
+                  aria-label={
+                    tr('placementQuick') + ' · ' + label + ' · ' + place
+                  }
+                  title={tr('placementQuick') + ' · ' + place}
+                  onClick={() => shortcut(id)}
+                >
+                  <span>{place}</span>
+                  <ArrowUpRight size={13} />
+                </button>
+              </div>
+            ))}
+          </fieldset>
+          {openingTrip && openingPhase === 'moving' && (
+            <div className="opening-choice">
+              {(openingTrip === 'seaplane' || openingTrip === 'helicopter'
+                ? ['R', 'F', 'A', 'D']
+                : ['W', 'S', 'A', 'D']
+              ).map((key) => (
+                <button
+                  type="button"
+                  key={key}
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    engine.current?.openingControl(key.toLowerCase(), true);
+                  }}
+                  onLostPointerCapture={() =>
+                    engine.current?.openingControl(key.toLowerCase(), false)
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter')
+                      engine.current?.openingControl(key.toLowerCase(), true);
+                  }}
+                  onKeyUp={() =>
+                    engine.current?.openingControl(key.toLowerCase(), false)
+                  }
+                  onBlur={() =>
+                    engine.current?.openingControl(key.toLowerCase(), false)
+                  }
+                >
+                  {key}
+                </button>
+              ))}
+            </div>
+          )}
+          <progress
+            max="100"
+            value={loadProgress}
+            aria-label={tr('loadingProgress')}
+          />
+        </div>
+      )}
+      {!ready && !overview && (
         <div className="loading-overlay">
           <div className="loading-brand">
             <Mountain size={40} />

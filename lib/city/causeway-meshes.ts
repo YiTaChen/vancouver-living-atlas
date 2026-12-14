@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import { buildLionsRailings, LIONS_WALK_SOURCES } from './lions-railings';
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
@@ -47,6 +48,9 @@ import {
 import type { StanleyNorthboundRamp } from './stanley-northbound-ramp';
 
 export function createCausewayMeshes(e: CityEngine) {
+  return finishSteps(causewaySteps(e));
+}
+export function* causewaySteps(e: CityEngine) {
   const data = e.data.causeway as CausewayData;
   const westRamp = e.data.stanleyWestRamp as StanleyWestRamp;
   const northboundRamp = e.data.stanleyNorthboundRamp as StanleyNorthboundRamp;
@@ -57,6 +61,7 @@ export function createCausewayMeshes(e: CityEngine) {
   });
   e.data.stanleySouthRamp = southRamp;
   prepareStanleyNorthboundExit(e);
+  yield;
   const geometry = buildCausewayGeometry(
     [
       ...data.segments,
@@ -105,6 +110,7 @@ export function createCausewayMeshes(e: CityEngine) {
       allowedModes: (_id, kind) => (kind === 'road' ? ['drive'] : []),
     },
   );
+  yield;
   addCausewayBuffers(e, geometry.buffers, 'Stanley Park Causeway');
   addStanleySouthRampMeshes(e, southRamp);
   registerCausewayGeometry(e, geometry);
@@ -120,6 +126,7 @@ export function createCausewayMeshes(e: CityEngine) {
       protectedSurface: true,
       triangles: p.asphalt,
     } satisfies RoadSegment);
+  yield;
   const northern = northernCausewayWalkways(e);
   // Restore the original shared node in the two tiny prepared neighbour paths.
   // Their source coordinates/widths otherwise retain their existing display.
@@ -146,6 +153,7 @@ export function createCausewayMeshes(e: CityEngine) {
             groundGroup,
           ),
         );
+  yield;
   const groundIndex = new GroundSurfaceIndex(groundMeshes);
   const connectors = createUpperWalkwayProfiles({
     roadSegments: [...data.segments, ...data.main.segments],
@@ -200,6 +208,7 @@ export function createCausewayMeshes(e: CityEngine) {
     }
     return p.junctionHeight('prospect:east-exit', x, z, top);
   };
+  yield;
   const paths = buildCausewayGeometry(allPaths, {
     shoulderWidthM: 0.25,
     shoulderRiseM: 0,
@@ -292,8 +301,10 @@ export function createCausewayMeshes(e: CityEngine) {
     },
   });
   northboundRamp.conformPathGeometry(paths);
+  yield;
   conformStanleyNorthboundWalk(e, paths);
   addCausewayBuffers(e, paths.buffers, 'Separated Causeway paths', true);
+  yield;
   const railing = buildLionsRailings(paths, allPaths, mainStart, mainEnd);
   addStreetMeshes(
     e,
@@ -314,6 +325,7 @@ export function createCausewayMeshes(e: CityEngine) {
 
   registerCausewayGeometry(e, paths);
   const pathLookup = createCausewayTriangleLookup(paths);
+  yield;
   const supports = proposeWestWalkSupports({
     segments: allPaths,
     elevation: (x, z) => e.elevation(x, z),
@@ -342,6 +354,7 @@ export function createCausewayMeshes(e: CityEngine) {
       }));
     }),
   });
+  yield;
   const columns = supports.columns.map((s) =>
     new THREE.CylinderGeometry(0.5, 0.5, s.heightM, 8).translate(...s.center),
   );
@@ -436,6 +449,7 @@ export function createCausewayMeshes(e: CityEngine) {
       });
   // Source 1277976050 is bus=designated, motorcar=no. Its visual node datum
   // stays intact; it does not become a car connection merely by touching XY.
+  yield;
   const prospect = e.data.prospectOverpass as ProspectOverpass;
   if (prospect) {
     addCausewayBuffers(
@@ -478,6 +492,7 @@ export function createCausewayMeshes(e: CityEngine) {
     surface.name = 'Stanley Park legal northbound motor ramp';
   connections.push(...northboundRamp.connections);
   e.data.causewayConnections = connections;
+  yield;
   e.data.travelSurfaces = new TravelSurfaceIndex(
     e.data.causewayTravelSurfaces || [],
   );

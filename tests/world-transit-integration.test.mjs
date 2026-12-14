@@ -69,9 +69,9 @@ async function harness(run, { groundHeight = cityElevation } = {}) {
     camera: new THREE.PerspectiveCamera(),
     controls: { target: new THREE.Vector3(), enabled: true, update() {} },
     renderer: { domElement: canvas },
-    prepareScenePrograms() {
+    prepareScenePrograms(subject = this.scene) {
       return (
-        this.renderer.compileAsync?.(this.scene, this.camera) ??
+        this.renderer.compileAsync?.(subject, this.camera, this.scene) ??
         Promise.resolve()
       );
     },
@@ -242,8 +242,13 @@ async function deferredWorldDetail(travel, city, vehicle, whileCompiling) {
     });
     return originalLoad.apply(this, args);
   };
-  city.renderer.compileAsync = (scene, camera) => {
-    assert.equal(scene, city.scene, 'GPU preparation includes the entire city');
+  city.renderer.compileAsync = (subject, camera, targetScene) => {
+    assert.equal(subject, vehicle.detail.group, 'only the new cabin needs compilation');
+    assert.equal(targetScene, city.scene, 'use the full city lighting and fog');
+    assert.equal(subject.visible, false, 'unprepared cabins stay hidden');
+    subject.traverse((node) => {
+      if (node.isLight) assert.equal(node.visible, false, 'cabin lighting is pooled');
+    });
     assert.equal(camera, city.camera);
     enteredCompile();
     return gate;

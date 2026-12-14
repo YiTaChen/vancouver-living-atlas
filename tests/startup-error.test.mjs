@@ -45,11 +45,14 @@ const code = ts
   import { startupErrorMessageKey } from ${JSON.stringify(cityModule('startup-error'))};
   const Mountain = () => null;
   export function start({ host, engine, importEngine, setReady, setError, setLoadProgress }) {
-    const setStats = () => {}, setSettings = () => {}, go = () => {};
+    const noop = () => {};
+    const setOverview = noop, setStats = noop, setSettings = noop, go = noop;
+    const setRocketController = noop, setTeslaController = noop;
+    const setRocketChoosing = noop, setOpeningTrip = noop, setQueuedTool = noop;
     const localeRef = { current: 'en' }, labelHost = { current: null }, minimap = { current: null };
     return (${effect.replace("import('@/lib/city/engine')", 'importEngine()')})();
   }
-  export function renderOverlay({ ready = false, error = null, loadProgress = 0, tr }) {
+  export function renderOverlay({ overview=false, ready = false, error = null, loadProgress = 0, tr }) {
     return ${overlay};
   }
 `,

@@ -603,13 +603,21 @@ export function buildCausewayGeometry(
           p.identity.layer === s.layer &&
           overlap(bounds, p.bounds),
       );
+  const openingBounds = new WeakMap<GroundPolygon, number[]>();
   const unobstructed = (poly: V[], s: SurfaceSegment) => {
     let result = [poly];
     for (const p of otherRoads(s, box(poly)))
       result = result.flatMap((v) => subtractTriangle(v, p.p));
+    const bounds = box(poly);
     for (const opening of openings(s)) {
+      let extent = openingBounds.get(opening);
+      if (!extent) {
+        extent = box(opening.outer.map(([x, z]) => ({ ...poly[0], x, z })));
+        openingBounds.set(opening, extent);
+      }
+      if (!overlap(bounds, extent)) continue;
       const ring = opening.outer.map(([x, z]) => ({ ...poly[0], x, z }));
-      if (!overlap(box(poly), box(ring))) continue;
+
       for (let i = 1; i < ring.length - 1; i++)
         result = result.flatMap((v) =>
           subtractTriangle(v, [ring[0], ring[i], ring[i + 1]]),

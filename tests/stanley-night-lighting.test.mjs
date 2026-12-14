@@ -58,7 +58,7 @@ const geographicMethods = ['rawElevation', 'onLand'].map((name) => {
 });
 const geographicCode = ts.transpileModule(
   `import * as THREE from '${import.meta.resolve('three')}';
-   import { unproject, inPolygon } from '${cityModule('geo')}';
+   import { sampleTerrain,unproject, inPolygon } from '${cityModule('geo')}';
    export class GeographicProbe { ${geographicMethods.join('\n')} }`,
   {
     compilerOptions: {

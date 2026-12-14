@@ -93,7 +93,7 @@ test('Reviewed seating, character, camera and pilot finishes project to unchange
   assert.equal(audit.reviewedBase, '53bb3c6');
   assert.deepEqual(audit.compatibility.map(row => row.path).sort(), [
     'lib/city/assets/aircraft-models.ts', 'lib/city/assets/roadster.ts',
-    'lib/city/driver-camera.ts', 'lib/city/interiors.ts', 'lib/city/navigation.ts',
+    'lib/city/driver-camera.ts', 'lib/city/flight-controller.ts', 'lib/city/interiors.ts', 'lib/city/navigation.ts',
   ]);
   assert.equal(Object.keys(audit.sourceHashes).length, 16);
   for (const row of audit.compatibility) {
@@ -106,6 +106,25 @@ test('Reviewed seating, character, camera and pilot finishes project to unchange
   }
   assert.deepEqual(assertProtectedSources(sources, baseline).compatibility, [],
     'exact fixture sources remain directly acceptable');
+});
+
+test('Opening flight projection rejects altered launch checks, handoff and unrelated source changes', () => {
+  const { baseline, sources } = protectedSources();
+  const path = 'lib/city/flight-controller.ts';
+  const original = sources[path];
+  for (const source of [
+    original.replace('obstacle.distance >= distance - 1', 'obstacle.distance >= distance - 5'),
+    original.replace('candidate?.kind ===', 'candidate?.kind !=='),
+    original.replace('  placementKind?: AircraftKind;\n', ''),
+    original.replace('return this.ring.position;', 'return this.e.camera.position;'),
+    original.replace('  finishApproach() {', '  finishApproach() {\n    this.detach();'),
+    original.replace('  placing = false;', '  placing = false;\n  placementKind?: AircraftKind;'),
+    original + '\n// unreviewed change\n',
+  ]) {
+    assert.notEqual(source, original);
+    assert.throws(() => assertProtectedSources({ ...sources, [path]: source }, baseline),
+      /Reviewed seating anchor changed|No reviewed seating projection|Protected pre-seating source drift/);
+  }
 });
 
 test('The prior seating-only navigation remains acceptable without requiring character-selection additions', () => {

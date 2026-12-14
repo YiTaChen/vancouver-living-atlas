@@ -31,7 +31,7 @@ const code = ts.transpileModule(
   `
   import * as THREE from '${import.meta.resolve('three')}';
   import { lines, project } from '${cityModule('geo')}';
-  export function construct(e, createSiwashClosedRockPositions, createSiwashMainlandSkirtPositions) {
+  export function* construct(e, createSiwashClosedRockPositions, createSiwashMainlandSkirtPositions) {
     ${source.slice(start, end)}
   }
 `,
@@ -81,7 +81,8 @@ function renderShore(
         return geometry;
       },
     };
-  construct(e, adapter, skirtAdapter);
+  // Consume all yield points in the production natureSteps fragment.
+  Array.from(construct(e, adapter, skirtAdapter));
   return {
     meshes: terrain.children,
     dispose() {

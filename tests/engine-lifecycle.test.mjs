@@ -95,6 +95,7 @@ const code = ts.transpileModule(
   const supportsHDRTarget = () => false;
   const translate = () => 'City';
   const SHADOW_DEPTH = { near: 1, far: 10000 };
+  const canStream = () => null;
   const paintStartupProgress = async (_percent, _report, cancelled) => !cancelled();
   class OrbitControls {
     constructor() { this.target = new THREE.Vector3(); this._pointers = []; this._controlActive = false; }

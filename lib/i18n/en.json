@@ -298,6 +298,8 @@
   "enterCanada": "Canada Place entrance",
   "enterWaterfront": "Waterfront Station entrance",
   "policeStop": "Police stop · Please wait",
+  "preparingTrip": "Preparing your start · Select again to cancel",
+  "overviewLoading": "Explore the map while streets load",
   "loadingProgress": "Loading progress · estimated by stage",
   "view.waterfront.name": "Waterfront Station",
   "view.waterfront.tag": "Landmark",

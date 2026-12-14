@@ -586,6 +586,7 @@ export class RocketController {
       }
     }
     this.state = createRocket(kind, x, y, z, launchSupport);
+    performance.mark('atlas.rocket.' + this.state.phase);
     this.model = createRocketModel(kind);
     this.model.group.position.set(x, y, z);
     this.model.build(this.state.phase === 'sinking' ? 1 : 0);
@@ -666,6 +667,7 @@ export class RocketController {
       }
       this.captureLaunchContacts();
       this.loaded = true;
+      performance.mark('atlas.rocket.systems');
       this.notify();
     } catch (error) {
       if (generation === this.generation && !this.disposed) {
@@ -1642,7 +1644,10 @@ export class RocketController {
       )
         continue;
       input.fireExposure = this.effects?.sampleVehicleHeat?.(before) ?? 0;
+      const assembling = before.phase === 'building';
       this.state = stepRocket(before, input, 1 / 60);
+      if (assembling && this.state.phase === 'ready')
+        performance.mark('atlas.rocket.ready');
       this.requestAbort = false;
       input.abort = false;
       let s = this.state;
@@ -2076,10 +2081,29 @@ export class RocketController {
     this.e.renderer.render(this.space.scene, this.space.camera);
     return true;
   }
+  private borrowedLight: THREE.PointLight | null = null;
   beforeRender() {
     this.effects?.beforeRender();
+    const emitter = this.model?.light;
+    const slot = this.e.skyTrainTravel?.vehicleLight;
+    if (!slot || !emitter?.visible || !this.active || this.wasSpace) return;
+    // Preserve the emitter's world position and photometry. Adding even
+    // one zero-intensity point light recompiles all city shader variants.
+    emitter.getWorldPosition(slot.position);
+    slot.color.copy(emitter.color);
+    slot.distance = emitter.distance;
+    slot.decay = emitter.decay;
+    slot.intensity = emitter.intensity;
+    emitter.visible = false;
+    this.borrowedLight = slot;
   }
   afterRender() {
+    // The engine calls this in finally, including failed composer passes.
+    if (this.borrowedLight) {
+      this.borrowedLight.intensity = 0;
+      this.borrowedLight = null;
+      if (this.model) this.model.light.visible = true;
+    }
     this.effects?.afterRender();
   }
   private down = (ev: PointerEvent) => {

@@ -1,11 +1,15 @@
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityEngine } from './engine';
 import { project } from './geo';
-import { createCausewayMeshes } from './causeway-meshes';
+import { causewaySteps } from './causeway-meshes';
 // Junction elevations are solved once over the measured approach graph. Every
 // joining route uses the same node elevation rather than dropping to the ground.
 export function createBridgeApproaches(e: CityEngine) {
+  return finishSteps(bridgeSteps(e));
+}
+export function* bridgeSteps(e: CityEngine) {
   e.data.bridgeSurfaces = [];
   const d = e.data.bridges;
   if (!d) return;
@@ -164,7 +168,8 @@ export function createBridgeApproaches(e: CityEngine) {
     e.roads.add(m);
   }
   e.data.bridgeNodeHeights = Object.fromEntries(heights);
-  createCausewayMeshes(e);
+  yield;
+  yield* causewaySteps(e);
 }
 
 /** Resolve only locally reachable bridge surfaces so an underpass cannot teleport upward. */

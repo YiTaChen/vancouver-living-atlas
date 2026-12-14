@@ -298,6 +298,8 @@
   "enterCanada": "Eingang Canada Place",
   "enterWaterfront": "Eingang Waterfront Station",
   "policeStop": "Polizeikontrolle · Bitte warten",
+  "preparingTrip": "Start wird vorbereitet · Zum Abbrechen erneut wählen",
+  "overviewLoading": "Karte erkunden, während Straßen laden",
   "loadingProgress": "Ladefortschritt · nach Phasen geschätzt",
   "view.waterfront.name": "Waterfront Station",
   "view.waterfront.tag": "Wahrzeichen",

@@ -1901,3 +1901,36 @@ test('moving landmark triangles supply barycentric surface velocity and each lat
   assert(c.state.velocity.x < -4.9);
   assert(Math.abs(fx.contacts[0].contact.surfaceVelocity.x + 5) < 1e-5);
 });
+
+test('city rendering borrows the unused transit light for one pass without changing the visible point-light count', async (t) => {
+  const {controller: c, engine: e} = setup(t);
+  const slot = new THREE.PointLight(0xffffff, 0);
+  e.scene.add(slot);
+  e.skyTrainTravel = {vehicleLight: slot};
+  c.start('small', 12, 2, 15, {kind:'ground'});
+  await tick();
+  const light = c.model.light;
+  light.intensity = 11;
+  const visibleLights = () => {
+    let count = 0;
+    e.scene.traverseVisible((object) => {
+      if (object.isPointLight) count++;
+    });
+    return count;
+  };
+  c.beforeRender();
+  try {
+    assert.equal(visibleLights(), 1);
+    assert.equal(slot.intensity, light.intensity);
+    assert.equal(slot.distance, light.distance);
+    assert.equal(slot.decay, light.decay);
+    assert(slot.color.equals(light.color));
+    assert(slot.position.equals(light.getWorldPosition(new THREE.Vector3())));
+  } finally {
+    c.afterRender();
+  }
+  assert.equal(slot.intensity, 0);
+  assert.equal(light.visible, true);
+  c.returnToCity();
+  assert.equal(visibleLights(), 1);
+});

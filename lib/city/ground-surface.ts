@@ -26,6 +26,13 @@ export interface GroundSurfaceIndexOptions {
  * Build after their transforms are final. Bridge decks should use their own
  * surface logic. Vertex positions are shared; cells contain triangle IDs only.
  */
+// Avoid millions of transient strings for the local grid. Outside its range
+// use the unbounded key to preserve imported or translated mesh coordinates.
+function cellKey(x: number, z: number) {
+  return x >= -32768 && x < 32768 && z >= -32768 && z < 32768
+    ? x * 65536 + z
+    : `${x},${z}`;
+}
 export class GroundSurfaceIndex {
   private static readonly CELL = 64;
   private readonly vertices: Float64Array;
@@ -53,9 +60,22 @@ export class GroundSurfaceIndex {
       0,
     );
     this.vertices = new Float64Array(vertexCount * 3);
-    const triangleIndices: number[] = [],
-      inverseAreas: number[] = [],
-      edgeTolerances: number[] | null = options.cacheEdgeTolerances ? [] : null;
+    const capacity = usable.reduce(
+      (sum, mesh) =>
+        sum +
+        Math.floor(
+          (mesh.geometry.index?.count ??
+            mesh.geometry.getAttribute('position').count) / 3,
+        ),
+      0,
+    );
+    const triangleIndices = new Uint32Array(capacity * 3),
+      inverseAreas = new Float64Array(capacity),
+      edgeTolerances = options.cacheEdgeTolerances
+        ? new Float64Array(capacity * 3)
+        : null;
+    let used = 0;
+    const bins = new Map<string | number, number[]>();
     const p = new THREE.Vector3();
     let vertexOffset = 0;
     for (const mesh of usable) {
@@ -78,19 +98,21 @@ export class GroundSurfaceIndex {
         count === Infinity ? available : first + Math.max(0, Math.trunc(count)),
       );
       for (let i = first; i + 2 < end; i += 3) {
-        const local = index
-          ? [index.getX(i), index.getX(i + 1), index.getX(i + 2)]
-          : [i, i + 1, i + 2];
+        const ia = index ? index.getX(i) : i,
+          ib = index ? index.getX(i + 1) : i + 1,
+          ic = index ? index.getX(i + 2) : i + 2;
         if (
-          local.some(
-            (v) => !Number.isInteger(v) || v < 0 || v >= position.count,
-          )
+          index &&
+          (!Number.isInteger(ia) ||
+            !Number.isInteger(ib) ||
+            !Number.isInteger(ic) ||
+            Math.min(ia, ib, ic) < 0 ||
+            Math.max(ia, ib, ic) >= position.count)
         )
           continue;
-        const ids = local.map((v) => v + vertexOffset),
-          a = ids[0] * 3,
-          b = ids[1] * 3,
-          c = ids[2] * 3;
+        const a = (ia + vertexOffset) * 3,
+          b = (ib + vertexOffset) * 3,
+          c = (ic + vertexOffset) * 3;
         const v = this.vertices;
         const ax = v[a],
           ay = v[a + 1],
@@ -101,7 +123,17 @@ export class GroundSurfaceIndex {
         const cx = v[c],
           cy = v[c + 1],
           cz = v[c + 2];
-        if (![ax, ay, az, bx, by, bz, cx, cy, cz].every(Number.isFinite))
+        if (
+          !Number.isFinite(ax) ||
+          !Number.isFinite(ay) ||
+          !Number.isFinite(az) ||
+          !Number.isFinite(bx) ||
+          !Number.isFinite(by) ||
+          !Number.isFinite(bz) ||
+          !Number.isFinite(cx) ||
+          !Number.isFinite(cy) ||
+          !Number.isFinite(cz)
+        )
           continue;
         const ux = bx - ax,
           uy = by - ay,
@@ -136,36 +168,44 @@ export class GroundSurfaceIndex {
           (Math.max(az, bz, cz) + 0.0005) / GroundSurfaceIndex.CELL,
         );
         // Unsafe integer cell coordinates cannot be advanced reliably by x++.
-        if (![x0, x1, z0, z1].every(Number.isSafeInteger)) continue;
-        const id = inverseAreas.length;
-        triangleIndices.push(...ids);
-        inverseAreas.push(inverseArea);
+        if (
+          !Number.isSafeInteger(x0) ||
+          !Number.isSafeInteger(x1) ||
+          !Number.isSafeInteger(z0) ||
+          !Number.isSafeInteger(z1)
+        )
+          continue;
+        const id = used++;
+        triangleIndices[id * 3] = ia + vertexOffset;
+        triangleIndices[id * 3 + 1] = ib + vertexOffset;
+        triangleIndices[id * 3 + 2] = ic + vertexOffset;
+        inverseAreas[id] = inverseArea;
         // The half-millimetre body/floor boundary is static. Retain the exact
         // previous Float64 operation order once, rather than repeating three
         // square roots for every vehicle wheel and walking-height query.
         if (edgeTolerances) {
           const eps = 0.0005 * Math.abs(inverseArea);
-          edgeTolerances.push(
-            eps * Math.hypot(cx - ax, cz - az),
-            eps * Math.hypot(bx - ax, bz - az),
-            eps * Math.hypot(cx - bx, cz - bz),
-          );
+          edgeTolerances[id * 3] = eps * Math.hypot(cx - ax, cz - az);
+          edgeTolerances[id * 3 + 1] = eps * Math.hypot(bx - ax, bz - az);
+          edgeTolerances[id * 3 + 2] = eps * Math.hypot(cx - bx, cz - bz);
         }
         for (let x = x0; x <= x1; x++)
           for (let z = z0; z <= z1; z++) {
-            const key = `${x},${z}`,
-              cell = this.cells.get(key);
+            const key = cellKey(x, z),
+              cell = bins.get(key);
             if (cell) cell.push(id);
-            else this.cells.set(key, [id]);
+            else {
+              const first = [id];
+              bins.set(key, first);
+              this.cells.set(`${x},${z}`, first);
+            }
           }
       }
       vertexOffset += position.count;
     }
-    this.triangles = new Uint32Array(triangleIndices);
-    this.inverseAreas = new Float64Array(inverseAreas);
-    this.edgeTolerances = edgeTolerances
-      ? new Float64Array(edgeTolerances)
-      : null;
+    this.triangles = triangleIndices.subarray(0, used * 3);
+    this.inverseAreas = inverseAreas.subarray(0, used);
+    this.edgeTolerances = edgeTolerances?.subarray(0, used * 3) ?? null;
     this.edgeCacheBytes = this.edgeTolerances?.byteLength ?? 0;
   }
 

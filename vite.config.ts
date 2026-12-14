@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { sites } from '@openai/sites-vite-plugin';
 import tailwindcss from '@tailwindcss/postcss';
 import vinext from 'vinext';
@@ -10,6 +11,11 @@ export default defineConfig(() => {
   return {
     cacheDir: '.cache/vite-game',
     define: {
+      __CITY_PACK__:
+        process.env.ATLAS_BAKED === '1' &&
+        existsSync('.cache/city-startup.json')
+          ? readFileSync('.cache/city-startup.json', 'utf8')
+          : 'null',
       'process.env.VANCOUVER_VISUAL_QA': JSON.stringify(
         process.env.VANCOUVER_VISUAL_QA || '0',
       ),
