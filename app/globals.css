@@ -168,45 +168,40 @@ a {
 }
 .explore-panel {
   position: absolute;
-  top: 110px;
+  --explore-top: 110px;
+  top: var(--explore-top);
   left: 26px;
-  width: 258px;
-  border-radius: 16px;
-  padding: 23px 18px 0;
-}
-.eyebrow {
-  font-size: 10px;
-  letter-spacing: 2px;
-  color: #c5d59e;
-  margin-bottom: 12px;
-}
-.explore-panel h1 {
-  font-size: 21px;
-  font-weight: 500;
-  letter-spacing: -0.5px;
-  margin: 0 0 10px;
-}
-.panel-intro {
-  font-size: 13px;
-  color: #acc1c0;
-  line-height: 1.8;
-  margin: 0 0 22px;
+  display: flex;
+  flex-direction: column;
+  width: 212px;
+  max-height: calc(100dvh - var(--explore-top) - 104px);
+  padding: 6px;
+  gap: 5px;
+  border-radius: 14px;
 }
 .view-list {
   display: grid;
-  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #57747a transparent;
+  gap: 2px;
 }
 .view-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 3px 0 7px;
+  border-radius: 8px;
   background: transparent;
   color: #cad6d2;
   border: 1px solid transparent;
-  display: flex;
-  align-items: center;
-  gap: 12px;
   text-align: left;
-  padding: 12px 10px;
-  border-radius: 8px;
-  transition: 0.2s;
+  transition: background-color 0.2s, color 0.2s;
+}
+.view-button:focus-visible {
+  outline-offset: -2px;
 }
 .view-button:hover {
   background: #ffffff09;
@@ -217,38 +212,20 @@ a {
   border-color: #e4eec0;
 }
 .view-number {
-  font-size: 10px;
-  align-self: flex-start;
-  margin-top: 3px;
-  opacity: 0.55;
-  font-family: var(--font-geist-mono), monospace;
+  flex: 0 0 14px;
+  white-space: nowrap;
+  font: 11px var(--font-geist-mono), monospace;
+  opacity: 0.7;
 }
 .view-button b {
   display: block;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.2px;
+  line-height: 1.2;
 }
 .view-button small {
-  font-size: 11px;
-  display: block;
-  margin-top: 4px;
-  opacity: 0.65;
-}
-.view-button svg {
-  margin-left: auto;
-  opacity: 0.7;
-}
-.panel-foot {
-  font-size: 8px;
-  letter-spacing: 1.3px;
-  border-top: 1px solid #ffffff12;
-  margin-top: 15px;
-  padding: 17px 0;
-  display: flex;
-  gap: 7px;
-  align-items: center;
-  color: #849fa1;
+  display: none;
 }
 .nav-tools {
   position: absolute;
@@ -414,7 +391,6 @@ a {
     display: none;
   }
   .explore-panel {
-    width: 235px;
     left: 18px;
   }
   .masthead {
@@ -446,43 +422,6 @@ a {
   .github-link svg {
     width: 17px;
     height: 17px;
-  }
-  .explore-panel {
-    top: auto;
-    bottom: 84px;
-    left: 12px;
-    right: 12px;
-    width: auto;
-    padding: 9px;
-    border-radius: 12px;
-  }
-  .eyebrow,
-  .explore-panel h1,
-  .panel-intro,
-  .panel-foot {
-    display: none;
-  }
-  .view-list {
-    display: flex;
-    overflow: auto;
-    gap: 5px;
-  }
-  .view-button {
-    min-width: 124px;
-    padding: 9px;
-    gap: 7px;
-  }
-  .view-button b {
-    font-size: 12px;
-  }
-  .view-button small {
-    font-size: 10px;
-  }
-  .view-button svg {
-    display: none;
-  }
-  .view-number {
-    display: none;
   }
   .nav-tools {
     top: 88px;
@@ -534,56 +473,6 @@ a {
 .github-link {
   margin-left: 0;
 }
-.explore-panel {
-  top: 110px;
-  bottom: 104px;
-  max-height: 670px;
-  display: flex;
-  flex-direction: column;
-  padding: 22px 16px 0;
-  width: 248px;
-}
-.explore-heading {
-  flex-shrink: 0;
-}
-.explore-panel h1 {
-  font-size: 25px;
-}
-.panel-intro {
-  font-size: 13px;
-  line-height: 1.6;
-  margin-bottom: 19px;
-}
-.view-list {
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #35545a transparent;
-  min-height: 0;
-  flex: 1;
-  gap: 3px;
-}
-.view-button {
-  padding: 10px 9px;
-  flex-shrink: 0;
-}
-.view-button b {
-  font-size: 14px;
-}
-.view-button small {
-  font-size: 12px;
-}
-.view-button.selected {
-  box-shadow: 0 3px 12px #09191d18;
-}
-.view-number {
-  font-size: 11px;
-}
-.panel-foot {
-  font-size: 8px;
-  flex-shrink: 0;
-  margin-top: 8px;
-  padding: 12px 0;
-}
 .tour-button {
   background: #ffffff09;
   color: #dbe4ca;
@@ -594,8 +483,8 @@ a {
   gap: 9px;
   text-align: left;
   font-size: 12px;
-  padding: 13px 10px;
-  margin-top: 13px;
+  padding: 6px 8px;
+  line-height: 1.25;
   flex-shrink: 0;
 }
 .tour-button:hover,
@@ -605,8 +494,40 @@ a {
 }
 .tour-time {
   margin-left: auto;
-  font-size: 10px;
-  color: #8ba5a5;
+  white-space: nowrap;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #bfd0c8;
+}
+@media (min-width: 641px) {
+  /* Keep the tour and disclosure in one row. Only the destinations scroll. */
+  .explore-panel {
+    --tour-size: 36px;
+    --view-size: 34px;
+    --view-rows: 5;
+  }
+  .explore-panel .tour-toggle {
+    margin-right: calc(var(--tour-size) + 4px);
+    min-height: var(--tour-size);
+    padding-inline: 6px;
+    gap: 5px;
+  }
+  .tour-toggle svg {
+    color: var(--primary);
+  }
+  .view-list {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(var(--view-size), auto);
+    max-height: calc((var(--view-size) + 2px) * var(--view-rows) - 2px);
+    overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 641px) and (pointer: coarse) {
+  .explore-panel {
+    --tour-size: 44px;
+    --view-size: 44px;
+    --view-rows: 4;
+  }
 }
 .mode-switch {
   position: absolute;
@@ -1197,28 +1118,7 @@ a {
 }
 @media (max-height: 760px) and (min-width: 641px) {
   .explore-panel {
-    top: 104px;
-    bottom: 105px;
-    padding-top: 17px;
-  }
-  .explore-heading h1 {
-    font-size: 22px;
-  }
-  .panel-intro {
-    margin-bottom: 12px;
-  }
-  .view-button {
-    padding: 9px;
-  }
-  .view-button small {
-    margin-top: 2px;
-  }
-  .panel-foot {
-    padding: 9px 0;
-  }
-  .tour-button {
-    padding: 11px 8px;
-    margin-top: 9px;
+    --explore-top: 104px;
   }
   .view-caption {
     bottom: 107px;
@@ -1268,11 +1168,16 @@ a {
     max-height: none;
     display: block;
     padding: 8px;
+    border-radius: 12px;
   }
-  .explore-heading,
-  .tour-button,
-  .panel-foot {
+  .tour-toggle,
+  .view-number {
     display: none;
+  }
+  .library-visit-action {
+    margin-top: 13px;
+    padding: 13px 10px;
+    line-height: inherit;
   }
   .view-list {
     display: flex;
@@ -1281,15 +1186,20 @@ a {
     overflow-y: hidden;
   }
   .view-button {
+    flex-shrink: 0;
     min-width: 120px;
     padding: 8px;
+    gap: 7px;
   }
   .view-button b {
     font-size: 12px;
+    line-height: inherit;
   }
   .view-button small {
+    display: block;
     font-size: 11px;
     margin-top: 3px;
+    opacity: 0.65;
   }
   .view-caption,
   .map-inset {
@@ -1432,9 +1342,6 @@ a {
 .time-presets {
   flex-wrap: wrap;
   gap: 5px;
-}
-.panel-foot {
-  letter-spacing: 0.65px;
 }
 .mode-switch {
   width: max-content;
@@ -3194,12 +3101,27 @@ a {
   }
 }
 
+/* Use the space below the compact list for the caption, clear of the skyline. */
+@media (min-height: 700px) {
+  .view-caption {
+    left: 26px;
+  }
+}
+/* At laptop widths reserve one row for the longest translated mode bar. */
+@media (min-width: 901px) and (max-width: 1100px) {
+  .atlas:not(.touch-ui) .mode-switch {
+    left: calc(50% - 8px);
+  }
+  .atlas:not(.touch-ui) .explore-panel {
+    --explore-top: 166px;
+  }
+}
 /* A narrow desktop window uses touch controls too. Keep the left column,
    field notes and mode selector in separate lanes at tablet widths. */
 @media (min-width: 641px) and (min-height: 541px) {
   .atlas.touch-ui .explore-panel {
-    top: 132px;
-    bottom: max(28px, env(safe-area-inset-bottom));
+    --explore-top: 132px;
+    max-height: calc(100dvh - var(--explore-top) - max(28px, env(safe-area-inset-bottom)));
   }
   main.atlas.touch-ui > :is(.discovery-launch, .discovery-hud, .opening-status) {
     top: 132px;

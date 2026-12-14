@@ -149,6 +149,39 @@ const combineWaterLight = `
   outgoingLight = mix(totalDiffuse, seaSky, fresnel * skyVisible) + totalSpecular * (1.0 - .8 * max(coast.r, coast.g));
 `;
 
+/** The opening orbit does not own a boat or contact surface. Use the same
+ * mipmapped wind field and compatible wave normals without those dependencies. */
+export function openingSea(material: THREE.MeshBasicMaterial) {
+  const time = { value: 0 },
+    chop = { value: makeChopTexture() };
+  material.customProgramCacheKey = () => 'atlas-opening-chop';
+  material.onBeforeCompile = (s) => {
+    s.uniforms.uSeaChop = chop;
+    s.uniforms.uWaveTime = time;
+    s.vertexShader =
+      'varying vec3 vSeaWorld;\n' +
+      s.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      vSeaWorld=(modelMatrix*vec4(position,1.)).xyz;`,
+      );
+    s.fragmentShader =
+      'varying vec3 vSeaWorld; uniform sampler2D uSeaChop; uniform float uWaveTime;\n' +
+      s.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+      ${compatibleNormals}
+      vec3 eye=normalize(cameraPosition-vSeaWorld);
+      float grazing=1.-clamp(dot(eye,seaNormal),0.,1.);
+      float reflected=pow(grazing,4.)*smoothstep(-.06,.09,reflect(-eye,seaNormal).y);
+      vec3 sky=diffuseColor.rgb*vec3(5.5,2.65,2.2)+vec3(.02);
+      outgoingLight=mix(outgoingLight*(1.+slope.y*.7),sky,reflected);
+      #include <opaque_fragment>`,
+      );
+  };
+  return { time, dispose: () => chop.value.dispose() };
+}
+
 /** Only sailing needs displaced vertices. All views sample the same world-space
  * surface material, in the existing water draw with no reflection render pass. */
 export function addSailingWaves(e: CityEngine) {

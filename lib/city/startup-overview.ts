@@ -6,6 +6,9 @@ import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
 import { readPositions } from './startup-vertices';
 
+import { StartupRegions } from './startup-regions';
+import { localView, nearestCell } from './startup-focus';
+import { makeSeaGeometry, openingSea } from './water-waves';
 import { StartupShortcuts } from './startup-shortcuts';
 import { StartupTravel } from './startup-travel';
 import type { StartupInputs } from './startup-inputs';
@@ -38,8 +41,6 @@ export class StartupOverview {
   private night = 0;
   private baseBuildings: number;
   private baseTrees: number;
-  private extraTreeLimit: number;
-  private updateForest: (extra?: Int16Array) => void;
   readonly inset?: OverviewInset;
   private syncLayers: () => void;
   private tint: (night: number, overcast: boolean) => void;
@@ -48,12 +49,18 @@ export class StartupOverview {
   private before = new T.Vector3();
   private responded = false;
   private pending = false;
-  private priorMin: number;
-  private priorPolar: number;
   private lastWidth = 0;
   private lastHeight = 0;
   private held = new Set<number>();
-  private focusTimer?: ReturnType<typeof setTimeout>;
+  private regions: StartupRegions;
+  private sea: ReturnType<typeof openingSea>;
+  private home: T.Vector3;
+  private focusChanged = false;
+  private lastWaterFrame = 0;
+  private onCameraChange = () => {
+    this.focusChanged = true;
+    this.invalidate();
+  };
   private tile?: District;
   private visual?: T.Mesh;
   private drawn?: string;
@@ -90,14 +97,6 @@ export class StartupOverview {
       !(ev.type === 'wheel' || (ev.type === 'pointermove' && pointer.buttons))
     )
       return;
-    clearTimeout(this.focusTimer);
-    if (!this.departure && !this.travel.mode)
-      this.focusTimer = setTimeout(() => {
-        const { camera, controls } = this.city;
-        if (camera.position.distanceTo(controls.target) < 1450)
-          this.focus('camera', controls.target);
-        else if (this.tile) this.focus(null);
-      }, 130);
     if (!this.responded && !this.pending) {
       this.pending = true;
       this.before.copy(this.city.camera.position);
@@ -119,14 +118,19 @@ export class StartupOverview {
     // in-progress construction counters.
     this.baseBuildings = meta.buildings ?? 0;
     this.baseTrees = meta.trees;
-    this.extraTreeLimit = meta.extraTrees ?? 0;
     const scene = this.scene;
+    this.regions = new StartupRegions(scene, districts, meta.extraTrees, () => {
+      this.changed = true;
+      this.lastHud = -Infinity;
+    });
+    this.home = city.controls.target.clone();
     scene.background = new T.Color(0xc4deea);
     scene.fog = new T.FogExp2(0xc4deea, 0.000035);
     const sea = new T.Mesh(
-      new T.PlaneGeometry(70000, 70000),
+      makeSeaGeometry(),
       new T.MeshBasicMaterial({ color: 0x24647a, toneMapped: false }),
     );
+    this.sea = openingSea(sea.material);
     sea.rotation.x = -Math.PI / 2;
     scene.add(sea);
     const shadow = (this.shadow = new T.DataTexture(
@@ -193,6 +197,10 @@ export class StartupOverview {
       };
     };
     light(surface, true);
+    const regionalBase = surface.clone();
+    regionalBase.color = surface.color;
+    light(regionalBase, true);
+    this.regions.maskBase(regionalBase);
     const col = new T.Color();
     let offset = 0;
     const buildings = new T.Group(),
@@ -220,7 +228,10 @@ export class StartupOverview {
       g.setAttribute('position', new T.BufferAttribute(p, 3));
       g.setAttribute('color', new T.BufferAttribute(color, 3, true));
       g.setAttribute('wall', new T.BufferAttribute(walls, 1));
-      const mesh = new T.Mesh(g, surface);
+      const mesh = new T.Mesh(
+        g,
+        index === 1 || index === 4 ? regionalBase : surface,
+      );
       mesh.frustumCulled = false;
       if (index === 1) land = mesh;
       if (index === 3) buildings.add(mesh);
@@ -252,66 +263,53 @@ export class StartupOverview {
     const canopy = new T.InstancedMesh(
       new T.IcosahedronGeometry(1, 0),
       new T.MeshBasicMaterial({ toneMapped: false }),
-      meta.trees + this.extraTreeLimit,
+      meta.trees,
     );
     const trunks = new T.InstancedMesh(
       new T.CylinderGeometry(0.11, 0.19, 1, 5),
       new T.MeshBasicMaterial({ color: 0x685240 }),
-      meta.trees + this.extraTreeLimit,
+      meta.trees,
     );
     const mat = new T.Matrix4();
-    const placeTrees = (trees: Int16Array, start: number) => {
-      for (let j = 0; j < trees.length; j += 4) {
-        const i = start + j / 4,
-          h = Math.abs(trees[j + 3]) / 4;
-        const needle = trees[j + 3] < 0;
-        const stem = Math.min(h * 0.7, Math.max(3.5, h * 0.4)),
-          crown = (h - stem) / 2;
-        mat.makeScale(1, stem + crown, 1);
-        mat.setPosition(
-          trees[j] / 4,
-          trees[j + 1] / 4 + (stem + crown) / 2,
-          trees[j + 2] / 4,
-        );
-        trunks.setMatrixAt(i, mat);
-        const width = h * (needle ? 0.23 : 0.34);
-        mat.makeScale(width, crown, width);
-        mat.setPosition(
-          trees[j] / 4,
-          trees[j + 1] / 4 + stem + crown,
-          trees[j + 2] / 4,
-        );
-        canopy.setMatrixAt(i, mat);
-        canopy.setColorAt(
-          i,
-          col
-            .setHex(needle ? 0x315c45 : 0x63844f)
-            .multiplyScalar(0.8 + 0.12 * (i % 5)),
-        );
-      }
-    };
-    placeTrees(trees, 0);
-    // Only the selected cell occupies the tail of these buffers. Reusing
-    // the same two draw calls avoids allocating a mesh for every district.
-    this.updateForest = (extra) => {
-      const n = extra ? extra.length / 4 : 0;
-      canopy.count = trunks.count = this.baseTrees + n;
-      if (!n || !extra) return;
-      placeTrees(extra, this.baseTrees);
-      for (const attr of [
-        canopy.instanceMatrix,
-        trunks.instanceMatrix,
-        canopy.instanceColor!,
-      ]) {
-        attr.clearUpdateRanges();
-        attr.addUpdateRange(this.baseTrees * attr.itemSize, n * attr.itemSize);
-        attr.needsUpdate = true;
-      }
-    };
-    this.updateForest();
+    this.regions.baseForest = trees;
+    for (let j = 0; j < trees.length; j += 4) {
+      const i = j / 4,
+        h = Math.abs(trees[j + 3]) / 4;
+      const needle = trees[j + 3] < 0;
+      const stem = Math.min(h * 0.7, Math.max(3.5, h * 0.4)),
+        crown = (h - stem) / 2;
+      mat.makeScale(1, stem + crown, 1);
+      mat.setPosition(
+        trees[j] / 4,
+        trees[j + 1] / 4 + (stem + crown) / 2,
+        trees[j + 2] / 4,
+      );
+      trunks.setMatrixAt(i, mat);
+      const width = h * (needle ? 0.23 : 0.34);
+      mat.makeScale(width, crown, width);
+      mat.setPosition(
+        trees[j] / 4,
+        trees[j + 1] / 4 + stem + crown,
+        trees[j + 2] / 4,
+      );
+      canopy.setMatrixAt(i, mat);
+      canopy.setColorAt(
+        i,
+        col
+          .setHex(needle ? 0x315c45 : 0x63844f)
+          .multiplyScalar(0.8 + 0.12 * (i % 5)),
+      );
+    }
     canopy.frustumCulled = trunks.frustumCulled = false;
+    this.regions.maskBase(canopy.material, true);
+    this.regions.maskBase(trunks.material, true);
     scene.add(canopy, trunks);
     this.syncLayers = () => {
+      this.regions.settings(
+        city.settings.buildings,
+        city.settings.trees,
+        surface.color,
+      );
       buildings.visible = landmarks.visible = city.settings.buildings;
       canopy.visible = trunks.visible = city.settings.trees;
       const detail = this.visual?.geometry;
@@ -341,11 +339,9 @@ export class StartupOverview {
     };
     this.syncLayers();
     const controls = city.controls;
-    this.priorMin = controls.minDistance;
-    this.priorPolar = controls.maxPolarAngle;
-    controls.minDistance = 260;
-    controls.maxPolarAngle = Math.PI * 0.405;
-    controls.addEventListener('change', this.invalidate);
+    // Listen to the actual transform, including touch, damping, keyboard and
+    // toolbar zoom. Direct destinations call view() immediately after fly().
+    controls.addEventListener('change', this.onCameraChange);
     for (const type of inputEvents)
       window.addEventListener(type, this.input, {
         capture: true,
@@ -367,9 +363,9 @@ export class StartupOverview {
     this.resumeAt = performance.now() + 1100;
   }
   settingsChanged(night: number) {
-    this.syncLayers();
     this.night = night;
     this.tint(night, this.city.atmosphere === 'overcast');
+    this.syncLayers();
     this.changed = true;
   }
   screenshot() {
@@ -387,6 +383,30 @@ export class StartupOverview {
     if (!this.travel.active) controls.update();
     this.travel.update();
     const time = performance.now();
+    const distance = camera.position.distanceTo(controls.target);
+    if (this.focusChanged && !this.travel.mode) {
+      this.focusChanged = false;
+      const target = controls.target;
+      const next = localView(distance, target, this.home)
+        ? nearestCell(this.districts, target)
+        : undefined;
+      if (next !== this.tile) this.focus(next ? 'camera' : null, target);
+    }
+    if (!this.queue.paused)
+      this.regions.update(
+        time,
+        this.travel.camera ?? camera,
+        this.priorityTarget,
+      );
+    if (
+      this.tile &&
+      (distance < 1600 || this.travel.active) &&
+      time - this.lastWaterFrame >= 50
+    ) {
+      this.lastWaterFrame = time;
+      this.changed = true;
+    }
+    this.sea.time.value = time * 0.001;
     this.city.minimap?.draw(time, false, this.travel.minimapTarget);
     if (time - this.lastHud >= 125) {
       this.lastHud = time;
@@ -430,7 +450,7 @@ export class StartupOverview {
         this.city.onStats({
           ...stats,
           buildings: this.baseBuildings + (detail?.buildings ?? 0),
-          trees: this.baseTrees + (detail?.trees?.length ?? 0) / 4,
+          trees: this.baseTrees + this.regions.extraTrees,
         });
       }
     }
@@ -447,6 +467,7 @@ export class StartupOverview {
     try {
       renderer.render(this.scene, this.travel.camera ?? camera);
       this.renderedFrames++;
+      this.regions.submitted();
       this.travel.submitted();
       this.city.updateLabels();
       if (this.viewFrame) {
@@ -471,6 +492,7 @@ export class StartupOverview {
     }
   };
   view(id: string) {
+    this.focusChanged = false;
     this.changed = true;
     this.viewFrame = id;
     this.resumeAt = performance.now() + 850;
@@ -497,6 +519,8 @@ export class StartupOverview {
   tool(mode: string, load: () => Promise<unknown>) {
     // Imports are shared by the normal controllers. Only the current intent
     // may consume them; a superseding choice releases the queue immediately.
+    this.focusChanged = false;
+    this.focus(null);
     performance.mark('atlas.request-tool.' + mode);
     void this.queue.prioritize(async (signal) => {
       // A stalled dynamic import must not prevent the main world from
@@ -525,6 +549,7 @@ export class StartupOverview {
     this.travel.suggest();
   }
   trip(mode: Departure | null, event?: PointerEvent, shortcut = false) {
+    this.focusChanged = false;
     this.viewFrame = undefined;
     this.queue.cancel();
     this.departure = undefined;
@@ -538,25 +563,20 @@ export class StartupOverview {
     target?: { x: number; z: number },
     switchingToPreset = false,
   ) {
-    clearTimeout(this.focusTimer);
     this.inputAt = performance.now();
-    let selected: District | undefined;
-    if (reason && target) {
-      let nearest = 850;
-      for (const d of this.districts) {
-        const distance = Math.hypot(d.x - target.x, d.z - target.z);
-        if (distance < nearest) {
-          nearest = distance;
-          selected = d;
-        }
-      }
-    }
+    const selected =
+      reason && target ? nearestCell(this.districts, target) : undefined;
     if (!switchingToPreset) this.shortcuts.interrupt(selected);
     if (this.reason !== reason || selected !== this.tile)
       this.city.startupModels?.cancel();
-    if (selected === this.tile) {
+    if (
+      selected === this.tile &&
+      (!selected ||
+        this.queue.paused ||
+        (this.visual && this.regions.ready(selected)))
+    ) {
       if (!selected) this.queue.cancel();
-      if (reason && selected && reason !== 'camera') {
+      if (reason && selected) {
         this.reason = reason;
         if (this.visual) {
           this.drawn = reason;
@@ -566,10 +586,10 @@ export class StartupOverview {
       return;
     }
     this.reason = reason ?? undefined;
+    this.regions.clear();
     this.tile = selected;
     if (this.visual) this.scene.remove(this.visual);
     this.visual = undefined;
-    this.updateForest();
     this.lastHud = -Infinity;
     this.travel.surface();
     this.drawn = undefined;
@@ -582,6 +602,7 @@ export class StartupOverview {
     const part = selected;
     performance.mark('atlas.detail-request.' + reason);
     void this.queue.prioritize(async (signal) => {
+      const regional = this.regions.select(part, signal);
       try {
         let geometry = this.recent.get(part.file);
         if (!geometry) {
@@ -591,28 +612,25 @@ export class StartupOverview {
             count,
             x,
             z,
-            trees = 0,
             buildings = 0,
             bodyVertices = 0,
             station = 0,
           } = meta;
-          const treeBytes = trees * 8;
           const pavement = count - station * 3 - bodyVertices;
           if (
             x !== part.x ||
             z !== part.z ||
             !Number.isInteger(count) ||
             count % 3 ||
-            ![trees, buildings, bodyVertices, station].every(
+            ![buildings, bodyVertices, station].every(
               (v) => Number.isSafeInteger(v) && v >= 0,
             ) ||
-            trees > this.extraTreeLimit ||
             bodyVertices % 3 ||
             pavement < 0 ||
-            buffer.byteLength !== treeBytes + count * 9 + bodyVertices
+            buffer.byteLength !== count * 9 + bodyVertices
           )
             throw Error('Invalid district');
-          const q = new Int16Array(buffer, treeBytes, count * 3),
+          const q = new Int16Array(buffer, 0, count * 3),
             p = new Float32Array(count * 3);
           for (let i = 0; i < count; i++) {
             p[3 * i] = x + q[i] / 32;
@@ -622,10 +640,9 @@ export class StartupOverview {
           geometry = new T.BufferGeometry();
           geometry.userData.pavement = pavement;
           geometry.userData.buildings = buildings;
-          geometry.userData.trees = new Int16Array(buffer, 0, trees * 4);
           const walls = new Uint8Array(count);
           walls.set(
-            new Uint8Array(buffer, treeBytes + count * 9, bodyVertices),
+            new Uint8Array(buffer, count * 9, bodyVertices),
             count - bodyVertices,
           );
           geometry.setAttribute('position', new T.BufferAttribute(p, 3));
@@ -633,7 +650,7 @@ export class StartupOverview {
           geometry.setAttribute(
             'color',
             new T.BufferAttribute(
-              new Uint8Array(buffer, treeBytes + count * 6, count * 3),
+              new Uint8Array(buffer, count * 6, count * 3),
               3,
               true,
             ),
@@ -648,7 +665,6 @@ export class StartupOverview {
         }
         this.visual = new T.Mesh(geometry, this.surface);
         this.visual.frustumCulled = false;
-        this.updateForest(geometry.userData.trees);
         this.syncLayers();
         this.lastHud = -Infinity;
         // Only pavement may participate in placement or street heights.
@@ -661,18 +677,14 @@ export class StartupOverview {
         this.centre.set(part.x, part.z);
         this.changed = true;
         this.drawn = this.reason;
-        // Draw runs first in the next frame. Keep background slots parked until then.
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 100);
-          requestAnimationFrame(() => {
-            clearTimeout(timer);
-            resolve();
-          });
-        });
       } catch {
         if (signal.aborted) return;
-        this.tile = undefined;
         performance.mark('atlas.detail-fallback.' + reason);
+      } finally {
+        // Each stream publishes independently. The background may resume
+        // only after both have had a chance to submit their ready geometry.
+        await regional;
+        if (!signal.aborted) await this.regions.painted();
       }
     });
   }
@@ -698,13 +710,12 @@ export class StartupOverview {
     this.travel.dispose();
     cancelAnimationFrame(this.frame);
     const controls = this.city.controls;
-    controls.removeEventListener('change', this.invalidate);
-    controls.minDistance = this.priorMin;
-    controls.maxPolarAngle = this.priorPolar;
+    controls.removeEventListener('change', this.onCameraChange);
     for (const type of inputEvents)
       window.removeEventListener(type, this.input, true);
-    clearTimeout(this.focusTimer);
     this.queue.cancel();
+    this.regions.dispose();
+    this.sea.dispose();
     if (this.visual) this.scene.remove(this.visual);
     this.recent.forEach((g) => g.dispose());
     this.recent.clear();

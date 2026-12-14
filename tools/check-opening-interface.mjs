@@ -109,6 +109,35 @@ try {
             page.locator(s).boundingBox(),
           ),
         );
+        const explore = boxes[2];
+        assert(
+          explore.width <= 220 && explore.height <= 250,
+          'Explore should leave the city in view ' + JSON.stringify(explore),
+        );
+        // With persistent scrollbars the label may wrap, but the index must not.
+        assert(
+          await page
+            .locator('.view-number')
+            .evaluateAll((numbers) =>
+              numbers.every(
+                (n) =>
+                  n.clientHeight < 2 * parseFloat(getComputedStyle(n).fontSize),
+              ),
+            ),
+          'Keep the two-digit indices on one line',
+        );
+        const visibleRows = await page
+          .locator('.view-list')
+          .evaluate((list) => {
+            const frame = list.getBoundingClientRect();
+            return [...list.querySelectorAll('.view-button')].filter(
+              (button) => {
+                const row = button.getBoundingClientRect();
+                return row.top >= frame.top && row.bottom <= frame.bottom;
+              },
+            ).length;
+          });
+        assert(visibleRows >= (mode === 'landscape' ? 3 : mobile ? 4 : 5));
         for (const [i, a] of boxes.entries())
           for (const b of boxes.slice(i + 1))
             assert(
@@ -132,6 +161,19 @@ try {
       }
       await shot('opening');
       if (mode === 'desktop' || mobile) {
+        if (!mobile || mode === 'narrow') {
+          await click('[data-view=lions]');
+          await click('#panel-toggle-explore');
+          await page.locator('.view-list').waitFor({ state: 'hidden' });
+          await click('#panel-toggle-explore');
+          await page.waitForSelector('[data-view=lions].selected');
+          await click('.tour-toggle');
+          await page.waitForSelector('[data-view=overview].selected');
+          await page.waitForFunction(
+            () => document.querySelector('.view-list').scrollTop === 0,
+          );
+          await click('.tour-toggle.active');
+        }
         await click('.hud-visibility-toggle');
         await page.locator('.mode-switch').waitFor({ state: 'hidden' });
         await click('.hud-visibility-toggle');
