@@ -48,7 +48,7 @@ const code = ts
     const noop = () => {};
     const setOverview = noop, setStats = noop, setSettings = noop, go = noop;
     const setRocketController = noop, setTeslaController = noop;
-    const setRocketChoosing = noop, setOpeningTrip = noop;
+    const setRocketChoosing = noop, setOpeningTrip = noop, setQueuedTool = noop;
     const localeRef = { current: 'en' }, labelHost = { current: null }, minimap = { current: null };
     return (${effect.replace("import('@/lib/city/engine')", 'importEngine()')})();
   }

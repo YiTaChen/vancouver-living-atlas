@@ -1854,8 +1854,20 @@ export class CityEngine {
   prioritizeTrip(mode: Departure | null, drag?: PointerEvent) {
     this.overview?.trip(mode, drag);
   }
-  suggestedTrip() {
-    this.overview?.travel.suggest();
+  overviewInteractive() {
+    this.overview?.interactive();
+  }
+  prioritizeTool(mode: 'rocket' | 'tesla') {
+    // Keep separate dynamic import boundaries so the bundler preloads
+    // only the dependencies of the selected controller.
+    if (mode === 'rocket')
+      this.overview?.tool(mode, () => import('./rocket-controller'));
+    else this.overview?.tool(mode, () => import('./tesla-controller'));
+  }
+  suggestedTrip(mode: Departure) {
+    if (this.overview?.travel.mode === mode && this.overview.travel.choosing)
+      this.overview.suggest();
+    else this.overview?.trip(mode, undefined, true);
   }
   openingControl(key: string, down: boolean) {
     this.overview?.travel.control(key, down);

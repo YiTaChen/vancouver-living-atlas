@@ -142,7 +142,7 @@ for (const scenario of scenarios) {
     } else if (scenario === 'cancel') {
       await page.locator('[data-start=walk]').click();
       await page.locator('[data-start=drive]').click();
-      await page.locator('.opening-trips button:not([data-start])').click();
+      await page.locator('[data-trip-cancel]').click();
     } else {
       await page.mouse.move(720, 385, { steps: 5 });
       await page.mouse.down();

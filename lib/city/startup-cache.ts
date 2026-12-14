@@ -59,6 +59,7 @@ export async function readPack(
   part: Part,
   signal: AbortSignal,
   urgent = false,
+  timeoutMs?: number,
 ) {
   // A stuck optional section must not block the source-based path.
   const controller = new AbortController();
@@ -67,7 +68,7 @@ export async function readPack(
   signal.addEventListener('abort', stop, { once: true });
   const timer = setTimeout(
     stop,
-    urgent ? 4000 : part === cityPack?.overview ? 30000 : 15000,
+    timeoutMs ?? (urgent ? 4000 : part === cityPack?.overview ? 30000 : 15000),
   );
   try {
     const response = await fetch('/data/startup/' + part.file, {

@@ -4,6 +4,7 @@ import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
 import { readPositions } from './startup-vertices';
 
+import { StartupShortcuts } from './startup-shortcuts';
 import { StartupTravel } from './startup-travel';
 import type { StartupInputs } from './startup-inputs';
 import type { Departure } from './startup-destinations';
@@ -22,6 +23,9 @@ const inputEvents = [
  * Temporary street samples are scoped to the opening controllers. */
 export class StartupOverview {
   readonly travel: StartupTravel;
+  private shortcuts: StartupShortcuts;
+  private viewFrame?: string;
+  private warmTimer?: ReturnType<typeof setTimeout>;
   private shadow: T.DataTexture;
   private scene = new T.Scene();
   private frame = 0;
@@ -273,6 +277,7 @@ export class StartupOverview {
         capture: true,
         passive: true,
       });
+    this.shortcuts = new StartupShortcuts(districts, queue);
     this.travel = new StartupTravel(
       city,
       scene,
@@ -307,6 +312,10 @@ export class StartupOverview {
     try {
       renderer.render(this.scene, this.travel.camera ?? camera);
       this.travel.submitted();
+      if (this.viewFrame) {
+        performance.mark('atlas.view-rendered.' + this.viewFrame);
+        this.viewFrame = undefined;
+      }
     } finally {
       renderer.shadowMap.needsUpdate = update;
     }
@@ -325,20 +334,73 @@ export class StartupOverview {
     }
   };
   view(id: string) {
+    this.changed = true;
+    this.viewFrame = id;
+    this.resumeAt = performance.now() + 850;
     this.departure = undefined;
     this.focus(id === 'overview' ? null : id, this.city.controls.target);
   }
+  interactive() {
+    this.shortcuts.interactive();
+    // Prepare the actors in the first quiet gap only. A continuous drag
+    // must never pay for speculative controller or shader initialization.
+    const quiet = () =>
+      !this.held.size &&
+      !this.travel.mode &&
+      !this.queue.paused &&
+      performance.now() - this.inputAt > 600;
+    this.warmTimer = setTimeout(() => {
+      if (quiet()) this.travel.warm(quiet);
+    }, 1150);
+  }
   connect(inputs: StartupInputs) {
     this.travel.connect(inputs);
+    this.shortcuts.start(inputs.shared);
   }
-  trip(mode: Departure | null, event?: PointerEvent) {
+  tool(mode: string, load: () => Promise<unknown>) {
+    // Imports are shared by the normal controllers. Only the current intent
+    // may consume them; a superseding choice releases the queue immediately.
+    performance.mark('atlas.request-tool.' + mode);
+    void this.queue.prioritize(async (signal) => {
+      // A stalled dynamic import must not prevent the main world from
+      // loading. The real controller awaits the same module on entry.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const loaded = await Promise.race([
+          load().then(() => true),
+          new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), 4000);
+          }),
+        ]);
+        if (!signal.aborted)
+          performance.mark(
+            (loaded ? 'atlas.module-ready.' : 'atlas.module-wait.') + mode,
+          );
+      } catch {
+        if (!signal.aborted) performance.mark('atlas.module-retry.' + mode);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
+  }
+  suggest() {
+    if (this.travel.mode) this.shortcuts.select(this.travel.mode);
+    this.travel.suggest();
+  }
+  trip(mode: Departure | null, event?: PointerEvent, shortcut = false) {
+    this.viewFrame = undefined;
     this.queue.cancel();
     this.departure = undefined;
-    this.focus(null);
-    this.resumeAt = 0;
+    this.focus(null, undefined, shortcut);
+    this.resumeAt = performance.now() + 850;
     this.travel.select(mode, event);
+    if (shortcut && mode) this.suggest();
   }
-  private focus(reason: string | null, target?: { x: number; z: number }) {
+  private focus(
+    reason: string | null,
+    target?: { x: number; z: number },
+    switchingToPreset = false,
+  ) {
     clearTimeout(this.focusTimer);
     this.inputAt = performance.now();
     let selected: District | undefined;
@@ -352,7 +414,11 @@ export class StartupOverview {
         }
       }
     }
+    if (!switchingToPreset) this.shortcuts.interrupt(selected);
+    if (this.reason !== reason || selected !== this.tile)
+      this.city.startupModels?.cancel();
     if (selected === this.tile) {
+      if (!selected) this.queue.cancel();
       if (reason && selected && reason !== 'camera') {
         this.reason = reason;
         if (this.visual) {
@@ -362,7 +428,6 @@ export class StartupOverview {
       }
       return;
     }
-    this.city.startupModels?.cancel();
     this.reason = reason ?? undefined;
     this.tile = selected;
     if (this.visual) this.scene.remove(this.visual);
@@ -381,7 +446,7 @@ export class StartupOverview {
       try {
         let geometry = this.recent.get(part.file);
         if (!geometry) {
-          const { meta, buffer } = await readPack(part, signal, true);
+          const { meta, buffer } = await this.shortcuts.read(part, signal);
           signal.throwIfAborted();
           const { count, x, z } = meta;
           if (
@@ -462,6 +527,8 @@ export class StartupOverview {
     }
   }
   dispose() {
+    clearTimeout(this.warmTimer);
+    this.shortcuts.dispose();
     this.travel.dispose();
     cancelAnimationFrame(this.frame);
     const controls = this.city.controls;

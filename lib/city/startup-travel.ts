@@ -114,14 +114,20 @@ export class StartupTravel {
     this.inputs = inputs;
     if (this.mode) this.prepare(this.mode);
   }
-  // This runs only at an idle geometry checkpoint. Do not create a queue
+  // Run in a quiet overview or at an idle geometry checkpoint. Do not create a queue
   // dependency on the flight packet, and never block an actual selection.
-  warm() {
+  warm(quiet: () => boolean = () => true) {
     if (this.mode || !this.inputs || this.local || this.closed) return;
     void this.inputs
       .prepare(false, false, false)
       .then((data) => {
-        if (this.closed || this.mode || this.local || !this.city.data.elevation)
+        if (
+          !quiet() ||
+          this.closed ||
+          this.mode ||
+          this.local ||
+          !this.city.data.elevation
+        )
           return;
         const local = this.world(data);
         this.compileActor(local, 'drive');
@@ -192,8 +198,8 @@ export class StartupTravel {
             }
             local.flight.placementKind = mode;
             local.flight.beginPlacement();
-          } else local.placement!.begin(mode);
-          this.compileActor(local, mode);
+          } else if (this.pending !== 'suggested') local.placement!.begin(mode);
+          if (this.pending !== 'suggested') this.compileActor(local, mode);
           this.ready = true;
           this.invalidate();
           performance.mark('atlas.armed.' + mode);
@@ -438,7 +444,7 @@ export class StartupTravel {
     const local = this.local!;
     if (mode === 'seaplane' || mode === 'helicopter') local.flight!.quick(mode);
     else {
-      local.placement?.finish();
+      if (local.placement?.mode) local.placement.finish();
       local.navigation!.setMode(mode, streets[mode]);
       if (local.navigation!.mode === mode) {
         local.settings.mode = mode;

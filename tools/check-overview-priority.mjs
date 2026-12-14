@@ -39,6 +39,12 @@ const mark = async (name) =>
 const capture = (name) =>
   page.screenshot({ path: dir + '/' + name + '.jpg', quality: 92 });
 try {
+  // This fault injection targets the fourth *selected* district (English
+  // Bay). Exercise Save-Data here to isolate it from optional prefetch.
+  // check-shortcut-priority covers real speculation and its cancellation.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.connection, 'saveData', { value: true });
+  });
   let held = true,
     details = 0;
   await page.route('**/data/**', async (route) => {
@@ -149,6 +155,15 @@ try {
   assert.equal(
     record.station.filter((n) => n.endsWith('/waterfront.json')).length,
     1,
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType('mark')
+        .some((m) => m.name.startsWith('atlas.shortcut-prefetch.')),
+    ),
+    false,
+    'Save-Data must suppress speculative districts',
   );
   assert.deepEqual(record.errors, []);
 } finally {

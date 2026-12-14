@@ -14,10 +14,10 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 ## 全景與地理分區如何交接
 
 1. HTML 預取帶雜湊的全景。相機、OrbitControls 與 WebGL 先接到同一塊 canvas，首幀不依賴 17 份來源、路網或站體。先呼叫一次 draw，再由 React 移除開場遮罩。優先驗收第一個受信任的輸入有改變實際 WebGL 矩陣。
-2. `tools/startup-vertices.mjs` 只為全景建立重複座標索引，逐軸、逐位元組儲存差值。`startup-vertices.ts` 還原既有三角形順序。色彩與牆面旗標由建置端寫入。每次建置都對照原始量化後座標。全景期間的 600 公尺分區與精確道路區塊是兩套資料。前者不供角色、交通、樓梯與碰撞查詢。
+2. `tools/startup-vertices.mjs` 只為全景建立重複座標索引，逐軸、逐位元組儲存差值。`startup-vertices.ts` 還原既有三角形順序。色彩與牆面旗標由建置端寫入。每次建置都對照原始量化後座標。全景期間的 600 公尺分區與精確道路區塊是兩套資料。預覽分區的路面可供臨時角色查詢高度。正式交通、樓梯和碰撞仍依賴完整資料。
 3. `StartupQueue` 提供四個背景名額。全景送出後才讀原始資料，摘要通過才取精確幾何。建築與地表各有一個 worker。道路背景佇列有兩個消費者，取下一件前依出發點或相機焦點重排。解碼失敗沿用已驗證的資料在本地重算。精確道路仍須完整組合，以固定順序交給跨區橋梁與碰撞。
 4. `StartupOverview.focus` 收到明確選擇就取最近分區。前景請求有獨立高優先通道。排隊中的背景請求、幾何安裝與下一個 CPU 階段暫停。已出發的請求可收完，正在跑的同步程式和 worker 不會被強制中斷。細節提交下一幀後恢復，背景分頁有 100 ms 退路。切換會中止過期細節，失敗或超過四秒保留全景。最近三個分區留在記憶體供回訪，離開全景即釋放。
-5. 手勢活躍時不設強制截止時間。首次呈現後先保留 1.1 秒給操作。放開手勢後保留 1.5 秒給下一次拖曳或滾輪。這些時間只限制耗時的建模任務，鏡頭會立刻更新。選擇模式會解除前一個手勢的保留時間。開始移動後的 900 ms、持續按鍵、拖曳或觸控仍優先。橋梁、匝道、植被、地標、店面與交通透過 `startup-steps.ts` 在子步驟之間檢查經過時間。8 ms 是讓出執行權的檢查值，單一步驟與首次 GPU 繪製仍可花更久。離線建置與幾何稽核同步跑完相同的產生器。
+5. 手勢活躍時不設強制截止時間。首次呈現後先保留 1.1 秒給操作。放開手勢後保留 1.5 秒給下一次拖曳或滾輪。這些時間只限制耗時的建模任務，鏡頭會立刻更新。改選模式或景點時為後續操作保留 850 ms。開始移動後的 900 ms、持續按鍵、拖曳或觸控仍優先。橋梁、匝道、植被、地標、店面與交通透過 `startup-steps.ts` 在子步驟之間檢查經過時間。8 ms 是讓出執行權的檢查值，單一步驟與首次 GPU 繪製仍可花更久。離線建置與幾何稽核同步跑完相同的產生器。
 6. `startup-models.ts` 先保留選定站體的原始資料。`skytrain-travel.ts` 取出後仍須驗證與對齊路線，模型只供一個引擎使用。若資料未到、逾時或下載失敗，正常站體管線可以自行取得。各站的 station 標記表示站體已接入，乘客控制另外驗收。
 
 | 觸發 | 在全景期間就能進行 | 完整城市負責 |
@@ -29,9 +29,28 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 | 步行、開車、船、水上飛機、直升機 | 按下立即準備控制器。可拖放、二次選點或另按建議地點。所選位置決定 600 公尺分區 | 交接現在的位置、朝向、速度、鏡頭距離或飛行狀態，補齊交通和互動 |
 | 回到全景、改選或銷毀引擎 | 取消過期分區且不覆蓋新目標。城市接手時釋放預覽幾何 | 保留原始相機與控制器，依設定移除全景縮放界線 |
 
+### 四份捷徑分區的啟動條件
+
+全景可操作是硬條件。請維持下列先後關係，避免將捷徑檔加到 HTML 的 preload、首景 Promise、初始模組靜態匯入或首幀繪製相依。使用者不必先動滑鼠。
+
+1. `StartupOverview` 裝好輸入事件並送出全景，`app/page.tsx` 提交含操作面板的畫面並移除開場遮罩。連續兩次動畫幀檢查頁面在前景、畫布已掛載且尺寸正常，並以 `elementFromPoint` 確認地圖能收到指標。第二次檢查通過才觸發 `CityEngine.overviewInteractive()`。背景頁籤及遮住操作面的載入層均不能提前放行。
+2. `StartupShortcuts.start` 只預約一個背景名額。預載須同時等候 `atlas.overview-interactive` 與 `StartupInputs.shared` 的建物及地形完成。水域、道路、飛行的共用索引仍可在首景送出後讀取。共用索引與這四包用途不同。啟用 Save-Data 時跳過自動預載，點選仍可取用。
+3. 閒置時逐包低優先讀取，檢查雜湊與解壓，最多保留四份原始分區。直到真的選擇目的地、移動過界或近距離觀察，才建立幾何、碰撞取樣及繪製。最近三份幾何快取另計。正式場景接手或開場中止時釋放。
+4. 點選地名立即要求對應控制器與目的地，操作面已開放時不必等共用地形下載完才請求分區。若按下發生在第二次畫面檢查之前，只保留最新目標。點相同區塊共用傳輸或快取，點其他區塊則取消過時的預測。切換後暫緩 320 ms 才繼續補缺，前景任務尚在進行時繼續等待。已送出的共用下載、動態匯入、正在跑的同步工作無法一概搶斷。可選分區逾時為 4 秒，失敗保留低精度地圖，後續明確選擇可重試。
+5. 極早點選火箭或 Tesla 先下載對應程式。4 秒後仍未到達則放開背景佇列，避免卡住完整城市。實際載具仍須完整世界的地表、道路或建築。改選景點、其他功能、取消或 Escape 都會撤銷原意圖。正式世界接手後，行進中可從頂部地標選單直接到 20 個視角，手機為地圖釘。Tesla 正在建立正式控制器的短暫期間保留原有進入保護。
+
+| 自動順序 | 捷徑 | 分區中心 x, z（公尺） | 此版分區 | 壓縮位元組 |
+|---|---|---|---|---:|
+| 1 | Gastown 步行與 Harbour Road 直升機 | 1200, 0 | detail-14 | 281,984 |
+| 2 | Robson 開車 | 600, 0 | detail-10 | 290,038 |
+| 3 | Coal Harbour 搭船 | 0, −1200 | detail-47 | 64,760 |
+| 4 | Coal Harbour 水上飛機 | 600, −600 | detail-21 | 42,631 |
+
+本版合計 679,413 位元組，不含 HTTP 標頭。使用者手動搶先或中途放棄可能改變總傳輸量。分區中心僅供預判。步行及直升機共區，兩個港區出發點分屬不同區。Waterfront 也可重用 detail-14，站內模型另有獨立請求。更改出生點、橋面合法性、地圖座標系或分區格線時，請對照實際落點修改 `startup-shortcuts.ts` 的 centres，並重跑五個捷徑。執行時依 manifest 座標找檔案，避免綁定會變動的內容雜湊。
+
 ### 從第一次按下到完整世界
 
-入口為 `app/page.tsx` 的 `chooseOpening`。程式透過 `CityEngine.prioritizeTrip` 到 `StartupOverview.trip` 及 `StartupTravel.select`。按鈕使用 pointerdown，以涵蓋尚未放手的拖曳，鍵盤啟動則使用 click。圖示下的 Gastown、Robson 等地名只提供捷徑，按下圖示不會自行出發。首次按下不需要知道最後目的地。
+自選落點入口為 `app/page.tsx` 的 `chooseOpening`，下排地名則由 `shortcut` 直接呼叫 `CityEngine.suggestedTrip`。程式透過 `CityEngine.prioritizeTrip` 到 `StartupOverview.trip` 及 `StartupTravel.select`。按鈕使用 pointerdown，以涵蓋尚未放手的拖曳，鍵盤啟動則使用 click。圖示下的 Gastown、Robson 等地名只提供捷徑，按下圖示不會自行出發。首次按下不需要知道最後目的地。
 
 | 行為 | 需要的資料與工作 | 可以稍後完成 |
 |---|---|---|
@@ -40,7 +59,7 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 | 步行、汽車 | 船使用的共用地理資料，另加 travel-streets 的路網、橋面和建議街段 | 不等 air、正式交通、行人或完整城市地表校正 |
 | 水上飛機、直升機 | 上述兩組及 travel-air 的建築高度、橋體體積。依所選機型檢查放置 | 地標在首景共用繪製批次，飛行碰撞另分為 40 公尺的小組。正式世界另有精確幾何 |
 | 游標與放下 | 有效預覽停留 100 ms 就優先取分區。放下立即採所選區域，移動跨區重排。早於下載的放下保留原始畫面位置與鏡頭 | 陸地或水面先可用。路面抵達後用當地三角形建索引，排除站體外殼。海面上可能沒有道路分區 |
-| 閒置與交接 | 地面校正前的安全檢查點預建臨時操控器。正在選點時保留該手勢直到放下或取消。移動中使用原本的導航、船或飛行邏輯 | 完整場景接手後釋放臨時角色、事件、相機、地表和 GPU 資源。設定中的畫質檔位仍由玩家決定 |
+| 閒置與交接 | 可操作後 1.15 秒若近 600 ms 無輸入且未在選點或旅程中，嘗試預建臨時地面操控器。地面校正前仍保留一次檢查。正在選點時保留該手勢直到放下或取消。移動中使用原本的導航、船或飛行邏輯 | 完整場景接手後釋放臨時角色、事件、相機、地表和 GPU 資源。設定中的畫質檔位仍由玩家決定 |
 
 `tools/startup-launch.mjs` 於建置時產生資料。flightBuildingVolumes 與原始輪廓都先去掉封閉尾點。只有完全一致者可改存原始資料索引，幾何處理後有差異的多邊形必須保留。建物與地形下載及解析共用一次，摘要不符不能套索引。若臨時包失效，等正式控制器重驗已選位置。禁止在失敗後把任意位置替換成建議地點。
 
@@ -49,6 +68,9 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 `SkyTrainWorldTravel.prepareOpenings` 先把開口數為零的材質掛到城市，在第一輪編譯後再用著色器的 uniform更新各站開口。`buildPathSteps` 每段路線之間讓瀏覽器繪製，七站逐一移交。Waterfront 的門洞裁切先排除不相交的三角形，命中的面保留原插值演算法。站體完成不代表所有樓層、遊戲功能或列車都已可操作。
 
 ### 量測定義
+
+- `atlas.overview-submitted` 表示送出首景，`atlas.overview-interactive` 通過操作面檢查。比較 Resource Timing 的分區 startTime，並獨立確認真實拖曳改變 WebGL 矩陣。
+- `atlas.shortcut.<mode>` 到 `atlas.playable.<mode>` 是點地名處理器到第一個可玩畫面提交。分開看即點和預載後的數據。`shortcut-prefetch`、`promote`、`join`、`cached`、`hit`、`cancel` 依序用於記錄預測、主動讀取、共用進行中請求、快取完成、快取命中和中止。另用 `atlas.select-view.<id>` 到 `atlas.view-rendered.<id>` 觀察景點鏡頭切換。
 
 - `atlas.arm.<mode>` 是使用者按下模式，`atlas.armed.<mode>` 是選點可判斷。經過這段時間仍可能正在拖曳。
 - 用最後一次可信 pointerup 與 `atlas.playable.<mode>` 之差判斷落點到第一個送出的可玩畫面。用 `atlas.moved.<mode>`、經緯度或飛行動力確認實際操控。光看 React 狀態不能驗證移動。
@@ -65,10 +87,11 @@ node --test tests/startup-stream.test.mjs
 node tools/check-overview-motion.mjs http://127.0.0.1:34802/ .cache/stream/motion.json
 node tools/check-overview-pauses.mjs http://127.0.0.1:34802/ .cache/stream/pauses.json
 node tools/check-overview-priority.mjs http://127.0.0.1:34802/ .cache/stream/priority
+node tools/check-shortcut-priority.mjs http://127.0.0.1:34802/ .cache/stream/shortcuts
 node tools/check-opening-placement.mjs http://127.0.0.1:34802/ .cache/stream/placement
 ```
 
-第一個瀏覽器測例使用 20 Mbps、35 ms、冷快取，透過真實滑鼠事件記錄每幀第一個 modelViewMatrix。這些數字量到瀏覽器提交，無法得知螢幕實際亮起的時間。第二個測例記錄 15 組移入、按下與第一段拖動的往返時間。第三個測例刻意扣住 GIS 與前景請求，驗證暫停、恢復、改選、損壞退路、最近三區回訪與站體重用。
+第一個瀏覽器測例使用 20 Mbps、35 ms、冷快取，透過真實滑鼠事件記錄每幀第一個 modelViewMatrix。這些數字量到瀏覽器提交，無法得知螢幕實際亮起的時間。第二個測例記錄 15 組移入、按下與第一段拖動的往返時間。第三個測例啟用 Save-Data 隔離預載，刻意扣住 GIS 與前景請求，驗證暫停、恢復、改選、損壞退路、最近三區回訪與站體重用。第四個測例依序驗證隱藏畫布、可見但被遮罩擋住、冷點、五捷徑共用四包、阻塞飛行改選船及 Science World、攔截選用模組再改選、手機與桌面交接、火箭選單及 Tesla 交接後前往 Waterfront。冷點和預載後的桌面測例使用完整請求流程。其他測例暫扣 parks 以控制交接時機。
 
 ## 各功能的父條件與可拆位置
 

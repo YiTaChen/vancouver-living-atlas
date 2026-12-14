@@ -8,7 +8,7 @@ export class StartupInputs {
   constructor(
     private parts: TravelParts,
     private signal: AbortSignal,
-    private shared: Promise<unknown>,
+    readonly shared: Promise<unknown>,
     queue: StartupQueue,
     private matches: () => boolean,
   ) {
