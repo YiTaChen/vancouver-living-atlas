@@ -515,7 +515,11 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       if (this.disposed || vehicle.detail !== train) return;
       this.captureLights(train.group);
       this.applyPose(vehicle);
-      await this.precompile(train.group);
+      // captureLights hides the cabin lamps and uses the fixed city light
+      // pool. Warm only the arriving train against the existing city lights.
+      // Recompiling the entire world here also queues unrelated, short-lived
+      // programs as passengers move between the street and the station.
+      await this.city.prepareScenePrograms(train.group);
       if (this.disposed || vehicle.detail !== train) return;
       vehicle.prepared = true;
     } catch {

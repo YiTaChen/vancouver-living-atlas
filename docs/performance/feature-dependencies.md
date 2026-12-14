@@ -154,6 +154,8 @@ node tools/check-opening-placement.mjs http://127.0.0.1:34802/ .cache/stream/pla
 
 兩份路線資料可同時下載。站點 JSON 的 fetchStation 回呼會立即讀取 routeData 執行 adaptSkyTrainStationFrame。若兩者在同一層 Promise.all 等待結束才賦值，會出現 Route unavailable。先設定 routeData，再並行 describe 七站，依固定順序建路徑和掛接站體。站名標記在開口與建築替換更新後發出。它不代表已經完成上車、等車、換乘或離站。驗收用 `tests/world-transit-integration.test.mjs`，包含原生步行、門、座位和轉乘邊界。
 
+世界模式的列車載入車廂後，先由 `captureLights` 隱藏車內獨立燈光，沿用城市已有的四盞共用燈，再以 `prepareScenePrograms(train.group)` 只編譯新車廂，目標場景仍為全城。完成前使用外部列車模型，禁止提早上車。獨立站體與換乘流程若會改變可見燈光，仍須走原本的全場景準備。回歸時從 Waterfront 入口步行後切回全景，再從廣場進圖書館，檢查 WebGL 警告與控制列遮擋。地形或建物產生器新增讓出點時，離線建模與測試也需完整跑完迭代器，避免只執行第一段。
+
 ## 組建與退路
 
 - Node 版本見 package.json。執行 `npm ci`、`npm run build:firebase`，此命令只建置和檢查，不發布。一般 `npm run build` 也會重建資料。開發模式先 `npm run build:city` 再 `ATLAS_BAKED=1 npm run dev`。更改來源或產生器後要重新執行兩步。不要提交生成的二進位檔。

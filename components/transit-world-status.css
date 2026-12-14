@@ -11,6 +11,12 @@
   pointer-events: none;
   font-size: 13px;
 }
+/* The desktop travel selector occupies the upper row. Keep the station
+   panel and its collapse button clear of the aircraft and rocket controls. */
+.atlas:not(.touch-ui):has(.mode-switch:not([hidden])[data-panel-collapsed='false'])
+  .transit-world-status {
+  top: 174px;
+}
 .transit-world-status strong {
   display: flex;
   align-items: center;

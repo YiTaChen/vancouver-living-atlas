@@ -1579,8 +1579,9 @@ export class CityEngine {
   prepareTravelOccluders(group: THREE.Object3D) {
     this.travelOcclusion?.refresh([group]);
   }
-  prepareScenePrograms() {
-    return prepareScenePrograms(this.renderer, this.scene, this.camera, {
+  prepareScenePrograms(subject: THREE.Object3D = this.scene) {
+    return prepareScenePrograms(this.renderer, subject, this.camera, {
+      targetScene: this.scene,
       signal: this.loadAbort.signal,
       unavailable: () => this.disposed || this.contextLost,
     });
