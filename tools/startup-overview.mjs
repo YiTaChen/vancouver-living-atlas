@@ -11,7 +11,7 @@ export function saveOverview(
   roads,
   readPositions,
   inset,
-  { deferred, trees, extraTrees },
+  { deferred, owners, stationEnvelope, stationOwner, trees, extraTrees },
 ) {
   const arrays = [],
     layers = [];
@@ -64,10 +64,13 @@ export function saveOverview(
     const positions = [],
       colors = [];
     root.updateMatrixWorld(true);
-    root.traverseVisible((m) => {
+    function append(m) {
+      // The station travels with the district instead of the landmark layer.
+      const station = m.parent === stationEnvelope;
       if (
         !m.isMesh ||
         m.isInstancedMesh ||
+        (station && !building) ||
         roads.includes(m) ||
         m.name === 'Geographic ground paths'
       )
@@ -76,6 +79,7 @@ export function saveOverview(
         p = g.attributes.position,
         n = g.attributes.normal,
         c = g.attributes.color;
+      const body = m === e.data.rocketBuildingMesh;
       const matrix = new T.Matrix3().getNormalMatrix(m.matrixWorld);
       const ix = (i) => (g.index ? g.index.getX(i) : i);
       const a = new T.Vector3(),
@@ -84,10 +88,11 @@ export function saveOverview(
       for (let i = 0; i < (g.index?.count ?? p.count); i += 3) {
         // Body geometry is non-indexed. Skip whole vertex spans, never
         // individual faces, so the skyline has no partially drawn buildings.
-        if (m === e.data.rocketBuildingMesh && deferred.has(i)) {
+        if (body && deferred.has(i)) {
           i += deferred.get(i) - 3;
           continue;
         }
+        const owner = body ? owners[i] : station ? stationOwner : 0;
         if (minArea) {
           a.fromBufferAttribute(p, ix(i));
           b.fromBufferAttribute(p, ix(i + 1));
@@ -102,7 +107,7 @@ export function saveOverview(
           else normal.set(0, 1, 0);
           if (c) color.fromBufferAttribute(c, k);
           else color.copy(m.material.color ?? new T.Color(0xd6e1db));
-          const wall = building && Math.abs(normal.y) < 0.5;
+          const wall = building && !station && Math.abs(normal.y) < 0.5;
           if (wall) color.lerp(new T.Color(0x7aabbd), 0.34);
           color.multiplyScalar(
             (0.51 + 0.78 * Math.max(0, normal.dot(sun))) * (wall ? 0.83 : 1),
@@ -112,10 +117,12 @@ export function saveOverview(
             Math.round(pt.y * 8),
             Math.round(pt.z * scale),
           );
-          colors.push(color.getHex() | (wall ? 1 << 24 : 0));
+          colors.push(color.getHex() | ((2 * owner + Number(wall)) << 24));
         }
       }
-    });
+    }
+    root.traverseVisible(append);
+    if (building) stationEnvelope.traverseVisible(append);
     // Single contiguous stream per channel compresses repeated roof heights,
     // flat colours and alternating wall endpoints without a JS decode loop.
     if (building || root === e.landmarks) cast(positions, scale);
@@ -128,7 +135,7 @@ export function saveOverview(
     }
     const { unique, bytes } = packPositions(positions, readPositions);
     layers.push({ count, scale, unique });
-    // Write exactly the linear RGB and wall flag consumed by the GPU.
+    // The wall byte holds the flag in bit 0 and its district in bits 1–7.
     const rgba = new Uint8Array(count * 4);
     for (let i = 0; i < count; i++) {
       const code = colors[i];

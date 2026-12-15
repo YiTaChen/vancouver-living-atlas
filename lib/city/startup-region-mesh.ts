@@ -1,0 +1,218 @@
+import * as T from 'three';
+import type { CityEngine } from './engine';
+import { SiwashRockDetail } from './siwash-rock-detail';
+import { readPositions } from './startup-vertices';
+import { wetlandMap, mapWetlandUV } from './beaver-lake-wetland';
+
+type Surface = {
+  emissive?: number;
+  intensity?: number;
+  night?: number;
+  opacity?: number;
+  depthWrite?: false;
+  basic: boolean;
+  roughness: number;
+  metalness: number;
+  side: T.Side;
+  cast: boolean;
+  receive: boolean;
+  wetland?: Parameters<typeof wetlandMap>[0];
+};
+type Batch = { surface: Surface; count: number; unique: number; scale: number };
+type Packet = {
+  version: number;
+  x: number;
+  z: number;
+  layers: Batch[][];
+  siwash: boolean;
+};
+
+// The same half-open cut applies to colour and directional-shadow draws.
+// Neighbouring parcels can arrive in any order, including at a shared edge.
+function clipCell(material: T.Material) {
+  material.customProgramCacheKey = () => 'atlas-local-map-v2';
+  material.onBeforeCompile = (s) => {
+    s.vertexShader =
+      'varying vec2 tileXZ;\n' +
+      s.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\ntileXZ=position.xz;',
+      );
+    s.fragmentShader =
+      'varying vec2 tileXZ;\n' +
+      s.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if(any(lessThan(tileXZ,vec2(-300.))) || any(greaterThanEqual(tileXZ,vec2(300.)))) discard;`,
+      );
+  };
+}
+
+export class RegionMeshes {
+  private materials = new Map<
+    string,
+    T.MeshStandardMaterial | T.MeshBasicMaterial
+  >();
+  private night = new Map<T.MeshStandardMaterial, number>();
+  private depth = new T.MeshDepthMaterial();
+  private rock?: SiwashRockDetail;
+  private camera: T.Camera;
+
+  constructor(private city: CityEngine) {
+    clipCell(this.depth);
+    this.camera = city.camera;
+  }
+
+  private material(surface: Surface) {
+    const key = JSON.stringify(surface);
+    let m = this.materials.get(key);
+    if (!m) {
+      const common = {
+        side: surface.side,
+        vertexColors: true,
+        transparent: surface.opacity !== undefined,
+        opacity: surface.opacity ?? 1,
+        depthWrite: surface.depthWrite ?? true,
+      };
+      m = surface.basic
+        ? new T.MeshBasicMaterial(common)
+        : new T.MeshStandardMaterial({
+            ...common,
+            emissive: surface.emissive ?? 0,
+            emissiveIntensity: surface.intensity ?? 1,
+            roughness: surface.roughness,
+            metalness: surface.metalness,
+            map: surface.wetland ? wetlandMap(surface.wetland) : null,
+          });
+      if (surface.night && m instanceof T.MeshStandardMaterial)
+        this.night.set(m, surface.night);
+      clipCell(m);
+      this.materials.set(key, m);
+    }
+    return m;
+  }
+
+  read(meta: Packet, buffer: ArrayBuffer, offset: number) {
+    if (
+      meta.version !== 2 ||
+      !Array.isArray(meta.layers) ||
+      meta.layers.length !== 2 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      offset > buffer.byteLength
+    )
+      throw Error('Invalid region packet');
+    const layer = (batches: Batch[]) => {
+      if (!Array.isArray(batches)) throw Error('Invalid local mesh layer');
+      const group = new T.Group();
+      for (const { count, unique, scale, surface } of batches) {
+        if (
+          !Number.isSafeInteger(count) ||
+          count <= 0 ||
+          count % 3 ||
+          !Number.isSafeInteger(unique) ||
+          unique <= 0 ||
+          unique > count ||
+          !Number.isFinite(scale) ||
+          scale <= 0 ||
+          offset + 6 * unique + 9 * count > buffer.byteLength ||
+          ![T.FrontSide, T.BackSide, T.DoubleSide].includes(surface.side) ||
+          !Number.isFinite(surface.roughness) ||
+          !Number.isFinite(surface.metalness)
+        )
+          throw Error('Invalid local mesh');
+        const { coords, indices, next } = readPositions(
+          buffer,
+          offset,
+          count,
+          unique,
+        );
+        const pos = new Float32Array(3 * count);
+        for (let i = 0; i < count; i++) {
+          const j = indices[i];
+          pos[i * 3] = coords[j] / scale;
+          pos[i * 3 + 1] = coords[j + unique] / 64;
+          pos[i * 3 + 2] = coords[j + unique * 2] / scale;
+        }
+        const g = new T.BufferGeometry();
+        g.setAttribute('position', new T.BufferAttribute(pos, 3));
+        g.setAttribute(
+          'color',
+          new T.BufferAttribute(
+            new Uint8Array(buffer, next, 3 * count),
+            3,
+            true,
+          ),
+        );
+        g.setAttribute(
+          'normal',
+          new T.BufferAttribute(
+            new Int8Array(buffer, next + 3 * count, 3 * count),
+            3,
+            true,
+          ),
+        );
+        offset = next + 6 * count;
+        if (surface.wetland) mapWetlandUV(g, surface.wetland, meta.x, meta.z);
+        const mesh = new T.Mesh(g, this.material(surface));
+        mesh.castShadow = surface.cast;
+        mesh.receiveShadow = surface.receive;
+        if (surface.cast) mesh.customDepthMaterial = this.depth;
+        group.add(mesh);
+      }
+      return group;
+    };
+    const terrain = layer(meta.layers[0]),
+      models = layer(meta.layers[1]);
+    if (offset !== buffer.byteLength)
+      throw Error('Unexpected local map length');
+    if (meta.siwash) {
+      const landmarks = new T.Group();
+      const city = this.city;
+      const currentCamera = () => this.camera;
+      this.rock = new SiwashRockDetail({
+        landmarks,
+        renderer: this.city.renderer,
+        get settings() {
+          return city.settings;
+        },
+        get camera() {
+          return currentCamera();
+        },
+      });
+      // Its selection bounds and native placement are in world coordinates.
+      landmarks.position.set(-meta.x, 0, -meta.z);
+      models.add(landmarks);
+    }
+    return { terrain, models };
+  }
+
+  update(camera: T.Camera = this.city.camera) {
+    this.camera = camera;
+    this.rock?.update();
+    for (const [m, intensity] of this.night)
+      m.emissiveIntensity = this.city.uniforms.night.value * intensity;
+  }
+
+  release(terrain: T.Group, models: T.Group) {
+    if (this.rock?.holder.parent?.parent === models) {
+      this.rock.dispose();
+      this.rock = undefined;
+    }
+    for (const group of [terrain, models])
+      for (const child of group.children)
+        if (child instanceof T.Mesh) child.geometry.dispose();
+  }
+
+  dispose() {
+    this.rock?.dispose();
+    this.rock = undefined;
+    this.depth.dispose();
+    for (const material of this.materials.values()) {
+      material.map?.dispose();
+      material.dispose();
+    }
+    this.night.clear();
+    this.materials.clear();
+  }
+}

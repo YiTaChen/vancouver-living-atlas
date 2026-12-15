@@ -6,6 +6,8 @@ import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
 import { readPositions } from './startup-vertices';
 
+import { DistrictRenderer, type DistrictView } from './startup-district-render';
+import { StartupLighting } from './startup-lighting';
 import { StartupRegions } from './startup-regions';
 import { localView, nearestCell } from './startup-focus';
 import { makeSeaGeometry, openingSea } from './water-waves';
@@ -62,12 +64,15 @@ export class StartupOverview {
     this.invalidate();
   };
   private tile?: District;
-  private visual?: T.Mesh;
+  private visual?: DistrictView;
+  private districtRenderer: DistrictRenderer;
+  private lighting: StartupLighting;
+  private owner = { value: 0 };
   private drawn?: string;
+  private readyMarked = false;
   private reason?: string;
-  private surface: T.MeshBasicMaterial;
   private centre = new T.Vector2(1e6, 1e6);
-  private recent = new Map<string, T.BufferGeometry>();
+  private recent = new Map<string, DistrictView>();
   private departure?: { x: number; z: number };
   get priorityTarget() {
     return this.departure ?? this.city.controls.target;
@@ -119,10 +124,17 @@ export class StartupOverview {
     this.baseBuildings = meta.buildings ?? 0;
     this.baseTrees = meta.trees;
     const scene = this.scene;
-    this.regions = new StartupRegions(scene, districts, meta.extraTrees, () => {
-      this.changed = true;
-      this.lastHud = -Infinity;
-    });
+    this.regions = new StartupRegions(
+      city,
+      scene,
+      districts,
+      meta.extraTrees,
+      () => {
+        this.changed = true;
+        this.lastHud = -Infinity;
+      },
+    );
+    this.districtRenderer = new DistrictRenderer(city);
     this.home = city.controls.target.clone();
     scene.background = new T.Color(0xc4deea);
     scene.fog = new T.FogExp2(0xc4deea, 0.000035);
@@ -133,6 +145,7 @@ export class StartupOverview {
     this.sea = openingSea(sea.material);
     sea.rotation.x = -Math.PI / 2;
     scene.add(sea);
+    this.lighting = new StartupLighting(city, scene, sea);
     const shadow = (this.shadow = new T.DataTexture(
       new Uint8Array(buffer, buffer.byteLength - meta.size ** 2),
       meta.size,
@@ -141,30 +154,39 @@ export class StartupOverview {
     ));
     shadow.magFilter = shadow.minFilter = T.LinearFilter;
     shadow.needsUpdate = true;
-    const surface = (this.surface = new T.MeshBasicMaterial({
+    const surface = new T.MeshBasicMaterial({
       vertexColors: true,
       side: T.DoubleSide,
       toneMapped: false,
-    }));
+    });
     // Directional lighting is baked in linear space. Floor bands are evaluated
     // only on walls and fade with pixel footprint to avoid moiré in the skyline.
     const light = (material: T.MeshBasicMaterial, walls: boolean) => {
       material.customProgramCacheKey = () =>
         walls ? 'atlas-wall' : 'atlas-street';
       material.onBeforeCompile = (s) => {
+        if (walls) s.uniforms.districtOwner = this.owner;
         if (!walls) s.uniforms.districtCentre = { value: this.centre };
         s.uniforms.sunMap = { value: shadow };
         s.uniforms.sunProjection = {
           value: new T.Vector3(...meta.sunXZ, meta.span),
         };
         s.vertexShader =
-          (walls ? 'attribute float wall;' : '') +
+          (walls ? 'attribute float wall; uniform float districtOwner;' : '') +
           `varying vec4 atlasPos;
       ` +
           s.vertexShader.replace(
             '#include <begin_vertex>',
             `#include <begin_vertex>
-       atlasPos=vec4((modelMatrix*vec4(position,1.)).xyz,${walls ? 'wall' : '0.'});`,
+       atlasPos=vec4((modelMatrix*vec4(position,1.)).xyz,${walls ? 'mod(wall,2.)' : '0.'});`,
+          );
+        // Upper bits identify the packet owning each complete building. Hide
+        // it only after its measured replacement is ready, including at seams.
+        if (walls)
+          s.vertexShader = s.vertexShader.replace(
+            '#include <project_vertex>',
+            `#include <project_vertex>
+          if(districtOwner>0. && floor(wall*0.5)==districtOwner) gl_Position=vec4(2.,2.,2.,1.);`,
           );
         s.fragmentShader =
           `varying vec4 atlasPos;
@@ -232,6 +254,9 @@ export class StartupOverview {
         g,
         index === 1 || index === 4 ? regionalBase : surface,
       );
+      // Normal overrides bypass the vertex/fragment masks on these baked
+      // silhouettes. Only the measured replacements contribute local AO.
+      mesh.userData.excludeFromSSAO = true;
       mesh.frustumCulled = false;
       if (index === 1) land = mesh;
       if (index === 3) buildings.add(mesh);
@@ -252,6 +277,7 @@ export class StartupOverview {
         toneMapped: false,
       }),
     );
+    ribbons.userData.excludeFromSSAO = true;
     light(ribbons.material, false);
     ribbons.scale.setScalar(0.25);
     scene.add(ribbons);
@@ -271,7 +297,6 @@ export class StartupOverview {
       meta.trees,
     );
     const mat = new T.Matrix4();
-    this.regions.baseForest = trees;
     for (let j = 0; j < trees.length; j += 4) {
       const i = j / 4,
         h = Math.abs(trees[j + 3]) / 4;
@@ -300,24 +325,16 @@ export class StartupOverview {
           .multiplyScalar(0.8 + 0.12 * (i % 5)),
       );
     }
+    canopy.userData.excludeFromSSAO = trunks.userData.excludeFromSSAO = true;
     canopy.frustumCulled = trunks.frustumCulled = false;
     this.regions.maskBase(canopy.material, true);
     this.regions.maskBase(trunks.material, true);
     scene.add(canopy, trunks);
     this.syncLayers = () => {
-      this.regions.settings(
-        city.settings.buildings,
-        city.settings.trees,
-        surface.color,
-      );
+      this.regions.settings(city.settings.buildings, city.settings.trees);
       buildings.visible = landmarks.visible = city.settings.buildings;
       canopy.visible = trunks.visible = city.settings.trees;
-      const detail = this.visual?.geometry;
-      if (detail)
-        detail.setDrawRange(
-          0,
-          city.settings.buildings ? Infinity : detail.userData.pavement,
-        );
+      if (this.visual) this.visual.buildings.visible = city.settings.buildings;
     };
     this.tint = (night, overcast) => {
       const light = (overcast ? 0.74 : 1) * (1 - 0.86 * night);
@@ -368,15 +385,22 @@ export class StartupOverview {
     this.syncLayers();
     this.changed = true;
   }
+  private render(time: number) {
+    if (this.tile || this.travel.mode) {
+      this.lighting.render(time, this.travel.activeWorld);
+    } else {
+      this.city.renderer.render(
+        this.scene,
+        this.travel.camera ?? this.city.camera,
+      );
+    }
+  }
   screenshot() {
-    this.city.renderer.render(
-      this.scene,
-      this.travel.camera ?? this.city.camera,
-    );
+    this.render(performance.now());
     return this.city.renderer.domElement.toDataURL('image/png');
   }
   private draw = () => {
-    const { renderer, camera, controls, container } = this.city;
+    const { camera, controls, container } = this.city;
     if (this.city.disposed || this.city.contextLost) return;
     this.frame = requestAnimationFrame(this.draw);
     if (document.hidden || this.city.pageSuspended) return;
@@ -398,9 +422,13 @@ export class StartupOverview {
         this.travel.camera ?? camera,
         this.priorityTarget,
       );
+    this.regions.prepare(this.travel.camera ?? camera);
     if (
       this.tile &&
-      (distance < 1600 || this.travel.active) &&
+      (distance < 1600 ||
+        this.travel.active ||
+        this.regions.active ||
+        this.visual) &&
       time - this.lastWaterFrame >= 50
     ) {
       this.lastWaterFrame = time;
@@ -412,10 +440,10 @@ export class StartupOverview {
       this.lastHud = time;
       const clock = this.city.clock;
       const before = Math.floor(clock.hour * 60);
-      clock.tick(time);
+      if (this.regions.active || this.visual) this.city.tickClock(time);
+      else clock.tick(time);
       const minuteChanged = before !== Math.floor(clock.hour * 60);
-      // Advance the same clock without updating the full sky or shadows in
-      // the background. The overview only needs a redraw around twilight.
+      // A distant panorama only needs its baked tint updated at twilight.
       if (minuteChanged) {
         const next = sampleAtmosphere(clock.hour).night;
         if (next !== this.night) this.settingsChanged(next);
@@ -444,12 +472,12 @@ export class StartupOverview {
         stats.distance = distance;
         stats.heading = heading;
         stats.clock = this.city.clock.snapshot();
-        const detail = this.visual?.geometry.userData;
+        const detail = this.visual;
         // Background construction owns city.stats. Publish only the visible
         // layers here and leave the final scene counters intact for handoff.
         this.city.onStats({
           ...stats,
-          buildings: this.baseBuildings + (detail?.buildings ?? 0),
+          buildings: this.baseBuildings + (detail?.extraBuildings ?? 0),
           trees: this.baseTrees + this.regions.extraTrees,
         });
       }
@@ -463,19 +491,31 @@ export class StartupOverview {
     this.lastWidth = container.clientWidth;
     this.lastHeight = container.clientHeight;
     this.changed = false;
-    const update = renderer.shadowMap.needsUpdate;
-    try {
-      renderer.render(this.scene, this.travel.camera ?? camera);
-      this.renderedFrames++;
-      this.regions.submitted();
-      this.travel.submitted();
-      this.city.updateLabels();
-      if (this.viewFrame) {
-        performance.mark('atlas.view-rendered.' + this.viewFrame);
-        this.viewFrame = undefined;
-      }
-    } finally {
-      renderer.shadowMap.needsUpdate = update;
+    this.render(time);
+    this.renderedFrames++;
+    this.regions.submitted();
+    // Only report the first fully textured primary draw. The watchdog and
+    // background queue never wait on optional maps, failures or neighbours.
+    if (
+      !this.readyMarked &&
+      this.tile?.region &&
+      this.regions.active &&
+      this.visual?.texturesReady &&
+      this.city.detailedTrees?.detailReady
+    ) {
+      performance.mark('atlas.region-ready.' + this.tile.region.file, {
+        detail: {
+          quality: this.city.settings.quality,
+          texturedTrees: this.city.detailedTrees.hidden.size,
+        },
+      });
+      this.readyMarked = true;
+    }
+    this.travel.submitted();
+    this.city.updateLabels();
+    if (this.viewFrame) {
+      performance.mark('atlas.view-rendered.' + this.viewFrame);
+      this.viewFrame = undefined;
     }
     if (this.drawn) {
       performance.mark('atlas.detail-rendered.' + this.drawn);
@@ -588,7 +628,9 @@ export class StartupOverview {
     this.reason = reason ?? undefined;
     this.regions.clear();
     this.tile = selected;
-    if (this.visual) this.scene.remove(this.visual);
+    this.readyMarked = false;
+    this.visual?.group.removeFromParent();
+    this.owner.value = 0;
     this.visual = undefined;
     this.lastHud = -Infinity;
     this.travel.surface();
@@ -604,76 +646,26 @@ export class StartupOverview {
     void this.queue.prioritize(async (signal) => {
       const regional = this.regions.select(part, signal);
       try {
-        let geometry = this.recent.get(part.file);
-        if (!geometry) {
-          const { meta, buffer } = await this.shortcuts.read(part, signal);
+        let view = this.recent.get(part.file);
+        if (!view) {
+          const packet = await this.shortcuts.read(part, signal);
           signal.throwIfAborted();
-          const {
-            count,
-            x,
-            z,
-            buildings = 0,
-            bodyVertices = 0,
-            station = 0,
-          } = meta;
-          const pavement = count - station * 3 - bodyVertices;
-          if (
-            x !== part.x ||
-            z !== part.z ||
-            !Number.isInteger(count) ||
-            count % 3 ||
-            ![buildings, bodyVertices, station].every(
-              (v) => Number.isSafeInteger(v) && v >= 0,
-            ) ||
-            bodyVertices % 3 ||
-            pavement < 0 ||
-            buffer.byteLength !== count * 9 + bodyVertices
-          )
-            throw Error('Invalid district');
-          const q = new Int16Array(buffer, 0, count * 3),
-            p = new Float32Array(count * 3);
-          for (let i = 0; i < count; i++) {
-            p[3 * i] = x + q[i] / 32;
-            p[3 * i + 1] = q[count + i] / 64;
-            p[3 * i + 2] = z + q[2 * count + i] / 32;
-          }
-          geometry = new T.BufferGeometry();
-          geometry.userData.pavement = pavement;
-          geometry.userData.buildings = buildings;
-          const walls = new Uint8Array(count);
-          walls.set(
-            new Uint8Array(buffer, count * 9, bodyVertices),
-            count - bodyVertices,
-          );
-          geometry.setAttribute('position', new T.BufferAttribute(p, 3));
-          geometry.setAttribute('wall', new T.BufferAttribute(walls, 1));
-          geometry.setAttribute(
-            'color',
-            new T.BufferAttribute(
-              new Uint8Array(buffer, count * 6, count * 3),
-              3,
-              true,
-            ),
-          );
+          view = this.districtRenderer.read(packet, part);
         }
         this.recent.delete(part.file);
-        this.recent.set(part.file, geometry);
+        this.recent.set(part.file, view);
         if (this.recent.size > 3) {
           const oldest = this.recent.keys().next().value!;
-          this.recent.get(oldest)!.dispose();
+          this.districtRenderer.release(this.recent.get(oldest)!);
           this.recent.delete(oldest);
         }
-        this.visual = new T.Mesh(geometry, this.surface);
-        this.visual.frustumCulled = false;
+        this.visual = view;
+        this.owner.value = this.districts.indexOf(part) + 1;
         this.syncLayers();
         this.lastHud = -Infinity;
-        // Only pavement may participate in placement or street heights.
-        // Both the station and the optional building shells follow it.
-        const road = new T.BufferGeometry();
-        road.setAttribute('position', geometry.attributes.position);
-        road.setDrawRange(0, geometry.userData.pavement);
-        this.travel.surface(new T.Mesh(road, this.surface));
-        this.scene.add(this.visual);
+        this.travel.surface(view.pavement);
+        this.scene.add(view.group);
+        this.city.renderer.shadowMap.needsUpdate = true;
         this.centre.set(part.x, part.z);
         this.changed = true;
         this.drawn = this.reason;
@@ -716,8 +708,11 @@ export class StartupOverview {
     this.queue.cancel();
     this.regions.dispose();
     this.sea.dispose();
-    if (this.visual) this.scene.remove(this.visual);
-    this.recent.forEach((g) => g.dispose());
+    this.visual?.group.removeFromParent();
+    this.owner.value = 0;
+    this.recent.forEach((v) => this.districtRenderer.release(v));
+    this.districtRenderer.dispose();
+    this.lighting.dispose();
     this.recent.clear();
     const materials = new Set<T.Material>();
     this.scene.traverse((m) => {

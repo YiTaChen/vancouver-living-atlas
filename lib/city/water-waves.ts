@@ -280,13 +280,15 @@ export function addSailingWaves(e: CityEngine) {
   mesh.frustumCulled = false;
   e.scene.add(mesh);
   return {
-    update() {
-      const boat = e.navigation?.boat,
-        on = e.navigation?.mode === 'boat' && boat?.state.surfaceId === 'sea';
+    patch: mesh,
+    update(world = e) {
+      const boat = world.navigation?.boat,
+        on =
+          world.navigation?.mode === 'boat' && boat?.state.surfaceId === 'sea';
       updateFloatplaneReflection(
         planePose.value,
-        e.flight?.state,
-        e.waterWorld,
+        world.flight?.state,
+        world.waterWorld,
       );
       if (compatible) {
         const direction = e.sky.material.uniforms.sunPosition.value;
