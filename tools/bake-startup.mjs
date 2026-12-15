@@ -231,7 +231,13 @@ try {
   const station = new PublicInteriors(e).sites.find(
     (s) => s.id === 'waterfront',
   );
-  const scenery = prepareDistricts(folder, e, roads, station.envelope);
+  const scenery = prepareDistricts(
+    folder,
+    e,
+    roads,
+    station.envelope,
+    saveGeometry,
+  );
   manifest.details = scenery.details;
   manifest.overview = saveOverview(
     folder,

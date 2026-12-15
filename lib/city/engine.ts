@@ -1013,7 +1013,7 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.sailing-waves');
     }
-    this.sailingWaves = addSailingWaves(this);
+    this.ensureOcean();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('controller.placement-proxies');
     }
@@ -1053,14 +1053,7 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('render.composer-setup');
     }
-    if (!this.compatibleGraphics) {
-      this.composer = new EffectComposer(this.renderer);
-      this.renderPass = new RenderPass(this.scene, this.camera);
-      this.composer.addPass(this.renderPass);
-      this.composer.addPass(new OutputPass());
-      this.fxaa = new ShaderPass(FXAAShader);
-      this.composer.addPass(this.fxaa);
-    }
+    this.ensureComposer();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('render.quality-and-initial-lighting');
     }
@@ -1320,20 +1313,24 @@ export class CityEngine {
       this.resizeQuality();
     }
   }
-  updateShadowFrustum() {
+  updateShadowFrustum(
+    view = this.camera,
+    target = this.controls.target,
+    mode = this.settings.mode,
+  ) {
     if (this.compatibleGraphics || this.settings.quality === 'balanced') return;
     const direction = this.sun.position.clone().sub(this.sun.target.position);
     const coverage = shadowCoverage({
       mode: this.tesla?.active
         ? this.tesla.sceneryMode
-        : this.settings.mode === 'rocket'
+        : mode === 'rocket'
           ? 'flight'
-          : this.settings.mode === 'tesla'
+          : mode === 'tesla'
             ? 'drive'
-            : this.settings.mode,
+            : mode,
       quality: this.settings.quality,
-      distance: this.camera.position.distanceTo(this.controls.target),
-      focus: this.controls.target.toArray(),
+      distance: view.position.distanceTo(target),
+      focus: target.toArray(),
       sunDirection: direction.toArray(),
       mapSize: this.sun.shadow.mapSize.x,
       previous: this.shadowCoverageState,
@@ -1372,50 +1369,66 @@ export class CityEngine {
     this.sun.shadow.bias = coverage.bias;
     if (moved || resized || biased) this.renderer.shadowMap.needsUpdate = true;
   }
-  ensureSSAO() {
-    if (this.compatibleGraphics || this.ssao || !this.composer) return;
+  ensureComposer() {
+    if (!this.compatibleGraphics && !this.composer) {
+      this.composer = new EffectComposer(this.renderer);
+      this.renderPass = new RenderPass(this.scene, this.camera);
+      this.composer.addPass(this.renderPass);
+      this.composer.addPass(new OutputPass());
+      this.fxaa = new ShaderPass(FXAAShader);
+      this.composer.addPass(this.fxaa);
+    }
+  }
+  ensureSSAO(scene = this.scene, camera = this.camera) {
+    if (this.compatibleGraphics || !this.composer) return;
+    const regional = scene !== this.scene;
+    if (!regional && this.ssao) return this.ssao;
     const ratio = this.pixelRatio();
-    this.ssao = new SSAOPass(
-      this.scene,
-      this.camera,
+    const pass = new SSAOPass(
+      scene,
+      camera,
       this.container.clientWidth * ratio,
       this.container.clientHeight * ratio,
       8,
     );
-    trackSSAOResources(this.ssao);
-    installSSAOBlur4(this.ssao);
+    trackSSAOResources(pass);
+    installSSAOBlur4(pass);
     // Ambient contact shading is low-frequency: render it at half resolution
     // while keeping the city colour pass at the selected physical resolution.
-    const sizeAO = this.ssao.setSize.bind(this.ssao);
-    this.ssao.setSize = (w, h) =>
+    const sizeAO = pass.setSize.bind(pass);
+    pass.setSize = (w, h) =>
       sizeAO(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
-    this.ssao.maxDistance = 0.005;
+    pass.maxDistance = 0.005;
     // Match the two-sided road/deck surfaces used in the beauty pass.
-    this.ssao.normalMaterial.side = THREE.DoubleSide;
+    pass.normalMaterial.side = THREE.DoubleSide;
     const restorePedestrianNormals = installPedestrianOverrideMaterial(
-      this.ssao.normalMaterial,
+      pass.normalMaterial,
     );
-    const restoreCutawayNormals = this.travelOcclusion?.prepareMaterial(
-      this.ssao.normalMaterial,
-      { normalPass: true },
-    );
-    const restoreStationGroundNormals =
-      this.skyTrainTravel?.prepareGroundOpeningMaterial(
-        this.ssao.normalMaterial,
-      );
-    trackSSAOResources(this.ssao).restores.add(() => {
+    const restoreCutawayNormals = regional
+      ? undefined
+      : this.travelOcclusion?.prepareMaterial(pass.normalMaterial, {
+          normalPass: true,
+        });
+    const restoreStationGroundNormals = regional
+      ? undefined
+      : this.skyTrainTravel?.prepareGroundOpeningMaterial(pass.normalMaterial);
+    trackSSAOResources(pass).restores.add(() => {
       restoreStationGroundNormals?.();
       restoreCutawayNormals?.();
       restorePedestrianNormals();
     });
-    const exclusions = new SSAOExclusions(this.scene);
-    this.aoExclusions = exclusions;
-    const visibility = installSSAOVisibility(this.ssao, exclusions);
-    trackSSAOResources(this.ssao).restores.add(() => {
+    const exclusions = new SSAOExclusions(scene);
+    if (!regional) {
+      this.aoExclusions = exclusions;
+      this.ssao = pass;
+    }
+    const visibility = installSSAOVisibility(pass, exclusions);
+    trackSSAOResources(pass).restores.add(() => {
       visibility.restore();
       exclusions.dispose();
     });
-    this.composer.insertPass(this.ssao, 1);
+    this.composer.insertPass(pass, 1);
+    return pass;
   }
   scheduleScenery() {
     // Roof appearance now follows the same bounded camera selection as street
@@ -1631,7 +1644,14 @@ export class CityEngine {
     if (uvs) g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     return g;
   }
+  // The ocean is a visual resource. Navigation and water collision can
+  // connect later; both the first close-up and the city use the same mesh.
+  ensureOcean() {
+    this.makeWater();
+    return (this.sailingWaves ??= addSailingWaves(this));
+  }
   makeWater() {
+    if (this.water) return;
     const mat = new THREE.MeshStandardMaterial({
       color: 0x174452,
       roughness: 0.27,

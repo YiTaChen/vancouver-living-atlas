@@ -31,20 +31,24 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 
 | 觸發 | 在全景期間就能進行 | 完整城市負責 |
 |---|---|---|
-| 選單切換 19 個近景 | 共用鏡頭立即切換到景點原定距離。當地地形、地標、樹群、道路各自補上 | 完整光照和材質、街面裝飾、通行高度和遮擋 |
+| 選單切換 19 個近景 | 共用鏡頭立即切換到景點原定距離。當地地形、地標、樹群、道路與建築分批套用正式材質，沿用城市光照與海面 | 街面裝飾、跨區通行高度、室內與遮擋 |
 | Waterfront Station | 同一包包含紅磚外牆、柱子、屋頂和連通道。分區畫出後才預抓 Waterfront 站體 | 車站開口、室內、電扶梯、搭車與列車服務 |
 | SkyTrain 或 Central Library | 分別預抓 Main Street–Science World 站體或圖書館室內模組 | 路線座標或圖書館入口與室內互動 |
-| 旋轉、平移、縮放 | 每次鏡頭改變都判斷焦點，切區當幀調度。轉向時更新可見鄰區 | 遠近細節層級與完整材質 |
+| 旋轉、平移、縮放 | 每次鏡頭改變都判斷焦點，切區當幀調度。轉向時更新可見鄰區，岩石與近樹依距離和畫質選級 | 補齊遠景、店面與街道設施 |
 | 步行、開車、船、水上飛機、直升機 | 按下立即準備控制器。可拖放、二次選點或另按建議地點。所選位置決定 600 公尺分區 | 交接現在的位置、朝向、速度、鏡頭距離或飛行狀態，補齊交通和互動 |
 | 回到全景、改選或銷毀引擎 | 取消過期分區，避免舊回應覆蓋新目標。城市接手時釋放預覽幾何 | 保留原始相機與控制器 |
 
 ### 相機和角色的地圖優先權
 
 - `startup-focus.ts` 以 OrbitControls 的注視點為中心。初始遠景只需全景包。在距離縮至 4,200 公尺內，或中心離開開場位置至少 300 公尺時，找 850 公尺以內最近的格心。沒有涵蓋的外海沿用全景。景點、小地圖和角色落點直接指定目的地，移動中的角色跨格時更新。拖曳或觸控持續期間仍可換區。近景沿用正式鏡頭的縮放及俯仰範圍。
-- `tools/startup-districts.mjs` 產生 65 個 600 × 600 公尺的 `detail` 包，含路面、步道、小型建築和站體外觀。只有路面可參與預覽的高度取樣。`tools/startup-regions.mjs` 產生對應的 65 個 `region` 包，含地形、岸線、地標、花園及全景省略的樹木。分區重用首景樹木座標。現版 65 個地圖包在主機合計 1,222,415 位元組，首景不預抓這 65 包。
+- `tools/startup-districts.mjs` 產生 66 個 600 × 600 公尺的 `detail` 包，合計 14,712,909 位元組。使用 `saveGeometry` 保留精確道路、步道、車站外殼和建築主體的頂點屬性，建置時逐一回讀。大型建築依所屬分區整棟切換。只有可行走表面參與高度取樣，排除垂直路緣、屋頂與站體。
+- `tools/startup-regions.mjs` 產生對應的 66 個 `region` 包，合計 1,919,104 位元組。保存線性原色、法線、表面參數、地形、岸線、地標、花園和每棵樹的座標、高度與原始種子。Siwash Rock 直接呼叫正式的 `SiwashRockDetail`，按鏡頭與畫質選級。該格的兩包分別為 113,498 和 79,967 位元組，另計共用貼圖。首景不預抓整套分區。
+- `startup-lighting.ts` 在第一次選區或操作旅行模式時，按需建立並沿用城市海面與後製。每次局部繪製只在同步呼叫中借用天空、日月、光源、環境貼圖及海水，結束時復原場景與相機。相容模式沿用原本的直接繪製路徑。區域陰影依畫質、距離及裝置能力啟用。旅行控制器不再添加第二套光源。
+- `startup-forest.ts` 與 `detailed-trees.ts` 共用近樹模型和貼圖，將分區選取與城市碰撞所需的樹木索引分開。交接時將已預熱的模型移回正式植被群組。平衡畫質維持遠景樹型，高畫質及極致畫質的近樹範圍分別為 170 和 450 公尺。
 - 兩筆使用同一個取消信號並行高優先讀取，各自驗證、解碼、繪製。任一筆逾時（4 秒）或損壞時保留全景對應圖層。A 尚未完成就改選 B 時取消 A 的前景和鄰區請求，舊回應不得修改 B。同格不重複抓取。道路幾何保留最近 3 區，地圖幾何保留 6 區。離開全景後釋放。
 - `startup-regions.ts` 只在局部地形準備好時遮掉同格的低精度地形、地標和樹木。跨格三角形依格線裁切。主區畫出後依視錐、注視點和相機方向挑最多 2 個鄰區，每次只低優先讀一個地圖包。Save-Data 關閉鄰區和捷徑的自動預取，保留明確選取。
-- 進度條顯示整座城市的建置進度。高精度碰撞、連續的橋梁與道路、室內互動和交通仍由正式場景接手。量測指定景點時，以 `atlas.select-view.<id>` 到 `atlas.region-rendered.<file>` 和 `atlas.detail-rendered.<id>` 的時間分別計算，兩者較晚者表示兩個圖層都已送出。這與 `atlas.city-submitted` 分開記錄。
+- 進度條顯示整座城市的建置進度。高精度碰撞、連續的橋梁與道路、室內互動和交通仍由正式場景接手。量測指定景點時，以 `atlas.select-view.<id>` 到 `atlas.region-rendered.<file>` 和 `atlas.detail-rendered.<id>` 的時間分別計算，兩者較晚者表示兩個圖層都已送出。另以 `atlas.region-lit.<file>` 記錄該分區第一次受光繪製。`atlas.region-ready.<file>` 表示主區兩個圖層、適用的共用材質貼圖和近樹模型都已就緒並提交，附有實際畫質及近樹數量。此標記不等待鄰區，也不阻擋全城建置。若貼圖載入失敗，保留替代外觀。完整城市首次提交另記為 `atlas.city-submitted`。
+- `tools/check-regional-render.mjs` 固定 15:00，攔住公園資料，先損壞 Brockton 的分區包並驗證重試，再比對 Siwash Rock 放行前後的 1280 × 800 畫面。加上 `--early` 攔住所有全城原始地圖資料，`--coast-first` 直接測試首個海岸視角。海浪持續移動，另檢查岩柱內部和畫面上方四分之一的 RGB 平均絕對差，門檻分別為 5 與 12（0 至 255）。
 - `check-camera-regions.mjs` 扣住全城公園檔與 Siwash Rock 的兩個分區請求，改選 Brockton Point Lighthouse 後檢查取消、畫面、回訪快取和按住右鍵平移，最後放行全城資料並驗收交接。加上 `--limited` 會關閉瀏覽器快取並模擬 20 Mbps 下行及 35 ms 延遲。加上 `--minimap` 則改用右下角地圖點選相同兩格。`--early` 在全景可操作時就點選，扣住全城地形與建物檔，驗證無需等共用資料和四份捷徑。另以錯誤的 Downtown 地形檔驗證道路獨立顯示，再點同區只重試失敗的地形。
 
 ### 四份捷徑分區的啟動條件
@@ -59,12 +63,12 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 
 | 自動順序 | 捷徑 | 分區中心 x, z（公尺） | 此版分區 | 壓縮位元組 |
 |---|---|---|---|---:|
-| 1 | Gastown 步行與 Harbour Road 直升機 | 1200, 0 | detail-14 | 282,502 |
-| 2 | Robson 開車 | 600, 0 | detail-10 | 290,645 |
-| 3 | Coal Harbour 搭船 | 0, −1200 | detail-47 | 64,879 |
-| 4 | Coal Harbour 水上飛機 | 600, −600 | detail-21 | 42,944 |
+| 1 | Gastown 步行與 Harbour Road 直升機 | 1200, 0 | detail-14 | 484,523 |
+| 2 | Robson 開車 | 600, 0 | detail-10 | 607,653 |
+| 3 | Coal Harbour 搭船 | 0, −1200 | detail-47 | 86,624 |
+| 4 | Coal Harbour 水上飛機 | 600, −600 | detail-21 | 88,650 |
 
-四份道路捷徑包合計 680,970 位元組，不含 HTTP 標頭。使用者手動搶先或中途放棄可能改變總傳輸量。分區中心僅供預判。步行及直升機共區，兩個港區出發點分屬不同區。Waterfront 也可重用 detail-14，站內模型另有獨立請求。更改出生點、橋面合法性、地圖座標系或分區格線時，請對照實際落點修改 `startup-shortcuts.ts` 的 centres，並重跑五個捷徑。執行時依 manifest 座標找檔案，避免綁定會變動的內容雜湊。
+四份道路捷徑包合計 1,267,450 位元組，不含 HTTP 標頭。使用者手動搶先或中途放棄可能改變總傳輸量。分區中心僅供預判。步行及直升機共區，兩個港區出發點分屬不同區。Waterfront 也可重用 detail-14，站內模型另有獨立請求。更改出生點、橋面合法性、地圖座標系或分區格線時，請對照實際落點修改 `startup-shortcuts.ts` 的 centres，並重跑五個捷徑。執行時依 manifest 座標找檔案，避免綁定會變動的內容雜湊。
 
 ### 從第一次按下到完整世界
 
@@ -103,6 +107,7 @@ node -e "const g=require('./.cache/feature-dependencies.json'); console.log(g.mo
 mkdir -p .cache/stream
 node --test tests/startup-stream.test.mjs tests/startup-focus.test.mjs
 node tools/check-camera-regions.mjs http://127.0.0.1:34802/ .cache/stream/regions --limited
+ATLAS_REGION_ARTIFACTS="$PWD/../coast" ATLAS_REGION_QUALITY=high node tools/check-regional-render.mjs http://127.0.0.1:34802/ --early --coast-first
 node tools/check-opening-interface.mjs http://127.0.0.1:34802/ .cache/stream/interface
 node tools/check-overview-motion.mjs http://127.0.0.1:34802/ .cache/stream/motion.json
 node tools/check-overview-pauses.mjs http://127.0.0.1:34802/ .cache/stream/pauses.json
@@ -126,7 +131,7 @@ node tools/check-opening-placement.mjs http://127.0.0.1:34802/ .cache/stream/pla
 | 路網、人行道、歷史磚，road-surfaces.ts | 道路、樹木、地形、causeway 切口及來源 ID | 保留路網運算，重用分區網格，還原原始順序及材質 | 先拆道路圖和跨區鄰接，再分區啟用。樹資料也被路網讀取 |
 | 橋、匝道、橋下路徑，causeway.ts、bridges.ts、causeway-meshes.ts | 高度函式、道路圖、bridges、paths | 保留多層表面和橋下淨空，重用邊界計算 | 可將固定表面、可通行段和接點共同輸出。不可只留最高橋面 |
 | 建築與基座，building-bodies.ts、building.worker.ts | buildings、beach-coast、terrain、岸坡及道路取樣 | 獨立 worker，失敗或逾時回主執行緒 | 分離外牆細節與基座。來源範圍同時供遮擋、載具與場景更新使用，不能全移到火箭 |
-| 地面校正，harmonize-ground.ts、startup-cache.ts | 土地、岸線、原路面及地表物件順序 | 建置時計算，顯示全景後才解碼、替換。每次建置做 288 個網格逐位元回讀檢查 | 細分至街廓前需把相接面一起驗證，完成後才能交給地標腳點、步行和落點 |
+| 地面校正，harmonize-ground.ts、startup-cache.ts | 土地、岸線、原路面及地表物件順序 | 建置時計算，顯示全景後才解碼、替換。每次建置做 531 個網格逐位元回讀檢查 | 細分至街廓前需把相接面一起驗證，完成後才能交給地標腳點、步行和落點 |
 | 公園樹木與住宅庭院，environment.ts、residential-ground.ts | 路面範圍、地形、步道、水域、建築 | 預算樹位、通行淨空與庭院網格，近景樹仍按距離細化 | 樹幹碰撞、地形及來源編號保留，樹冠與花草可排後 |
 | 地標與建築細節，landmarks.ts、landmark-worker-service.ts、facade-details.ts、architecture-details.ts | 校正後基座、品質、距離、對象仍存活 | 中階先建，近景另排程和 GPU 準備 | 拆入口、克隆材質與可見裝飾。Camera 和 FlightWorld 仍讀中階實體 |
 | 街景、商店、屋頂、路燈，streetfronts.ts、night-street-lighting.ts | sidewalk、WaterWorld、建築輪廓、道路及燈源 | 屋頂已有排程，夜間地區遮罩預算 | 先保留門口接近點和行人通路，招牌、家具及屋頂細節可按路段排程 |

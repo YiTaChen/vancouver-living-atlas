@@ -368,6 +368,21 @@ export function createBuildingBodies(
     buildingProfiles: profiles,
     buildingFoundations: foundations,
   });
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, { array, size }] of Object.entries(attributes))
+    geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
+  const mesh = new THREE.Mesh(geometry, buildingBodyMaterial(e));
+  mesh.name = 'Measured building bodies with shared facade profiles';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  e.buildings.add(mesh);
+  e.data.rocketBuildingParts = rocketParts;
+  e.data.rocketBuildingMesh = mesh;
+  e.stats.buildings = count;
+  e.facadeDetails = new FacadeDetails(e, foundations);
+}
+
+export function buildingBodyMaterial(e: CityEngine) {
   const materialLibrary = getCityMaterialLibrary(e);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -510,16 +525,5 @@ export function createBuildingBodies(
   };
   material.customProgramCacheKey = () =>
     'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers';
-  const geometry = new THREE.BufferGeometry();
-  for (const [name, { array, size }] of Object.entries(attributes))
-    geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = 'Measured building bodies with shared facade profiles';
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  e.buildings.add(mesh);
-  e.data.rocketBuildingParts = rocketParts;
-  e.data.rocketBuildingMesh = mesh;
-  e.stats.buildings = count;
-  e.facadeDetails = new FacadeDetails(e, foundations);
+  return material;
 }

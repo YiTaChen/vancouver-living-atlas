@@ -34,7 +34,7 @@ function lakeBounds(ring: number[][]) {
 
 /** The broad lily beds and open channels remain legible from the city overview
  * at the cost of the existing water draw and one small mipmapped texture. */
-function wetlandMap(bounds: ReturnType<typeof lakeBounds>) {
+export function wetlandMap(bounds: ReturnType<typeof lakeBounds>) {
   const size = 256;
   const bytes = new Uint8Array(size * size * 4);
   let seed = 24705947;
@@ -90,18 +90,28 @@ function wetlandMap(bounds: ReturnType<typeof lakeBounds>) {
   return texture;
 }
 
+export function mapWetlandUV(
+  geometry: THREE.BufferGeometry,
+  bounds: ReturnType<typeof lakeBounds>,
+  x = 0,
+  z = 0,
+) {
+  const pos = geometry.getAttribute('position');
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uv[2 * i] = (pos.getX(i) + x - bounds.x) / bounds.width;
+    uv[2 * i + 1] = (pos.getZ(i) + z - bounds.z) / bounds.depth;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
 export function finishBeaverLakeSurface(
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>,
   surface: WaterSurface,
 ) {
   const bounds = lakeBounds(surface.polygon![0]);
-  const pos = mesh.geometry.getAttribute('position');
-  const uv = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    uv[2 * i] = (pos.getX(i) - bounds.x) / bounds.width;
-    uv[2 * i + 1] = (pos.getZ(i) - bounds.z) / bounds.depth;
-  }
-  mesh.geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  mesh.userData.wetlandBounds = bounds;
+  mapWetlandUV(mesh.geometry, bounds);
   mesh.material.map = wetlandMap(bounds);
   mesh.material.color.setHex(0xffffff);
   mesh.material.metalness = 0.035;

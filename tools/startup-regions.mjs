@@ -2,15 +2,29 @@
 // separate from the four speculative trip packets: only a visible area pays
 // for high precision terrain, shoreline, models and a complete local forest.
 import * as T from 'three';
-import { packForest } from './startup-districts.mjs';
 import { writePack } from './startup-pack.mjs';
 import { packPositions } from './startup-vertices.mjs';
+
+// The panorama only needs silhouettes. Local trees need their original
+// positions, ground heights and seeds to match the full city's selection.
+function packLocalTrees(trees) {
+  const bytes = Buffer.alloc(trees.length * 24);
+  trees.forEach((t, i) => {
+    const offset = i * 24;
+    bytes.writeFloatLE(t.x, offset);
+    bytes.writeFloatLE(t.y, offset + 4);
+    bytes.writeFloatLE(t.z, offset + 8);
+    bytes.writeFloatLE(t.conifer ? -t.h : t.h, offset + 12);
+    bytes.writeDoubleLE(t.seed, offset + 16);
+  });
+  return bytes;
+}
 
 export function saveRegions(
   folder,
   e,
   gardens,
-  { details, forests },
+  { details, forests, stationEnvelope },
   readPositions,
 ) {
   const cells = new Map();
@@ -18,34 +32,59 @@ export function saveRegions(
   for (const d of details)
     cells.set(key(d.x, d.z), {
       district: d,
-      layers: [[], []],
-      trees: forests.get(key(d.x, d.z)),
+      layers: [new Map(), new Map()],
+      extraTrees: forests.get(key(d.x, d.z)).length,
+      trees: [],
     });
-  const sun = new T.Vector3(-0.68, 0.85, 0.42).normalize();
+  // Assign by the *panorama's* rounded position, matching its GPU mask.
+  const treeCell = (x) => 600 * Math.round(Math.round(x * 4) / 2400);
+  for (const t of e.detailedTrees.trees)
+    cells.get(key(treeCell(t.x), treeCell(t.z)))?.trees.push(t);
+
   const points = Array.from({ length: 3 }, () => new T.Vector3());
   const colors = Array.from({ length: 3 }, () => new T.Color());
-  const normal = new T.Vector3(),
-    base = new T.Color(),
+  const normals = Array.from({ length: 3 }, () => new T.Vector3());
+  const base = new T.Color(),
     vertexColor = new T.Color();
   // Keep triangles that cross a cell edge in both parcels. The GPU clips
   // them at that same world-space edge independently of arrival order.
   function append(mesh, layer) {
     if (!mesh.isMesh) return;
     const g = mesh.geometry,
-      p = g.attributes.position;
-    const n = g.attributes.normal,
-      c = g.attributes.color;
+      p = g.attributes.position,
+      n = g.attributes.normal,
+      c = g.attributes.color,
+      mat = mesh.material;
+    const emissive = mat.emissive?.getHex();
+    const surface = {
+      emissive: emissive || undefined,
+      intensity: emissive ? mat.emissiveIntensity : undefined,
+      night: mat.userData.nightIntensity,
+      opacity: mat.transparent ? mat.opacity : undefined,
+      depthWrite: mat.depthWrite ? undefined : false,
+      wetland: mesh.userData.wetlandBounds,
+      basic: !!mat.isMeshBasicMaterial,
+      roughness: mat.roughness ?? 1,
+      metalness: mat.metalness ?? 0,
+      side: mat.side,
+      cast: mesh.castShadow,
+      receive: mesh.receiveShadow,
+    };
+    const signature = JSON.stringify(surface);
     const matrix = new T.Matrix4(),
       nm = new T.Matrix3();
     const count = mesh.isInstancedMesh ? mesh.count : 1;
     for (let k = 0; k < count; k++) {
       matrix.copy(mesh.matrixWorld);
-      base.copy(mesh.material.color ?? new T.Color());
+      base.copy(mat.color ?? new T.Color());
       if (mesh.isInstancedMesh) {
         const instance = new T.Matrix4();
         mesh.getMatrixAt(k, instance);
         matrix.multiply(instance);
-        if (mesh.instanceColor) mesh.getColorAt(k, base);
+        if (mesh.instanceColor) {
+          mesh.getColorAt(k, vertexColor);
+          base.multiply(vertexColor);
+        }
       }
       nm.getNormalMatrix(matrix);
       for (let i = 0; i < (g.index?.count ?? p.count); i += 3) {
@@ -62,28 +101,41 @@ export function saveRegions(
           x1 = Math.max(x1, v.x);
           z0 = Math.min(z0, v.z);
           z1 = Math.max(z1, v.z);
-          if (n) normal.fromBufferAttribute(n, index).applyNormalMatrix(nm);
-          else normal.set(0, 1, 0);
+          if (n) normals[j].fromBufferAttribute(n, index).applyNormalMatrix(nm);
+          else normals[j].set(0, 1, 0);
           const color = colors[j].copy(base);
-          if (c) color.multiply(vertexColor.fromBufferAttribute(c, index));
-          color.multiplyScalar(0.5 + 0.78 * Math.max(0, normal.dot(sun)));
+          if (c && mat.vertexColors)
+            color.multiply(vertexColor.fromBufferAttribute(c, index));
         }
-        for (
-          let x = 600 * Math.round(x0 / 600);
-          x <= 600 * Math.round(x1 / 600);
-          x += 600
-        )
-          for (
-            let z = 600 * Math.round(z0 / 600);
-            z <= 600 * Math.round(z1 / 600);
-            z += 600
-          ) {
-            const data = cells.get(key(x, z))?.layers[layer];
-            if (!data) continue;
+        const left = 600 * Math.round(x0 / 600),
+          right = 600 * Math.round(x1 / 600),
+          top = 600 * Math.round(z0 / 600),
+          bottom = 600 * Math.round(z1 / 600);
+        // Adjacent cells must quantize a shared triangle identically.
+        const span = Math.max(x1 - left, right - x0, z1 - top, bottom - z0);
+        let scale = 64;
+        while (span * scale > 32767) scale /= 2;
+        const id = signature + scale;
+        for (let x = left; x <= right; x += 600)
+          for (let z = top; z <= bottom; z += 600) {
+            const batches = cells.get(key(x, z))?.layers[layer];
+            if (!batches) continue;
+            let batch = batches.get(id);
+            if (!batch) {
+              batch = { surface, scale, xyz: [], rgb: [], normals: [] };
+              batches.set(id, batch);
+            }
             for (let j = 0; j < 3; j++) {
               const v = points[j],
-                color = colors[j];
-              data.push(v.x - x, v.y, v.z - z, color.r, color.g, color.b);
+                color = colors[j],
+                normal = normals[j];
+              batch.xyz.push(
+                Math.round((v.x - x) * scale),
+                Math.round(v.y * 64),
+                Math.round((v.z - z) * scale),
+              );
+              batch.rgb.push(color.r, color.g, color.b);
+              batch.normals.push(normal.x, normal.y, normal.z);
             }
           }
       }
@@ -94,53 +146,48 @@ export function saveRegions(
   for (const m of e.scene.children)
     if (m.isLOD && m.children[0]?.name.endsWith('-beach-amenities'))
       append(m.children[0], 0);
-  // Use the authored close level on the west shore. Its distant silhouette
-  // still belongs to the opening panorama, so never render both copies.
-  for (const child of e.landmarks.children) {
-    const root =
-      child === e.siwashRock.holder ? e.siwashRock.levels.high : child;
-    if (root === child) root.traverseVisible((m) => append(m, 1));
-    else root.traverse((m) => append(m, 1));
-  }
+  // The authored sea stack lies wholly inside one cell. Use its actual
+  // three-level factory at runtime instead of flattening it into a batch.
+  const rock = e.siwashRock.holder;
+  for (const child of e.landmarks.children)
+    if (child !== rock && child !== stationEnvelope)
+      child.traverseVisible((m) => append(m, 1));
   for (const lod of gardens) {
     lod.updateMatrixWorld(true);
     append(lod.children[0], 1);
   }
   let id = 0;
-  for (const { district, layers, trees } of cells.values()) {
-    const sections = [packForest(trees)];
-    const info = layers.map((data) => {
-      const count = data.length / 6,
-        xyz = [],
-        rgb = new Uint8Array(3 * count);
-      let scale = 64;
-      for (let i = 0; i < data.length; i += 6)
-        while (
-          Math.max(Math.abs(data[i]), Math.abs(data[i + 2])) * scale >
-          32767
-        )
-          scale /= 2;
-      for (let i = 0; i < data.length; i += 6) {
-        xyz.push(
-          Math.round(data[i] * scale),
-          Math.round(data[i + 1] * 64),
-          Math.round(data[i + 2] * scale),
+  for (const { district, layers, trees, extraTrees } of cells.values()) {
+    const sections = [packLocalTrees(trees)];
+    const info = layers.map((layer) =>
+      Array.from(layer.values(), ({ surface, scale, xyz, rgb, normals }) => {
+        const { unique, bytes } = packPositions(xyz, readPositions);
+        const colors = Uint8ClampedArray.from(rgb, (v) => v * 255);
+        const directions = Int8Array.from(normals, (v) => Math.round(v * 127));
+        sections.push(
+          bytes,
+          Buffer.from(colors.buffer),
+          Buffer.from(directions.buffer),
         );
-        for (let j = 0; j < 3; j++)
-          rgb[i / 2 + j] = Math.min(
-            255,
-            Math.max(0, Math.round(data[i + 3 + j] * 255)),
-          );
-      }
-      const { unique, bytes } = packPositions(xyz, readPositions);
-      sections.push(bytes, Buffer.from(rgb));
-      return { count, unique, scale };
-    });
+        return { surface, scale, unique, count: xyz.length / 3 };
+      }),
+    );
     const { x, z } = district;
+    const siwash =
+      x === 600 * Math.round(rock.position.x / 600) &&
+      z === 600 * Math.round(rock.position.z / 600);
     district.region = writePack(
       folder,
       'region-' + id++,
-      { x, z, layers: info, trees: trees.length },
+      {
+        version: 2,
+        x,
+        z,
+        layers: info,
+        siwash,
+        trees: extraTrees,
+        localTrees: trees.length,
+      },
       sections,
     );
   }

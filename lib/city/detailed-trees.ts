@@ -42,11 +42,10 @@ export class DetailedTrees {
   hidden = new Set<ForestTree>();
   last = new THREE.Vector3(Infinity, Infinity, Infinity);
   quality: VisualQuality | null = null;
-  trees: (ForestTree & { y: number; variant: number })[];
-  private selection: TreeCandidate<
-    ForestTree & { y: number; variant: number }
-  >[] = [];
-  private spatial: TreeSelection<ForestTree & { y: number; variant: number }>;
+  trees!: (ForestTree & { y: number; variant: number })[];
+  private selection: TreeCandidate<(typeof this.trees)[number]>[] = [];
+  private spatial!: TreeSelection<(typeof this.trees)[number]>;
+  private regional?: TreeSelection<(typeof this.trees)[number]>;
   private assetBarrier = new TreeAssetBarrier();
   private refresh = false;
   private selectionAt = -Infinity;
@@ -57,6 +56,15 @@ export class DetailedTrees {
   private urgentBroken = false;
   private disposed = false;
   private wantedPools = 0;
+  get detailReady() {
+    return (
+      !this.wantedPools ||
+      (this.assetsReady &&
+        this.pools.length >= this.wantedPools &&
+        !this.refresh &&
+        this.matureTrees.status !== 'loading')
+    );
+  }
   private leafCandidate: TreeLeafCandidate | null = null;
   private requestedMaterial: TreeMaterialCandidate = 'baseline';
   private activeMaterial: TreeMaterialCandidate = 'baseline';
@@ -73,16 +81,37 @@ export class DetailedTrees {
     private e: CityEngine,
     trees: ForestTree[],
   ) {
-    this.trees = trees.map((t) =>
-      Object.assign(t, {
-        y: t.slots?.[0]?.matrix.elements[13] ?? e.elevation(t.x, t.z),
-        variant: Math.floor(hash(t.seed + 92) * 3),
-      }),
-    );
-    this.spatial = new TreeSelection(this.trees);
+    this.installCity(trees);
     this.group.name = 'Nearby textured trees';
     e.vegetation.add(this.group);
     this.matureTrees = new MatureTrees(e);
+  }
+  private prepare(trees: ForestTree[]) {
+    return trees.map((t) =>
+      Object.assign(t, {
+        y: t.slots?.[0]?.matrix.elements[13] ?? this.e.elevation(t.x, t.z),
+        variant: Math.floor(hash(t.seed + 92) * 3),
+      }),
+    );
+  }
+  /** Collision and street furniture always see the verified city sources. */
+  installCity(trees: ForestTree[]) {
+    this.trees = this.prepare(trees);
+    this.spatial = new TreeSelection(this.trees);
+  }
+  /** Keep one bounded near pool, including pending texture/GLB requests, when
+   * switching regions or transferring the visible trees to the city. */
+  setRegion(group: THREE.Group | null, trees: ForestTree[] = []) {
+    this.regional = group ? new TreeSelection(this.prepare(trees)) : undefined;
+    this.selection = [];
+    this.last.setScalar(Infinity);
+    const parent = group ?? this.e.vegetation;
+    for (const pool of [this.group, this.matureTrees.group]) {
+      pool.visible = false;
+      if (pool.parent !== parent) parent.add(pool);
+      if (!group && !this.e.disposed) this.e.prepareNightReceivers?.(pool);
+    }
+    if (!group && !this.e.disposed) this.update(true);
   }
   initialize() {
     if (this.ready || this.disposed || this.e.disposed) return;
@@ -342,11 +371,15 @@ export class DetailedTrees {
     }
     return changed;
   }
-  update(force = false) {
+  update(force = false, regionalCamera?: THREE.Camera) {
+    // A settings refresh in the city being built must not overwrite the
+    // overview's active placement/travel camera or its selection.
+    if (!!this.regional !== !!regionalCamera) return;
+    const spatial = this.regional ?? this.spatial;
     const quality = this.e.settings.trees
       ? this.e.settings.quality
       : 'balanced';
-    const camera = this.e.camera.position;
+    const camera = (regionalCamera ?? this.e.camera).position;
     if (this.disposed || this.e.disposed) return;
     this.collectBroken();
     const motion = this.e.sceneryMotion,
@@ -379,7 +412,7 @@ export class DetailedTrees {
         this.selection =
           detailQuality === 'balanced'
             ? []
-            : this.spatial.nearest(
+            : spatial.nearest(
                 camera.x,
                 camera.y,
                 camera.z,
@@ -403,7 +436,7 @@ export class DetailedTrees {
         const ahead = motion.lookAheadXYZ;
         const proposed =
           range && !retainFlight && motion.allowNewDetails
-            ? this.spatial.nearest(...ahead, range, limit).map(actual)
+            ? spatial.nearest(...ahead, range, limit).map(actual)
             : [];
         const admissionLimit =
           motion.auto && motion.fast ? 16 : motion.moving ? 48 : limit;
@@ -417,7 +450,7 @@ export class DetailedTrees {
           .sort((a, b) => a.d - b.d || a.ordinal - b.ordinal);
       }
       this.selection = this.selection.filter(({ t }) => !this.broken.has(t));
-      this.e.data.treeSelection = { ...this.spatial.stats };
+      this.e.data.treeSelection = { ...spatial.stats };
     }
     this.wantedPools = this.selection.length
       ? detailQuality === 'ultra' &&
@@ -556,5 +589,6 @@ export class DetailedTrees {
     if (budget && !this.urgentBroken) {
       if (!budget.run(rebuild)) this.refresh = true;
     } else rebuild();
+    return true;
   }
 }

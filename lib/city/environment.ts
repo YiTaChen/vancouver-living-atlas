@@ -158,6 +158,25 @@ export function reconcileParkRoadTrees(e: CityEngine, trees: ForestTree[]) {
   };
   return e.data.stanleyTreeRoadClearance;
 }
+/** Geometry and materials are shared across a forest's spatial batches. */
+export function createForestShapes() {
+  const conifer = createCanopyGeometry(true);
+  return {
+    conifer,
+    leaf: createCanopyGeometry(false),
+    lowLeaf: createCanopyGeometry(false, 'distant'),
+    trunkGeo: new THREE.CylinderGeometry(0.13, 0.2, 0.64, 5),
+    trunkMat: new THREE.MeshStandardMaterial({ color: 0x695745, roughness: 1 }),
+    needles: new THREE.MeshStandardMaterial({
+      roughness: 1,
+      vertexColors: true,
+    }),
+    leaves: new THREE.MeshStandardMaterial({
+      roughness: 1,
+      vertexColors: true,
+    }),
+  };
+}
 export function createNature(
   e: CityEngine,
   cache?: { trees: ForestTree[]; stats: unknown } | null,
@@ -450,47 +469,53 @@ export function* natureSteps(
     }
   }
   yield;
-  const conifer = createCanopyGeometry(true),
-    leaf = createCanopyGeometry(false),
-    lowLeaf = createCanopyGeometry(false, 'distant');
   if (!cache) {
     reconcileParkRoadTrees(e, trees);
   }
-  const mats = [
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      vertexColors: true,
-    }),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      vertexColors: true,
-    }),
-  ];
+  yield* forestSteps(
+    e.vegetation,
+    trees,
+    (t) => e.elevation(t.x, t.z),
+    createForestShapes(),
+  );
+  e.stats.trees = trees.length;
+  if (e.detailedTrees) e.detailedTrees.installCity(trees);
+  else e.detailedTrees = new DetailedTrees(e, trees);
+}
+/** Region packets supply the baked elevation directly, before terrain is ready.
+ * Preserve world-space instance matrices and the city's exact LOD selection. */
+export function* forestSteps<T extends ForestTree>(
+  vegetation: THREE.Group,
+  trees: T[],
+  elevation: (tree: T) => number,
+  {
+    conifer,
+    leaf,
+    lowLeaf,
+    trunkGeo,
+    trunkMat,
+    needles,
+    leaves,
+  }: ReturnType<typeof createForestShapes>,
+) {
   const cells = new Map<string, typeof trees>();
   for (const t of trees) {
     const key = Math.floor(t.x / 350) + ',' + Math.floor(t.z / 350);
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key)!.push(t);
   }
-  const dummy = new THREE.Object3D(),
-    trunkGeo = new THREE.CylinderGeometry(0.13, 0.2, 0.64, 5),
-    trunkMat = new THREE.MeshStandardMaterial({
-      color: 0x695745,
-      roughness: 1,
-    });
+  const dummy = new THREE.Object3D();
   for (const cell of cells.values()) {
     yield;
     for (const [list, geo, mat] of [
-      [cell.filter((t) => t.conifer), conifer, mats[0]],
-      [cell.filter((t) => !t.conifer), leaf, mats[1]],
+      [cell.filter((t) => t.conifer), conifer, needles],
+      [cell.filter((t) => !t.conifer), leaf, leaves],
     ] as [typeof trees, THREE.BufferGeometry, THREE.MeshStandardMaterial][]) {
       if (!list.length) continue;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
       for (let i = 0; i < list.length; i++) {
         const t = list[i];
-        dummy.position.set(t.x, e.elevation(t.x, t.z), t.z);
+        dummy.position.set(t.x, elevation(t), t.z);
         dummy.scale.set(t.h, t.h, t.h);
         dummy.rotation.set(0, hash(t.seed) * Math.PI, 0);
         dummy.updateMatrix();
@@ -524,13 +549,13 @@ export function* natureSteps(
         low.position.copy(mesh.position);
         lod.addLevel(mesh, 0);
         lod.addLevel(low, 500);
-        e.vegetation.add(lod);
-      } else e.vegetation.add(mesh);
+        vegetation.add(lod);
+      } else vegetation.add(mesh);
     }
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, cell.length);
     for (let i = 0; i < cell.length; i++) {
       const t = cell[i];
-      dummy.position.set(t.x, e.elevation(t.x, t.z) + t.h * 0.31, t.z);
+      dummy.position.set(t.x, elevation(t) + t.h * 0.31, t.z);
       dummy.scale.set(t.h * 0.065, t.h, t.h * 0.065);
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
@@ -542,10 +567,8 @@ export function* natureSteps(
     trunks.position.copy(trunkLod.position).negate();
     trunkLod.addLevel(trunks, 0);
     trunkLod.addLevel(new THREE.Group(), 1800);
-    e.vegetation.add(trunkLod);
+    vegetation.add(trunkLod);
   }
-  e.stats.trees = trees.length;
-  e.detailedTrees = new DetailedTrees(e, trees);
 }
 export function createStreetDetails(e: CityEngine): Traffic {
   return finishSteps(trafficSteps(e));

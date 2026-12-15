@@ -96,8 +96,11 @@ export class StartupTravel {
   get choosing() {
     return !!this.mode && !this.active;
   }
+  get activeWorld() {
+    return this.active ? this.local : undefined;
+  }
   get camera() {
-    return this.active ? this.local?.camera : undefined;
+    return this.activeWorld?.camera;
   }
   get minimapTarget() {
     if (!this.active || !this.local) return;
@@ -286,9 +289,8 @@ export class StartupTravel {
         local.scene.add(mesh);
         return [mesh];
       });
-      const light = new T.DirectionalLight(0xfff2d8, 2.05);
-      light.position.set(-450, 700, 400);
-      local.scene.add(light, new T.HemisphereLight(0xf6fdff, 0x82918f, 1.95));
+      // The shared sky and lights also illuminate preview actors. Attaching
+      // fill lights here would brighten the whole coast after idle warmup.
       local.navigation = new StreetNavigation(local);
       this.scene.add(local.scene);
       this.local = local;
