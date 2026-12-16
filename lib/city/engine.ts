@@ -61,6 +61,7 @@ import { harmonizeGround } from './harmonize-ground';
 import { TravelReturn } from './travel-return';
 import { TravelOcclusion } from './travel-occlusion';
 import { prepareScenePrograms } from './prepare-scene-programs';
+import { retryCityMaterials } from './material-library';
 import type { TravelMode } from './placement-geometry';
 import type { TravelView } from './travel-camera';
 import * as THREE from 'three';
@@ -99,9 +100,10 @@ import Delaunator from 'delaunator';
 import { frontageSteps } from './streetfronts';
 import type { StreetscapeKit } from './streetscape-kit';
 import { bridgeSteps } from './bridges';
-import { prepareCauseway } from './causeway';
+import { prepareCausewaySteps } from './causeway';
 import { makeContext } from './context';
-import { StreetNavigation } from './navigation';
+import type { StreetNavigation } from './navigation';
+import { StreamingStreetNavigation } from './navigation-ground';
 import { MapPlacement } from './placement';
 import { CityClock, type ClockState } from './clock';
 import { landmarkSteps } from './landmarks';
@@ -856,7 +858,7 @@ export class CityEngine {
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       this.startupQA?.phase('geometry.causeway-prepare');
     if (!(await checkpoint())) return;
-    prepareCauseway(this);
+    if (!(await runSteps(prepareCausewaySteps(this), checkpoint))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1')
       this.startupQA?.phase('geometry.roads');
     if (!(await checkpoint())) return;
@@ -896,7 +898,9 @@ export class CityEngine {
       this.startupQA?.phase('geometry.park-and-gardens');
     addProspectLookout(this);
     addBrocktonLighthouse(this);
+    if (!(await checkpoint())) return;
     createBeachAmenities(this);
+    if (!(await checkpoint())) return;
     if (
       cached &&
       !(
@@ -916,24 +920,29 @@ export class CityEngine {
     if (!libraryExterior) return;
     if (!(await checkpoint())) return;
     this.interiors = new PublicInteriors(this);
+    this.interiors.cutawayEnabled = this.data.interiorCutaway ?? true;
     this.libraryVisit = new LibraryVisit(this, libraryExterior);
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('collision.waterworld-and-footprints');
     }
     if (!(await checkpoint())) return;
-    this.waterWorld = new WaterWorld(
-      this.landPolys,
-      this.data['context-land'],
-      this.data.waterSurfaces,
-      this.data.buildings,
-      landmarkFootprints,
-      this.beachGround,
+    const waterWorld = await runSteps(
+      WaterWorld.createSteps(
+        this.landPolys,
+        this.data['context-land'],
+        this.data.waterSurfaces,
+        this.data.buildings,
+        landmarkFootprints,
+        [
+          ...(this.data.beachCoast as BeachCoastData).groundObstacleFootprints,
+          ...(this.data.solidWaterFootprints ?? []),
+        ],
+        this.beachGround,
+      ),
+      checkpoint,
     );
-    for (const p of (this.data.beachCoast as BeachCoastData)
-      .groundObstacleFootprints)
-      this.waterWorld.addObstacle(p);
-    for (const p of this.data.solidWaterFootprints || [])
-      this.waterWorld.addObstacle(p);
+    if (!waterWorld) return;
+    this.waterWorld = waterWorld;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('geometry.streetfronts-and-roofs');
     }
@@ -975,26 +984,34 @@ export class CityEngine {
     this.vehicleImpacts = new VehicleImpactWorld(this);
     this.impactFeedback = new ImpactFeedback(this.scene);
     this.driftEffects = new VehicleDriftEffects(this);
-    this.navigation = new StreetNavigation(this);
+    const navigation = new StreamingStreetNavigation(this);
+    this.navigation = navigation;
     if (!(await checkpoint())) return;
-    this.travelOcclusion = new TravelOcclusion(
-      [
-        this.buildings,
-        this.landmarks,
-        this.roads,
-        this.terrain,
-        this.vegetation,
-      ],
-      this.data.rocketBuildingMesh
-        ? [
-            {
-              mesh: this.data.rocketBuildingMesh,
-              parts: this.data.rocketBuildingParts ?? [],
-            },
-          ]
-        : [],
-      [this.terrain, this.roads],
+    if (!(await runSteps(navigation.prepareGroundSteps(), checkpoint))) return;
+    const occlusion = await runSteps(
+      TravelOcclusion.createSteps(
+        [
+          this.buildings,
+          this.landmarks,
+          this.roads,
+          this.terrain,
+          this.vegetation,
+        ],
+        this.data.rocketBuildingMesh
+          ? [
+              {
+                mesh: this.data.rocketBuildingMesh,
+                parts: this.data.rocketBuildingParts ?? [],
+              },
+            ]
+          : [],
+        [this.terrain, this.roads],
+      ),
+      checkpoint,
     );
+    if (!occlusion) return;
+    this.travelOcclusion = occlusion;
+    if (!(await checkpoint())) return;
     this.busVisit = new BusCabinVisit(
       this,
       this.traffic.busAssets,
@@ -1112,7 +1129,7 @@ export class CityEngine {
       );
     }
     performance.mark('atlas.warmup-end');
-    this.landmarkWarmup = new LandmarkGpuWarmup({
+    this.landmarkWarmup ??= new LandmarkGpuWarmup({
       renderer: this.renderer,
       scene: this.scene,
       camera: this.camera,
@@ -1499,6 +1516,7 @@ export class CityEngine {
     });
     // High altitude uses a compact floating-origin scene and skips city LOD work.
     if (this.rocket?.renderSpace()) return;
+    retryCityMaterials(this);
     this.detailedTrees?.update();
     this.facadeDetails?.update();
     this.architecturalDetails?.update();
@@ -1614,9 +1632,26 @@ export class CityEngine {
   prepareTravelOccluders(group: THREE.Object3D) {
     this.travelOcclusion?.refresh([group]);
   }
+  prepareStationPrograms(group: THREE.Group) {
+    // The initial city compile already covers stations present at startup.
+    // Later stations need the same lighting and output target as the next
+    // composer pass before the first visible draw can request uniforms.
+    if (!this.renderReady || this.disposed || this.contextLost) return;
+    return withRendererState(this.renderer, () => {
+      this.renderer.setRenderTarget(this.composer?.readBuffer ?? null);
+      return prepareScenePrograms(this.renderer, group, this.camera, {
+        targetScene: this.scene,
+        onlyNew: true,
+        pollBudgetMs: 4,
+        signal: this.loadAbort.signal,
+        unavailable: () => this.disposed || this.contextLost,
+      });
+    });
+  }
   prepareScenePrograms(subject: THREE.Object3D = this.scene) {
     return prepareScenePrograms(this.renderer, subject, this.camera, {
       targetScene: this.scene,
+      pollBudgetMs: this.overview ? 5 : undefined,
       signal: this.loadAbort.signal,
       unavailable: () => this.disposed || this.contextLost,
     });

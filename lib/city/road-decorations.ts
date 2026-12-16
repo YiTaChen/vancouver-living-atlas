@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { addStreetMeshes } from './street-meshes';
+import { finishSteps } from './startup-steps';
+import { streetMeshSteps } from './street-meshes';
+import { roadPaintMaterial } from './street-fixtures';
 import type { CityEngine } from './engine';
 import { GroundSurfaceIndex } from './ground-surface';
 import { inPolygon } from './geo';
@@ -10,6 +12,10 @@ import type { Point } from './road-graph';
 
 /** One static preparation pass. No per-frame topology, lights or mesh creation. */
 export function roadDecorations(e: CityEngine, graph: RoadGraph) {
+  return finishSteps(roadDecorationSteps(e, graph));
+}
+
+export function* roadDecorationSteps(e: CityEngine, graph: RoadGraph) {
   const asphalt: THREE.Mesh[] = [];
   e.roads.traverse((m) => {
     if (
@@ -21,15 +27,20 @@ export function roadDecorations(e: CityEngine, graph: RoadGraph) {
   });
   // The shared traffic tyre sampler is queried every frame. Other ground
   // indices keep their default zero-cache allocation.
-  const surfaces = new GroundSurfaceIndex(asphalt, [], {
+  const surfaces = yield* GroundSurfaceIndex.createSteps(asphalt, [], {
+    cellMetres: 16,
     cacheEdgeTolerances: true,
   });
   e.data.roadSurface = surfaces;
   const surfaceY = (x: number, z: number) =>
     surfaces.sample(x, z, e.elevation(x, z) + 1.05);
+  yield;
   const layout = streetPaint(graph),
     positions: number[] = [];
+  let batch = 0;
+  yield;
   for (const rect of layout.paint) {
+    if (++batch % 64 === 0) yield;
     const [dx, dz] = rect.tangent,
       px = dz,
       pz = -dx,
@@ -43,8 +54,7 @@ export function roadDecorations(e: CityEngine, graph: RoadGraph) {
       x + ((dx * rect.length) / 2) * f + ((px * rect.width) / 2) * s,
       z + ((dz * rect.length) / 2) * f + ((pz * rect.width) / 2) * s,
     ]);
-    const heights = corners.map(([xx, zz]) => surfaceY(xx, zz));
-    if (heights.some((h) => h === undefined)) continue;
+    if (corners.some(([xx, zz]) => surfaceY(xx, zz) === undefined)) continue;
     const draped = drapeTriangles(
       corners,
       [0, 1, 2, 0, 2, 3],
@@ -52,23 +62,14 @@ export function roadDecorations(e: CityEngine, graph: RoadGraph) {
     );
     positions.push(...draped.positions);
   }
-  addStreetMeshes(
-    e,
-    positions,
-    new THREE.MeshStandardMaterial({
-      color: 0xd9d8c9,
-      roughness: 0.93,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
-    'Road paint',
-  );
+  yield;
+  yield* streetMeshSteps(e, positions, roadPaintMaterial(), 'Road paint');
+  yield;
   const lamps: number[][] = [],
     nearby = new Map<string, number[][]>();
   for (const path of graph.paths)
     for (const s of sampleStations(path, 45, 16, 10, path.length - 10)) {
+      if (++batch % 32 === 0) yield;
       const edge = graph.edges[path.edgeIds[s.segment]];
       if (edge.classes.every((c) => /lane|private|non.city|bikeway/i.test(c)))
         continue;

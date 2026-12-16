@@ -1,19 +1,19 @@
 import { finishSteps } from './startup-steps';
-import { buildLionsRailings, LIONS_WALK_SOURCES } from './lions-railings';
+import { lionsRailingSteps, LIONS_WALK_SOURCES } from './lions-railings';
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import {
-  buildCausewayGeometry,
+  causewayGeometrySteps,
   createCausewayTriangleLookup,
   type BufferKind,
   type GeometryResult,
 } from './causeway-geometry';
-import { addStreetMeshes } from './street-meshes';
+import { streetMeshSteps } from './street-meshes';
 import { TravelSurfaceIndex, type TravelSurface } from './travel-surfaces';
 import { forwardGate, type SurfaceConnection } from './surface-reachability';
 import type { RoadSegment } from './placement-geometry';
 import type { CausewayData } from './causeway';
-import { northernCausewayWalkways } from './causeway-walkways';
+import { northernWalkwaySteps } from './causeway-walkways';
 import {
   createUpperWalkwayProfiles,
   type WalkSourceJSON,
@@ -33,17 +33,17 @@ import {
   type ProspectOverpass,
 } from './prospect-overpass';
 import {
-  prepareStanleySouthRamp,
+  prepareStanleySouthRampSteps,
   addStanleySouthRampMeshes,
 } from './stanley-south-ramp';
 import type { StanleyWestRamp } from './stanley-west-ramp';
 import {
   addStanleyNorthboundExit,
-  prepareStanleyNorthboundExit,
+  prepareStanleyNorthboundExitSteps,
 } from './stanley-northbound-exit';
 import {
   northboundWalkShoulderOpenings,
-  conformStanleyNorthboundWalk,
+  conformStanleyNorthboundWalkSteps,
 } from './stanley-northbound-crossing';
 import type { StanleyNorthboundRamp } from './stanley-northbound-ramp';
 
@@ -54,15 +54,15 @@ export function* causewaySteps(e: CityEngine) {
   const data = e.data.causeway as CausewayData;
   const westRamp = e.data.stanleyWestRamp as StanleyWestRamp;
   const northboundRamp = e.data.stanleyNorthboundRamp as StanleyNorthboundRamp;
-  const southRamp = prepareStanleySouthRamp({
+  const southRamp = yield* prepareStanleySouthRampSteps({
     project,
     segments: data.segments,
     groundRoadTop: (x, z) => e.data.roadRelief(x, z) + 1.05,
   });
   e.data.stanleySouthRamp = southRamp;
-  prepareStanleyNorthboundExit(e);
+  yield* prepareStanleyNorthboundExitSteps(e);
   yield;
-  const geometry = buildCausewayGeometry(
+  const geometry = yield* causewayGeometrySteps(
     [
       ...data.segments,
       ...(e.data.prospectOverpass as ProspectOverpass).rampSegments,
@@ -111,10 +111,10 @@ export function* causewaySteps(e: CityEngine) {
     },
   );
   yield;
-  addCausewayBuffers(e, geometry.buffers, 'Stanley Park Causeway');
+  yield* causewayBufferSteps(e, geometry.buffers, 'Stanley Park Causeway');
   addStanleySouthRampMeshes(e, southRamp);
   registerCausewayGeometry(e, geometry);
-  addCausewayBuffers(e, data.main.buffers, 'Lions Gate Bridge');
+  yield* causewayBufferSteps(e, data.main.buffers, 'Lions Gate Bridge');
   e.data.causewayTravelSurfaces.push(...data.main.surfaces);
   for (const p of data.main.perSegment)
     e.data.bridgeSurfaces.push({
@@ -127,7 +127,8 @@ export function* causewaySteps(e: CityEngine) {
       triangles: p.asphalt,
     } satisfies RoadSegment);
   yield;
-  const northern = northernCausewayWalkways(e);
+  const northern = yield* northernWalkwaySteps(e);
+  yield;
   // Restore the original shared node in the two tiny prepared neighbour paths.
   // Their source coordinates/widths otherwise retain their existing display.
   const neighbors = [116061622, 120254725];
@@ -209,7 +210,7 @@ export function* causewaySteps(e: CityEngine) {
     return p.junctionHeight('prospect:east-exit', x, z, top);
   };
   yield;
-  const paths = buildCausewayGeometry(allPaths, {
+  const paths = yield* causewayGeometrySteps(allPaths, {
     shoulderWidthM: 0.25,
     shoulderRiseM: 0,
     rails: true,
@@ -300,13 +301,18 @@ export function* causewaySteps(e: CityEngine) {
       return true;
     },
   });
-  northboundRamp.conformPathGeometry(paths);
+  yield* northboundRamp.conformPathSteps(paths);
   yield;
-  conformStanleyNorthboundWalk(e, paths);
-  addCausewayBuffers(e, paths.buffers, 'Separated Causeway paths', true);
+  yield* conformStanleyNorthboundWalkSteps(e, paths);
+  yield* causewayBufferSteps(
+    e,
+    paths.buffers,
+    'Separated Causeway paths',
+    true,
+  );
   yield;
-  const railing = buildLionsRailings(paths, allPaths, mainStart, mainEnd);
-  addStreetMeshes(
+  const railing = yield* lionsRailingSteps(paths, allPaths, mainStart, mainEnd);
+  yield* streetMeshSteps(
     e,
     railing.positions,
     new THREE.MeshStandardMaterial({
@@ -324,6 +330,7 @@ export function* causewaySteps(e: CityEngine) {
   e.data.lionsRailingSpans = railing.spans;
 
   registerCausewayGeometry(e, paths);
+  yield;
   const pathLookup = createCausewayTriangleLookup(paths);
   yield;
   const supports = proposeWestWalkSupports({
@@ -452,22 +459,23 @@ export function* causewaySteps(e: CityEngine) {
   yield;
   const prospect = e.data.prospectOverpass as ProspectOverpass;
   if (prospect) {
-    addCausewayBuffers(
+    const upper = yield* prospect.geometrySteps();
+    yield* causewayBufferSteps(
       e,
-      prospect.geometry.buffers,
+      upper.buffers,
       'Prospect Point Park Drive',
       false,
       true,
       true,
     );
     const start = e.data.bridgeSurfaces.length;
-    registerCausewayGeometry(e, prospect.geometry);
+    registerCausewayGeometry(e, upper);
     for (const surface of e.data.bridgeSurfaces.slice(start))
       surface.name = 'Prospect Point Park Drive';
     registerProspectSlab(e, prospect);
     connections.push(...prospect.gates);
   }
-  addCausewayBuffers(
+  yield* causewayBufferSteps(
     e,
     westRamp.geometry.buffers,
     'Stanley Park legal West motor exit',
@@ -479,7 +487,7 @@ export function* causewaySteps(e: CityEngine) {
   for (const surface of e.data.bridgeSurfaces.slice(westStart))
     surface.name = 'Stanley Park legal West motor exit';
   connections.push(...westRamp.connections);
-  addCausewayBuffers(
+  yield* causewayBufferSteps(
     e,
     northboundRamp.geometry.buffers,
     'Stanley Park legal northbound motor ramp',
@@ -496,11 +504,17 @@ export function* causewaySteps(e: CityEngine) {
   e.data.travelSurfaces = new TravelSurfaceIndex(
     e.data.causewayTravelSurfaces || [],
   );
+  yield;
   addStanleyNorthboundExit(e);
   e.data.causewayGeometryStats = { ...geometry.stats, main: data.main.stats };
 }
 
 export function addCausewayBuffers(
+  ...args: Parameters<typeof causewayBufferSteps>
+) {
+  return finishSteps(causewayBufferSteps(...args));
+}
+export function* causewayBufferSteps(
   e: CityEngine,
   buffers: Partial<Record<BufferKind | 'platform', number[]>>,
   name: string,
@@ -532,14 +546,14 @@ export function addCausewayBuffers(
             roughness: kind === 'rails' ? 0.58 : 0.9,
             side: THREE.DoubleSide,
           });
-    const uv =
-      kind === 'asphalt'
-        ? positions.flatMap((n, i) =>
-            i % 3 === 0 ? [n / 3, positions[i + 2] / 3] : [],
-          )
-        : undefined;
+    const uv = kind === 'asphalt' ? ([] as number[]) : undefined;
+    if (uv)
+      for (let i = 0; i < positions.length; i += 3) {
+        if (i % 24576 === 0) yield;
+        uv.push(positions[i] / 3, positions[i + 2] / 3);
+      }
     const before = e.roads.children.length;
-    addStreetMeshes(
+    yield* streetMeshSteps(
       e,
       positions,
       material,

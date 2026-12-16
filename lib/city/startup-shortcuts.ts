@@ -17,6 +17,7 @@ type Job = {
   part: District;
   controller: AbortController;
   result: Promise<Packet>;
+  readers: number;
 };
 
 /** One optional background lane. It never attaches a mesh or changes the
@@ -24,6 +25,9 @@ type Job = {
 export class StartupShortcuts {
   private presets = new Map<Departure, District>();
   private cache = new Map<District, Packet>();
+  // Direct reads belong to district residency. Interrupting the prediction
+  // lane must not abort a visible district or start a second copy of it.
+  private direct = new Map<District, Job>();
   private pending?: Job;
   private pausedUntil = 0;
   private closed = false;
@@ -78,7 +82,10 @@ export class StartupShortcuts {
             continue;
           }
           const part = [...this.presets.values()].find(
-            (d) => !this.cache.has(d) && !this.failures.has(d),
+            (d) =>
+              !this.cache.has(d) &&
+              !this.direct.has(d) &&
+              !this.failures.has(d),
           );
           if (!part) return;
           const job = this.pending ?? this.request(part, false);
@@ -91,15 +98,22 @@ export class StartupShortcuts {
         /* A failed required source is handled by the engine. */
       });
   }
-  private request(part: District, urgent: boolean) {
+  private request(part: District, urgent: boolean, prediction = true) {
     const controller = new AbortController();
-    performance.mark(
-      'atlas.shortcut-' + (urgent ? 'promote' : 'prefetch') + '.' + part.file,
-    );
+    if (prediction)
+      performance.mark(
+        'atlas.shortcut-' + (urgent ? 'promote' : 'prefetch') + '.' + part.file,
+      );
     const job: Job = {
       part,
       controller,
-      result: readPack(part, controller.signal, urgent, 4000)
+      readers: 0,
+      result: readPack(
+        part,
+        controller.signal,
+        urgent,
+        prediction ? 4000 : undefined,
+      )
         .then((packet) => {
           controller.signal.throwIfAborted();
           if (!this.closed) {
@@ -109,16 +123,19 @@ export class StartupShortcuts {
           return packet;
         })
         .catch((error) => {
-          if (!controller.signal.aborted) this.failures.add(part);
+          if (prediction && !controller.signal.aborted) this.failures.add(part);
           throw error;
         })
         .finally(() => {
           if (this.pending === job) this.pending = undefined;
+          if (this.direct.get(part) === job) this.direct.delete(part);
         }),
     };
-    this.pending = job;
-    // A speculative request can be superseded before a consumer joins.
-    void job.result.catch(() => {});
+    if (prediction) {
+      this.pending = job;
+      // A speculative request can be superseded before a consumer joins.
+      void job.result.catch(() => {});
+    } else this.direct.set(part, job);
     return job;
   }
   interrupt(keep?: District) {
@@ -133,15 +150,22 @@ export class StartupShortcuts {
   select(mode: Departure) {
     const part = this.presets.get(mode);
     this.interrupt(part);
-    if (this.closed || !part || this.cache.has(part) || this.pending) return;
+    if (
+      this.closed ||
+      !part ||
+      this.cache.has(part) ||
+      this.pending ||
+      this.direct.has(part)
+    )
+      return;
     if (this.open) this.request(part, true);
     else this.requested = part;
   }
-  async read(part: District, signal: AbortSignal) {
+  async read(part: District, signal: AbortSignal, urgent = true) {
     if (!this.open) await this.afterPaint;
     signal.throwIfAborted();
     if (this.closed) throw new DOMException('Closed', 'AbortError');
-    this.interrupt(part);
+    if (urgent) this.interrupt(part);
     const cached = this.cache.get(part);
     if (cached) {
       performance.mark('atlas.shortcut-hit.' + part.file);
@@ -152,20 +176,35 @@ export class StartupShortcuts {
       // An in-flight prediction becomes the selected request. Cancelling
       // a stale selection must not abort a later selection of this same tile.
       performance.mark('atlas.shortcut-join.' + part.file);
-      return job.result;
+      const packet = await job.result;
+      signal.throwIfAborted();
+      return packet;
     }
-    const packet = await readPack(part, signal, true);
-    signal.throwIfAborted();
-    if (!this.closed && [...this.presets.values()].includes(part)) {
-      this.cache.set(part, packet);
-      performance.mark('atlas.shortcut-cached.' + part.file);
+    if (![...this.presets.values()].includes(part))
+      return readPack(part, signal, urgent);
+    const job = this.direct.get(part) ?? this.request(part, urgent, false);
+    job.readers++;
+    const stop = () => {
+      if (--job.readers || this.direct.get(part) !== job) return;
+      // A rapid return to this district must see a fresh request immediately.
+      this.direct.delete(part);
+      job.controller.abort();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const packet = await job.result;
+      signal.throwIfAborted();
+      return packet;
+    } finally {
+      signal.removeEventListener('abort', stop);
     }
-    return packet;
   }
   dispose() {
     this.closed = true;
     this.unlock();
     this.interrupt();
+    for (const job of this.direct.values()) job.controller.abort();
+    this.direct.clear();
     this.cache.clear();
   }
 }

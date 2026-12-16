@@ -51,7 +51,8 @@ function materialEvidence(e: CityEngine) {
     atlas: CITY_MATERIAL_MANIFEST.atlas,
     mapFiles: CITY_MATERIAL_MANIFEST.files,
     initialized,
-    ready: library?.ready.value === 1 && !e.disposed,
+    usable: library?.ready.value === 1 && !e.disposed,
+    ready: !!library?.fullReady && !e.disposed,
     ownedTextures: owned.length,
     fallback:
       'Catalogue average colors and surface response while atlas maps are unavailable.',

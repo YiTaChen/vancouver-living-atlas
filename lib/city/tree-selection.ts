@@ -132,17 +132,3 @@ export class TreeSelection<T extends TreePoint> {
     return heap;
   }
 }
-
-/** Leaf success alone must not reveal a tree while its bark is pending. */
-export class TreeAssetBarrier {
-  private pending = new Set(['leaf', 'bark']);
-  private failed = false;
-  get ready() {
-    return !this.failed && this.pending.size === 0;
-  }
-  settle(asset: 'leaf' | 'bark', success: boolean) {
-    if (!this.pending.delete(asset)) return this.ready;
-    this.failed ||= !success;
-    return this.ready;
-  }
-}

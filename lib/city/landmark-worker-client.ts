@@ -49,6 +49,8 @@ export class LandmarkWorkerClient<T> {
   private active: Job<T> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private failure: Error | null = null;
+  private bootAttempts = 0;
+  private booted = false;
   private disposed = false;
   private sequence = 0;
   private admitted = false;
@@ -57,6 +59,7 @@ export class LandmarkWorkerClient<T> {
     private createPort: () => LandmarkWorkerPort,
     private decode: (packet: unknown) => T,
     private timeoutMs = 30_000,
+    private bootRetryMs: readonly number[] = [],
   ) {}
   /** Call once immediately before Engine's landmarkDetails update loop. */
   beginFrame() {
@@ -71,6 +74,7 @@ export class LandmarkWorkerClient<T> {
     landmark: LandmarkId,
     plan: P,
     priority: number,
+    detail = true,
   ): LandmarkTicket<T> {
     let job: Job<T> | undefined;
     const promise = new Promise<T>((resolve, reject) => {
@@ -87,6 +91,7 @@ export class LandmarkWorkerClient<T> {
             job: ++this.sequence,
             landmark,
             plan: snapshot,
+            detail,
           },
           priority: Number.isFinite(priority) ? priority : Infinity,
           cancelled: false,
@@ -112,18 +117,33 @@ export class LandmarkWorkerClient<T> {
     };
   }
   private pump() {
-    if (this.disposed || this.failure || this.active || !this.jobs.length)
+    if (
+      this.disposed ||
+      this.failure ||
+      this.timer !== null ||
+      this.active ||
+      !this.jobs.length
+    )
       return;
     try {
       if (!this.port) {
-        this.port = this.createPort();
-        this.port.onmessage = (event) => this.receive(event.data);
-        this.port.onerror = (event) => {
-          event.preventDefault?.();
-          this.fail(new Error(event.message || 'Landmark worker failed'));
+        const port = (this.port = this.createPort());
+        port.onmessage = (event) => {
+          if (this.port === port) this.receive(event.data);
         };
-        this.port.onmessageerror = () =>
-          this.fail(new Error('Landmark worker message could not be decoded'));
+        port.onerror = (event) => {
+          event.preventDefault?.();
+          if (this.port === port)
+            this.transportFailure(
+              new Error(event.message || 'Landmark worker failed'),
+            );
+        };
+        port.onmessageerror = () => {
+          if (this.port === port)
+            this.fail(
+              new Error('Landmark worker message could not be decoded'),
+            );
+        };
       }
       this.jobs.sort(
         (a, b) => a.priority - b.priority || a.message.job - b.message.job,
@@ -131,7 +151,7 @@ export class LandmarkWorkerClient<T> {
       this.active = this.jobs.shift()!;
       this.timer = setTimeout(
         () =>
-          this.fail(
+          this.transportFailure(
             new Error('Landmark worker timed out; medium model retained'),
           ),
         this.timeoutMs,
@@ -153,6 +173,7 @@ export class LandmarkWorkerClient<T> {
       this.fail(new Error('Landmark worker version mismatch'));
       return;
     }
+    this.booted = true;
     const job = this.active;
     this.active = null;
     if (this.timer) clearTimeout(this.timer);
@@ -189,6 +210,22 @@ export class LandmarkWorkerClient<T> {
       }
     }
     this.pump();
+  }
+  // A dropped module download fails before the first worker response.
+  // Preserve the original tickets and priorities across a bounded restart.
+  // Do not replay factory, protocol, decoder or GPU errors.
+  private transportFailure(error: Error) {
+    const delay = this.bootRetryMs[this.bootAttempts];
+    if (this.booted || delay === undefined) return this.fail(error);
+    this.bootAttempts++;
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.closePort();
+    if (this.active && !this.active.cancelled) this.jobs.push(this.active);
+    this.active = null;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.pump();
+    }, delay);
   }
   private fail(error: Error) {
     if (this.disposed || this.failure) return;

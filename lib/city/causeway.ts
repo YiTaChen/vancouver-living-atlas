@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import type { CityEngine } from './engine';
 import { project, unproject } from './geo';
 import { gridHeightField } from './surface-meshing';
@@ -11,14 +12,17 @@ import { createSouthCausewayNetwork } from './south-profile';
 import southData from './south-profile-data.json';
 import cityCuts from './causeway-city-cuts.json';
 import type { Point } from './road-graph';
-import { buildMainRoadGeometry } from './main-road-geometry';
+import {
+  mainRoadGeometrySteps,
+  type buildMainRoadGeometry,
+} from './main-road-geometry';
 import mainCrossSection from './main-cross-section-data.json';
 import { prepareProspectOverpass } from './prospect-overpass';
 import { prepareStanleyDriveCorrections } from './stanley-drive-corrections';
 import { prepareStanleyRoadAccess } from './stanley-road-access';
-import { prepareStanleyWestRamp } from './stanley-west-ramp';
+import { prepareStanleyWestRampSteps } from './stanley-west-ramp';
 import westSource from './stanley-west-ramp-source.json';
-import { prepareStanleyNorthboundRamp } from './stanley-northbound-ramp';
+import { prepareStanleyNorthboundRampSteps } from './stanley-northbound-ramp';
 import northboundSource from './stanley-northbound-ramp-source.json';
 
 export const CAUSEWAY_ROAD = 'lions:road';
@@ -34,6 +38,9 @@ export interface CausewayData {
 
 /** Prepare one stable road datum before City pavement and building fronts. */
 export function prepareCauseway(e: CityEngine) {
+  finishSteps(prepareCausewaySteps(e));
+}
+export function* prepareCausewaySteps(e: CityEngine) {
   const baseRelief = gridHeightField((x, z) => e.elevation(x, z));
   e.data.roadRelief = (x: number, z: number) => {
     const base = baseRelief(x, z);
@@ -43,8 +50,11 @@ export function prepareCauseway(e: CityEngine) {
     groundRoadTop: (x, z) => e.data.roadRelief(x, z) + 1.05,
     liveSourceWays: e.data.bridges.features,
   });
-  const main = e.data.bridges.mainSpines.find((s: any) => s.kind === 'lions');
-  const mainGeometry = buildMainRoadGeometry({
+  const main = e.data.bridges.mainSpines.find(
+    (s: { kind: string }) => s.kind === 'lions',
+  );
+  yield;
+  const mainGeometry = yield* mainRoadGeometrySteps({
     main,
     project,
     crossSection: mainCrossSection as Parameters<
@@ -52,6 +62,7 @@ export function prepareCauseway(e: CityEngine) {
     >[0]['crossSection'],
     topY: main.estimatedDeckM + 1.95,
   });
+  yield;
   const north = createNorthCausewayProfile(
     e.data.bridges.features,
     project,
@@ -119,6 +130,7 @@ export function prepareCauseway(e: CityEngine) {
         : source.centrelineInNewRoadFootprint.map((r) => [r.startM, r.endM]),
     );
   }
+  yield;
   const prospect = prepareProspectOverpass({
     roads: e.data.roads,
     project,
@@ -133,10 +145,12 @@ export function prepareCauseway(e: CityEngine) {
     project,
   });
   e.data.stanleyRoadAccess = prepareStanleyRoadAccess(e.data.roads);
-  const west = prepareStanleyWestRamp({
+  yield;
+  const upperGeometry = yield* prospect.geometrySteps();
+  const west = yield* prepareStanleyWestRampSteps({
     project,
     lowerSegments: segments,
-    upperGeometry: prospect.geometry,
+    upperGeometry,
     groundRoadTop: (x, z) => e.data.roadRelief(x, z) + 1.05,
   });
   const westRoad = e.data.roads.features[westSource.route.citySourceId];
@@ -159,7 +173,8 @@ export function prepareCauseway(e: CityEngine) {
     shoulderOpenings: west.shoulderOpenings,
   });
   e.data.stanleyWestRamp = west;
-  const northboundRamp = prepareStanleyNorthboundRamp({
+  yield;
+  const northboundRamp = yield* prepareStanleyNorthboundRampSteps({
     project,
     lowerSegments: segments,
     groundRoadTop: (x, z) => e.data.roadRelief(x, z) + 1.05,
@@ -211,4 +226,5 @@ export function prepareCauseway(e: CityEngine) {
     main: mainGeometry,
     excludedPathIds: new Set([1296092759]),
   } satisfies CausewayData;
+  return true;
 }

@@ -145,6 +145,10 @@ Choose quality under **Layers → Visual quality**:
 
 Phones and tablets also use a **compatible rendering path** that avoids the HDR post-processing chain and caps physical rendering resolution. Desktop can force it with `?graphics=compatible`. [Mobile rendering changes and validation](docs/visual-quality/mobile-compatible/README.md).
 
+### Continuous district streaming
+
+Nearby 600 m tiles now stream together as you move. The first layer of textures can appear while the original images are downloading. The city builds roads, collision surfaces and SkyTrain stations in smaller batches to keep the camera responsive. [How it works and how to test frame gaps](docs/performance/continuous-district-streaming.md)
+
 ### December 2026 startup update
 
 You can now rotate, pan and zoom the panorama while the rest of Vancouver loads. In our desktop cold-start test, the median wait for the first camera response dropped by **92%**.

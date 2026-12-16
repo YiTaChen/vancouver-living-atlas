@@ -1,14 +1,16 @@
 /** Primary-source motor exit from the lower Causeway to Park Drive's upper
  * northern approach. Public coordinates and both existing road datums stay fixed. */
+import { orderedBounds } from './ordered-bounds';
+import { finishSteps } from './startup-steps';
 import {
-  buildCausewayGeometry,
+  causewayGeometrySteps,
   createCausewayTriangleLookup,
   type GeometryResult,
   type GroundPolygon,
   type Identity,
 } from './causeway-geometry';
 import type { SurfaceSegment, XZ } from './causeway-profile';
-import { conformMergePaving } from './stanley-south-ramp';
+import { conformMergePavingSteps } from './stanley-south-ramp';
 import { forwardGate, type SurfaceConnection } from './surface-reachability';
 import source from './stanley-west-ramp-source.json';
 
@@ -54,7 +56,12 @@ function nearest(point: XZ, segments: readonly SurfaceSegment[]) {
     throw new Error('West ramp requires its explicit existing road datum');
   return best;
 }
-export function prepareStanleyWestRamp(options: {
+export function prepareStanleyWestRamp(
+  ...args: Parameters<typeof prepareStanleyWestRampSteps>
+) {
+  return finishSteps(prepareStanleyWestRampSteps(...args));
+}
+export function* prepareStanleyWestRampSteps(options: {
   project: (coordinate: readonly number[]) => XZ;
   lowerSegments: readonly SurfaceSegment[];
   upperGeometry: GeometryResult;
@@ -64,7 +71,7 @@ export function prepareStanleyWestRamp(options: {
       (s) => s.routeId === 'causeway-north',
     ),
     upper = options.upperGeometry.perSegment.map((s) => s.segment),
-    lowerGeometry = buildCausewayGeometry(lower, {
+    lowerGeometry = yield* causewayGeometrySteps(lower, {
       groundRoadTop: options.groundRoadTop,
       rails: false,
       paint: false,
@@ -214,7 +221,7 @@ export function prepareStanleyWestRamp(options: {
       });
     }
   }
-  const geometry = buildCausewayGeometry(segments, {
+  const geometry = yield* causewayGeometrySteps(segments, {
     shoulderWidthM: 0.01,
     shoulderRiseM: 0,
     slabDepthM: 0,
@@ -245,7 +252,7 @@ export function prepareStanleyWestRamp(options: {
         })),
     ],
   };
-  conformMergePaving(geometry, bothGeometry, height);
+  yield* conformMergePavingSteps(geometry, bothGeometry, height);
   const rampLookup = createCausewayTriangleLookup(geometry),
     sections = new Map(geometry.sections.map((s) => [s.s, s]));
   const openingFor = (selected: readonly SurfaceSegment[]) =>
@@ -292,19 +299,26 @@ export function prepareStanleyWestRamp(options: {
       : scope(id) === 'upper'
         ? upperOpenings
         : [];
+  const clearance = source.model.widthM / 2 + source.model.railClearanceMarginM;
+  // A farther segment cannot suppress a rail. Keep source order for ties
+  // where the nearest candidate straddles the upper/lower station cutoff.
+  const nearRail = orderedBounds(segments, ({ a, b }) => [
+    Math.min(a[0], b[0]) - clearance,
+    Math.min(a[1], b[1]) - clearance,
+    Math.max(a[0], b[0]) + clearance,
+    Math.max(a[1], b[1]) + clearance,
+  ]);
   const railAllowed = (id: Identity, x: number, z: number) => {
     const side = scope(id);
     if (!side) return true;
-    const candidate = nearest([x, z], segments),
+    const close = nearRail.query([x, z, x, z]);
+    if (!close.length) return true;
+    const candidate = nearest([x, z], close),
       inRange =
         side === 'lower'
           ? candidate.station < source.model.startBlendEndM
           : candidate.station > length - source.model.endBlendReserveM;
-    return (
-      !inRange ||
-      candidate.distance >
-        source.model.widthM / 2 + source.model.railClearanceMarginM
-    );
+    return !inRange || candidate.distance > clearance;
   };
   const first = spans[0],
     dx = (first.b[0] - first.a[0]) / (first.s1 - first.s0),

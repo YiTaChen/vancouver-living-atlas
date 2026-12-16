@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { projectBeforeWaterIndexSteps } from './water-index-source-compatibility.mjs';
 import { projectBeforeLibrary } from './library-source-compatibility.mjs';
 import { projectBeforeWalkCamera } from './camera-source-compatibility.mjs';
 import { projectBeforeWaterfrontAuthority } from './waterfront-authority-source-compatibility.mjs';
@@ -19,6 +20,7 @@ function exact(source, before, after, label) {
 
 /** Remove only the reviewed character delta; seated-source baselines keep seats. */
 export function projectBeforeCharacter(path, source) {
+  if (path === 'lib/city/water-world.ts') return projectBeforeWaterIndexSteps(source);
   const library = projectBeforeLibrary(path, source);
   const pilot = projectBeforeStreetPilot(path, library.source);
   const authority = projectBeforeWaterfrontAuthority(path, pilot.source);

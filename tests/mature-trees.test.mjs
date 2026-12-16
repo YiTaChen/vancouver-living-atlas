@@ -242,3 +242,91 @@ test('partial texture failure and dispose during asynchronous load keep all sour
     assert.equal(late.state().textureCount, 0);
     assert.equal(h.vegetation.children.length, 0);
   }));
+
+await test('partial downloads retry with backoff and share one new request without changing healthy URLs', async (t) =>
+  withLoad(async () => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    const owner = new MatureTrees(host());
+    const fetch = globalThis.fetch;
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      if (url.endsWith('mature-maple.lod0.glb')) return { ok: false };
+      return fetch(url);
+    };
+    const released = t.mock.method(THREE.Texture.prototype, 'dispose');
+    const attempt = async (fail) => {
+      const pending = owner.load();
+      assert.equal(owner.load(), pending);
+      const jobs = globalThis.__matureTextureJobs.splice(0);
+      assert.equal(jobs.length, 4);
+      jobs.forEach((job, i) =>
+        fail && i === 0 ? job.reject(new Error('missing bark')) : job.resolve(),
+      );
+      assert.equal(await pending, !fail);
+      return jobs.map((job) => job.url);
+    };
+    const first = await attempt(true);
+    assert.equal(released.mock.callCount(), 3);
+    assert.equal(owner.state().textureCount, 0);
+    assert.equal(owner.group.children.length, 0);
+    t.mock.timers.tick(999);
+    assert.equal(owner.canRetry, false);
+    assert.equal(await owner.load(), false);
+    assert.equal(urls.length, 2);
+    t.mock.timers.tick(1);
+    assert.equal(owner.canRetry, true);
+    const second = await attempt(true);
+    assert.equal(released.mock.callCount(), 6);
+    t.mock.timers.tick(1999);
+    assert.equal(owner.canRetry, false);
+    assert.equal(await owner.load(), false);
+    assert.equal(urls.length, 4);
+    t.mock.timers.tick(1);
+    const third = await attempt(false);
+    assert.deepEqual(second, [first[0] + '?retry=1', ...first.slice(1)]);
+    assert.deepEqual(third, [first[0] + '?retry=2', ...first.slice(1)]);
+    assert.equal(urls[2], urls[0] + '?retry=1');
+    assert.equal(urls[4], urls[2]);
+    assert.equal(urls[3], urls[1]);
+    assert.equal(urls[5], urls[1]);
+    assert.equal(owner.status, 'ready');
+    assert.equal(owner.group.children.length, 4);
+    assert.equal(owner.state().textureCount, 4);
+    assert.equal(await owner.load(), true);
+    assert.equal(urls.length, 6);
+    owner.dispose();
+    assert.equal(released.mock.callCount(), 10);
+  }));
+
+await test('failed admission releases partial pools and disposing a retry rejects late resources', async (t) =>
+  withLoad(async () => {
+    t.mock.timers.enable({ apis: ['Date'] });
+    const h = host();
+    let prepared = 0;
+    h.prepareNightReceivers = () => {
+      if (++prepared === 3) throw new Error('interrupted setup');
+    };
+    const owner = new MatureTrees(h);
+    const released = t.mock.method(THREE.InstancedMesh.prototype, 'dispose');
+    const pending = owner.load();
+    globalThis.__matureTextureJobs.splice(0).forEach((j) => j.resolve());
+    assert.equal(await pending, false);
+    assert.equal(owner.group.children.length, 0);
+    assert.equal(owner.state().textureCount, 0);
+    assert.equal(released.mock.callCount(), 4);
+    t.mock.timers.tick(1000);
+    const retry = owner.load();
+    assert.equal(owner.status, 'loading');
+    owner.dispose();
+    globalThis.__matureTextureJobs.splice(0).forEach((j) => j.resolve());
+    assert.equal(await retry, false);
+    t.mock.timers.tick(60000);
+    assert.equal(owner.status, 'disposed');
+    assert.equal(owner.canRetry, false);
+    assert.equal(await owner.load(), false);
+    assert.equal(owner.group.children.length, 0);
+    assert.equal(owner.state().textureCount, 0);
+    assert.equal(h.vegetation.children.length, 0);
+    assert.equal(released.mock.callCount(), 4);
+  }));

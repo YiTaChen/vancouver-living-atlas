@@ -65,6 +65,8 @@ type Material = THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
 type Shader = Parameters<Material['onBeforeCompile']>[0];
 type Wrapper = {
   material: Material;
+  facade: boolean;
+  parkOnly: boolean;
   originalCompile: Material['onBeforeCompile'];
   originalKey: Material['customProgramCacheKey'];
   compile: Material['onBeforeCompile'];
@@ -286,7 +288,8 @@ export class NightStreetLighting {
     }
     this.bytes = new Uint8Array(count * 4);
     let activeTexels = 0;
-    for (let index = 0; index < count; index++) {
+    const texels = roads.length || options.lamps.length ? count : 0;
+    for (let index = 0; index < texels; index++) {
       // Mask only supported receivers, after baking. Adjacent border probes
       // reuse cached geographic points instead of re-testing every lamp overlap.
       if (
@@ -361,9 +364,39 @@ export class NightStreetLighting {
     }
   }
 
+  // A district can populate a subrectangle of either receiver field. The
+  // runtime lamp indices and damage accumulators stay in the full city.
+  get receiverFields(): readonly NightStreetLighting[] {
+    return this.park ? [this, this.park] : [this];
+  }
+
+  /** Swap the temporary, sparse fields for the live damage-aware owner once.
+   * Restore the original shader first, including on shared road materials. */
+  handoff(target: NightStreetLighting) {
+    if (target === this || this.disposed) return;
+    const wrappers = [...this.wrappers.values()];
+    this.dispose();
+    // With an unchanged program key, Three can reuse a draw's existing
+    // uniform objects even after needsUpdate. Those objects must follow
+    // the live fields, including time changes, until the last preview draw.
+    const live = target.receiverFields;
+    this.receiverFields.forEach(({ uniforms }, i) => {
+      if (!live[i]) return;
+      for (const key of Object.keys(uniforms) as (keyof typeof uniforms)[]) {
+        const next = live[i].uniforms[key];
+        Object.defineProperty(uniforms[key], 'value', {
+          get: () => next.value,
+        });
+      }
+    });
+    for (const { material, facade, parkOnly } of wrappers)
+      target.wrapMaterial(material, { facade, parkOnly });
+  }
+
   /** Pure uniform changes: street lighting remains active at midnight and no
    * new shader, texture, light or geometry is allocated during time scrubbing. */
   update(hour: number, nightAmount: number) {
+    if (this.disposed) return;
     if (this.disposed) return;
     this.uniforms.uAtlasNightAmount.value = Number.isFinite(nightAmount)
       ? clamp(nightAmount)
@@ -487,6 +520,20 @@ export class NightStreetLighting {
     );
   }
 
+  /** Share maps and the night field while keeping city-only shader changes
+   * off the visible preview. Three's clone omits custom shader hooks and
+   * deep-copies clipping planes. Restore the registered surface and plane. */
+  previewReceiver(source: Material) {
+    const wrapper = this.wrappers.get(source);
+    if (!wrapper) return;
+    const copy = source.clone();
+    copy.clippingPlanes = source.clippingPlanes;
+    copy.onBeforeCompile = wrapper.originalCompile;
+    copy.customProgramCacheKey = wrapper.originalKey;
+    this.wrapMaterial(copy, wrapper);
+    return copy;
+  }
+
   /** Preserve each source's surface/wheel/facade shader and program identity.
    * Instanced and BatchedMesh transformations are applied after deformation.
    * The existing normal map and indirect AO remain in the normal PBR pipeline.
@@ -517,6 +564,8 @@ export class NightStreetLighting {
     material.needsUpdate = true;
     this.wrappers.set(material, {
       material,
+      facade,
+      parkOnly,
       originalCompile,
       originalKey,
       compile,

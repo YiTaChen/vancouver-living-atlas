@@ -94,6 +94,7 @@ test('Reviewed seating, character, camera and pilot finishes project to unchange
   assert.deepEqual(audit.compatibility.map(row => row.path).sort(), [
     'lib/city/assets/aircraft-models.ts', 'lib/city/assets/roadster.ts',
     'lib/city/driver-camera.ts', 'lib/city/flight-controller.ts', 'lib/city/interiors.ts', 'lib/city/navigation.ts',
+    'lib/city/water-world.ts',
   ]);
   assert.equal(Object.keys(audit.sourceHashes).length, 16);
   for (const row of audit.compatibility) {
@@ -106,6 +107,26 @@ test('Reviewed seating, character, camera and pilot finishes project to unchange
   }
   assert.deepEqual(assertProtectedSources(sources, baseline).compatibility, [],
     'exact fixture sources remain directly acceptable');
+});
+
+await test('Water index projection protects the reviewed batches and original hull checks byte for byte', () => {
+  const { baseline, sources } = protectedSources();
+  const path = 'lib/city/water-world.ts';
+  const original = sources[path];
+  const projected = projectBeforeCharacter(path, original);
+  assert.deepEqual(projected.reviewed, ['batched water collision index construction']);
+  assert.deepEqual(projectBeforeCharacter(path, projected.source).reviewed, []);
+  for (const source of [
+    original.replace('i % 1024', 'i % 2048'),
+    original.replace('world.addObstacle(p);', ''),
+    original.replace('this.indexSeams();', 'this.indexSeams(); this.indexSeams();'),
+    original.replace('radius + 0.25', 'radius + 0.15'),
+    original + '\n// unrelated change\n',
+  ]) {
+    assert.notEqual(source, original);
+    assert.throws(() => assertProtectedSources({ ...sources, [path]: source }, baseline),
+      /Protected pre-seating source drift: reviewed water index batches/);
+  }
 });
 
 test('Opening flight projection rejects altered launch checks, handoff and unrelated source changes', () => {

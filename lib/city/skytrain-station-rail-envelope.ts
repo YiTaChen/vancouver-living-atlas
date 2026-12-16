@@ -49,10 +49,15 @@ export function stationRailEnvelope(
           new THREE.Vector3(...part.size),
         );
       matrix.premultiply(station);
+      const inverse = matrix.clone().invert();
       return {
         part,
         matrix,
-        inverse: matrix.clone().invert(),
+        inverse,
+        // Clearance always casts vertically against the same static slab.
+        // Transform and normalize the direction once for all car samples.
+        down: new THREE.Vector3(0, -1, 0).transformDirection(inverse),
+        up: new THREE.Vector3(0, 1, 0).transformDirection(inverse),
         bounds: unit.clone().applyMatrix4(matrix),
       };
     },
@@ -90,9 +95,10 @@ export function stationRailEnvelope(
         point.z > b.bounds.max.z
       )
         return null;
-      localRay.origin.set(point.x, point.y + (above ? 1000 : -1000), point.z);
-      localRay.direction.set(0, above ? -1 : 1, 0);
-      localRay.applyMatrix4(b.inverse);
+      localRay.origin
+        .set(point.x, point.y + (above ? 1000 : -1000), point.z)
+        .applyMatrix4(b.inverse);
+      localRay.direction.copy(above ? b.down : b.up);
       const hit = localRay.intersectBox(unit, world);
       return hit ? hit.applyMatrix4(b.matrix).y : null;
     };
@@ -137,10 +143,14 @@ export function stationRailEnvelope(
         rail.z > extent.max.z
       )
         return null;
-      const supported = floorsAt(rail).some((b) => {
+      let supported = false;
+      for (const b of floorsAt(rail)) {
         const top = height(b, rail, true);
-        return top !== null && rail.y - top >= -0.2 && rail.y - top <= 0.9;
-      });
+        if (top !== null && rail.y - top >= -0.2 && rail.y - top <= 0.9) {
+          supported = true;
+          break;
+        }
+      }
       if (!supported) return null;
       let clearance = Infinity;
       for (const b of roofsAt(roof)) {

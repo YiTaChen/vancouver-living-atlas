@@ -33,7 +33,7 @@ import type { CityEngine } from './engine';
 import { project, rings, lines, inPolygon, hash } from './geo';
 import type { Feature } from './types';
 import { lakeSurfaces } from './water-world';
-import { roadDecorations } from './road-decorations';
+import { roadDecorationSteps } from './road-decorations';
 import { trimRoad } from './road-trim';
 import { TrafficVehicleAssets } from './traffic-vehicles';
 import {
@@ -50,8 +50,9 @@ import { TrafficNightLights } from './traffic-night-lights';
 import {
   createDowntownNightPolicy,
   DOWNTOWN_NIGHT_BOUNDS,
-  streetLampHead,
 } from './downtown-night-policy';
+import { streetLampInstances, placeStreetLamp } from './street-fixtures';
+import { adoptDistrictLights } from './startup-street-lighting';
 export interface Traffic {
   mesh: THREE.InstancedMesh;
   cabins: THREE.InstancedMesh;
@@ -573,29 +574,151 @@ export function* forestSteps<T extends ForestTree>(
 export function createStreetDetails(e: CityEngine): Traffic {
   return finishSteps(trafficSteps(e));
 }
+// The offline regional bake needs the exact markings, lamp inventory and
+// receiver fields without creating vehicles, routes or their asset loaders.
+export function* staticStreetSteps(e: CityEngine) {
+  const stanleyPolygons = e.parkPolys
+      .filter((park) => park.name === 'Stanley Park')
+      .map((park) => park.poly),
+    reconciled = reconcileStanleyStreetLamps(
+      yield* roadDecorationSteps(e, e.data.roadGraph),
+      stanleyPolygons,
+      e.data.roadGraph,
+      (x, z) => e.onLand(x, z),
+    ),
+    lampPoints = reconciled.lampPoints;
+  yield;
+  e.data.streetLampPoints = lampPoints;
+  e.data.stanleyStreetLamps = reconciled;
+  e.data.streetGeometry.lamps = lampPoints.length;
+  const dummy = new THREE.Object3D();
+  const { lamps, lightCaps } = streetLampInstances(lampPoints.length);
+  const excluded = [
+    ...e.parkPolys.map((p) => p.poly),
+    ...e.data.context.features
+      .filter((f: Feature) => f.properties.class === 'wood')
+      .flatMap((f: Feature) =>
+        rings(f).map((p) => p.map((r) => r.map(project))),
+      ),
+    ...(e.data.waterPolys || []),
+  ];
+  const downtownAt = createDowntownNightPolicy(excluded, (x, z) =>
+    e.onLand(x, z),
+  );
+  const lightSources: NightStreetLamp[] = [],
+    parkLightSources: NightStreetLamp[] = [],
+    sourceParkIndices = new Set(
+      reconciled.sourcePoles.map((pole) => pole.lampIndex),
+    ),
+    parkSourceToLamp: number[] = [],
+    lampLightSourceIndices = new Int32Array(lampPoints.length).fill(-1);
+  for (let i = 0; i < lampPoints.length; i++) {
+    const [x, z, yaw] = lampPoints[i];
+    const head = placeStreetLamp(
+      lamps,
+      lightCaps,
+      dummy,
+      i,
+      x,
+      e.elevation(x, z) + 1,
+      z,
+      yaw,
+    );
+    const parkSource = sourceParkIndices.has(i);
+    if (parkSource || downtownAt(head.x, head.z)) {
+      const source = {
+        ...head,
+        groundY:
+          nightAsphaltHeight(e, head.x, head.z) ??
+          (e.data.roadRelief?.(head.x, head.z) ?? e.elevation(head.x, head.z)) +
+            1.05,
+      };
+      if (parkSource) {
+        parkSourceToLamp.push(i);
+        parkLightSources.push(source);
+      } else {
+        lampLightSourceIndices[i] = lightSources.length;
+        lightSources.push(source);
+      }
+    }
+  }
+  for (const [parkIndex, lampIndex] of parkSourceToLamp.entries())
+    lampLightSourceIndices[lampIndex] = lightSources.length + parkIndex;
+  // Shared immutable map is also exposed for inventory/impact acceptance.
+  e.data.streetLampLightSourceIndices = lampLightSourceIndices;
+  e.roads.add(lamps, lightCaps);
+  yield;
+  const streetRoads: NightStreetRoad[] = [];
+  for (const edge of e.data.roadGraph.edges) {
+    const na = e.data.roadGraph.nodes[edge.a],
+      nb = e.data.roadGraph.nodes[edge.b];
+    if (
+      na.level !== 'ground' ||
+      nb.level !== 'ground' ||
+      edge.classes.some((c: string) =>
+        /bikeway|lane|private|non.city/i.test(c),
+      ) ||
+      edge.names.some((n: string) => /bridge|causeway/i.test(n))
+    )
+      continue;
+    const [ax, az] = na.point,
+      [bx, bz] = nb.point;
+    if (
+      !downtownAt(ax, az) &&
+      !downtownAt(bx, bz) &&
+      !downtownAt((ax + bx) / 2, (az + bz) / 2)
+    )
+      continue;
+    const ground = (x: number, z: number) =>
+      nightAsphaltHeight(e, x, z) ??
+      (e.data.roadRelief?.(x, z) ?? e.elevation(x, z)) + 1.05;
+    streetRoads.push({
+      a: [ax, ground(ax, az), az],
+      b: [bx, ground(bx, bz), bz],
+      width: Math.min(50, edge.corridorWidth || edge.width + 6),
+    });
+  }
+  const streetLighting = new NightStreetLighting({
+    lamps: lightSources,
+    roads: streetRoads,
+    allowed: downtownAt,
+    allowedGrid: e.data.downtownLightGrid,
+    bounds: DOWNTOWN_NIGHT_BOUNDS,
+    park: {
+      lamps: parkLightSources,
+      bounds: stanleyNightBounds(),
+      allowedGrid: e.data.parkLightGrid,
+      allowed: createStanleyNightPolicy(
+        stanleyPolygons,
+        e.data.waterPolys || [],
+        (x, z) => e.onLand(x, z),
+      ),
+    },
+  });
+  return {
+    lamps,
+    lightCaps,
+    lampLightSourceIndices,
+    streetLighting,
+    downtownAt,
+  };
+}
+
 export function* trafficSteps(e: CityEngine): Generator<void, Traffic> {
   const roads = e.data.roads.features.filter(
     (f: Feature) =>
       !/bikeway|lane|private|non.city/i.test(f.properties.class || '') &&
       !/bridge|causeway/i.test(f.properties.name || ''),
   );
-  const stanleyPolygons = e.parkPolys
-      .filter((park) => park.name === 'Stanley Park')
-      .map((park) => park.poly),
-    reconciled = reconcileStanleyStreetLamps(
-      roadDecorations(e, e.data.roadGraph),
-      stanleyPolygons,
-      e.data.roadGraph,
-      (x, z) => e.onLand(x, z),
-    ),
-    lampPoints = reconciled.lampPoints,
-    routes: Traffic['routes'] = [],
+  const {
+    lamps,
+    lightCaps,
+    lampLightSourceIndices,
+    streetLighting,
+    downtownAt,
+  } = yield* staticStreetSteps(e);
+  const routes: Traffic['routes'] = [],
     busRoutes: BusRoute[] = [];
-  yield;
-  e.data.streetLampPoints = lampPoints;
-  e.data.stanleyStreetLamps = reconciled;
-  e.data.streetGeometry.lamps = lampPoints.length;
-  const dummy = new THREE.Object3D();
   for (let k = 0; k < roads.length; k++) {
     const f = roads[k],
       w = e.data.roadWidths?.get(f) ?? f.properties.width ?? 10;
@@ -646,77 +769,6 @@ export function* trafficSteps(e: CityEngine): Generator<void, Traffic> {
     }
   }
   yield;
-  const lampGeo = mergeGeometries([
-    new THREE.CylinderGeometry(0.07, 0.13, 8, 6).translate(0, 4, 0),
-    new THREE.BoxGeometry(1.9, 0.12, 0.12).translate(-0.8, 7.9, 0),
-  ])!;
-  const lamps = new THREE.InstancedMesh(
-    lampGeo,
-    new THREE.MeshStandardMaterial({ color: 0x475a59, roughness: 0.8 }),
-    lampPoints.length,
-  );
-  const lightCaps = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.75, 0.12, 0.45),
-    new THREE.MeshStandardMaterial({
-      color: 0xffe0a4,
-      emissive: 0xffc571,
-      emissiveIntensity: 0.15,
-    }),
-    lampPoints.length,
-  );
-  const excluded = [
-    ...e.parkPolys.map((p) => p.poly),
-    ...e.data.context.features
-      .filter((f: Feature) => f.properties.class === 'wood')
-      .flatMap((f: Feature) =>
-        rings(f).map((p) => p.map((r) => r.map(project))),
-      ),
-    ...(e.data.waterPolys || []),
-  ];
-  const downtownAt = createDowntownNightPolicy(excluded, (x, z) =>
-    e.onLand(x, z),
-  );
-  const lightSources: NightStreetLamp[] = [],
-    parkLightSources: NightStreetLamp[] = [],
-    sourceParkIndices = new Set(
-      reconciled.sourcePoles.map((pole) => pole.lampIndex),
-    ),
-    parkSourceToLamp: number[] = [],
-    lampLightSourceIndices = new Int32Array(lampPoints.length).fill(-1);
-  for (let i = 0; i < lampPoints.length; i++) {
-    const [x, z, yaw] = lampPoints[i];
-    dummy.position.set(x, e.elevation(x, z) + 1, z);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.updateMatrix();
-    lamps.setMatrixAt(i, dummy.matrix);
-    const head = streetLampHead(x, z, yaw, dummy.position.y);
-    dummy.position.set(head.x, head.y, head.z);
-    dummy.updateMatrix();
-    lightCaps.setMatrixAt(i, dummy.matrix);
-    const parkSource = sourceParkIndices.has(i);
-    if (parkSource || downtownAt(head.x, head.z)) {
-      const source = {
-        ...head,
-        groundY:
-          nightAsphaltHeight(e, head.x, head.z) ??
-          (e.data.roadRelief?.(head.x, head.z) ?? e.elevation(head.x, head.z)) +
-            1.05,
-      };
-      if (parkSource) {
-        parkSourceToLamp.push(i);
-        parkLightSources.push(source);
-      } else {
-        lampLightSourceIndices[i] = lightSources.length;
-        lightSources.push(source);
-      }
-    }
-  }
-  for (const [parkIndex, lampIndex] of parkSourceToLamp.entries())
-    lampLightSourceIndices[lampIndex] = lightSources.length + parkIndex;
-  // Shared immutable map is also exposed for inventory/impact acceptance.
-  e.data.streetLampLightSourceIndices = lampLightSourceIndices;
-  e.roads.add(lamps, lightCaps);
-  yield;
   const body = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1.8, 0.8, 4.3),
     new THREE.MeshStandardMaterial({
@@ -754,54 +806,8 @@ export function* trafficSteps(e: CityEngine): Generator<void, Traffic> {
     interiorVersion: 'v2',
     exteriorVersion: 'hybrid',
   });
-  const streetRoads: NightStreetRoad[] = [];
-  for (const edge of e.data.roadGraph.edges) {
-    const na = e.data.roadGraph.nodes[edge.a],
-      nb = e.data.roadGraph.nodes[edge.b];
-    if (
-      na.level !== 'ground' ||
-      nb.level !== 'ground' ||
-      edge.classes.some((c: string) =>
-        /bikeway|lane|private|non.city/i.test(c),
-      ) ||
-      edge.names.some((n: string) => /bridge|causeway/i.test(n))
-    )
-      continue;
-    const [ax, az] = na.point,
-      [bx, bz] = nb.point;
-    if (
-      !downtownAt(ax, az) &&
-      !downtownAt(bx, bz) &&
-      !downtownAt((ax + bx) / 2, (az + bz) / 2)
-    )
-      continue;
-    const ground = (x: number, z: number) =>
-      nightAsphaltHeight(e, x, z) ??
-      (e.data.roadRelief?.(x, z) ?? e.elevation(x, z)) + 1.05;
-    streetRoads.push({
-      a: [ax, ground(ax, az), az],
-      b: [bx, ground(bx, bz), bz],
-      width: Math.min(50, edge.corridorWidth || edge.width + 6),
-    });
-  }
-  const streetLighting = new NightStreetLighting({
-    lamps: lightSources,
-    roads: streetRoads,
-    allowed: downtownAt,
-    allowedGrid: e.data.downtownLightGrid,
-    bounds: DOWNTOWN_NIGHT_BOUNDS,
-    park: {
-      lamps: parkLightSources,
-      bounds: stanleyNightBounds(),
-      allowedGrid: e.data.parkLightGrid,
-      allowed: createStanleyNightPolicy(
-        stanleyPolygons,
-        e.data.waterPolys || [],
-        (x, z) => e.onLand(x, z),
-      ),
-    },
-  });
   streetLighting.update(e.clock.hour, e.uniforms.night.value);
+  adoptDistrictLights(e, streetLighting);
   // One owner wraps both fields before warmup. Terrain receives only the finite
   // park pools permitted by the park mask; water/sky/interiors stay independent.
   wrapNightStreetMaterials(e.terrain, streetLighting, { parkOnly: true });

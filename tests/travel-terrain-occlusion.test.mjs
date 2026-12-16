@@ -292,18 +292,18 @@ test('the real engine opts in terrain and roads, and archived opaque chase poses
       ts.ScriptTarget.Latest,
       true,
     ),
-    constructors = [];
+    factories = [];
   function visit(node) {
     if (
-      ts.isNewExpression(node) &&
-      node.expression.getText(ast) === 'TravelOcclusion'
+      ts.isCallExpression(node) &&
+      node.expression.getText(ast) === 'TravelOcclusion.createSteps'
     )
-      constructors.push(node);
+      factories.push(node);
     ts.forEachChild(node, visit);
   }
   visit(ast);
-  assert.equal(constructors.length, 1);
-  const roots = constructors[0].arguments[2];
+  assert.equal(factories.length, 1);
+  const roots = factories[0].arguments[2];
   assert(ts.isArrayLiteralExpression(roots));
   assert.deepEqual(
     roots.elements.map((root) => root.getText(ast)),

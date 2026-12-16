@@ -26,6 +26,7 @@ export function saveRegions(
   gardens,
   { details, forests, stationEnvelope },
   readPositions,
+  railway,
 ) {
   const cells = new Map();
   const key = (x, z) => x + ',' + z;
@@ -48,7 +49,7 @@ export function saveRegions(
     vertexColor = new T.Color();
   // Keep triangles that cross a cell edge in both parcels. The GPU clips
   // them at that same world-space edge independently of arrival order.
-  function append(mesh, layer) {
+  function append(mesh, layer, interior, track = false) {
     if (!mesh.isMesh) return;
     const g = mesh.geometry,
       p = g.attributes.position,
@@ -57,6 +58,9 @@ export function saveRegions(
       mat = mesh.material;
     const emissive = mat.emissive?.getHex();
     const surface = {
+      track: track || undefined,
+      interior: interior?.id,
+      interiorFloor: interior && mesh.userData.walkSurface === true,
       emissive: emissive || undefined,
       intensity: emissive ? mat.emissiveIntensity : undefined,
       night: mat.userData.nightIntensity,
@@ -107,10 +111,12 @@ export function saveRegions(
           if (c && mat.vertexColors)
             color.multiply(vertexColor.fromBufferAttribute(c, index));
         }
-        const left = 600 * Math.round(x0 / 600),
-          right = 600 * Math.round(x1 / 600),
-          top = 600 * Math.round(z0 / 600),
-          bottom = 600 * Math.round(z1 / 600);
+        // A whole hall has one owner. Some of Canada Place extends into a
+        // water-only cell, where no district packet exists to host its floor.
+        const left = interior?.x ?? 600 * Math.round(x0 / 600),
+          right = interior?.x ?? 600 * Math.round(x1 / 600),
+          top = interior?.z ?? 600 * Math.round(z0 / 600),
+          bottom = interior?.z ?? 600 * Math.round(z1 / 600);
         // Adjacent cells must quantize a shared triangle identically.
         const span = Math.max(x1 - left, right - x0, z1 - top, bottom - z0);
         let scale = 64;
@@ -143,21 +149,48 @@ export function saveRegions(
   }
   e.scene.updateMatrixWorld(true);
   e.terrain.traverseVisible((m) => append(m, 0));
+  // Track, piers and sleepers are direct meshes. The smoke mesh and the
+  // moving carriage groups must never become part of a static district.
+  if (railway)
+    for (const mesh of railway.group.children)
+      if (mesh.isMesh && mesh !== railway.smoke.mesh)
+        append(mesh, 0, undefined, true);
   for (const m of e.scene.children)
     if (m.isLOD && m.children[0]?.name.endsWith('-beach-amenities'))
       append(m.children[0], 0);
   // The authored sea stack lies wholly inside one cell. Use its actual
   // three-level factory at runtime instead of flattening it into a batch.
   const rock = e.siwashRock.holder;
+  // Named landmarks use the worker's original materials and complete geometry.
+  // The panorama retains each whole silhouette until its replacement commits.
+  const native = new Set((e.landmarkDetails ?? []).map((site) => site.holder));
+  for (const { id, group, origin, yaw, floor, polys } of e.interiors?.sites ??
+    []) {
+    if (id !== 'science' && id !== 'canada') continue;
+    native.add(group);
+    const x = 600 * Math.round(origin.x / 600);
+    const z = 600 * Math.round(origin.z / 600);
+    const cell = cells.get(key(x, z));
+    if (!cell || cell.interior) throw Error('Invalid interior owner ' + id);
+    cell.interior = { id, origin, yaw, floor, polys };
+    group.updateMatrixWorld(true);
+    group.traverseVisible((m) => append(m, 1, { id, x, z }));
+  }
   for (const child of e.landmarks.children)
-    if (child !== rock && child !== stationEnvelope)
+    if (child !== rock && child !== stationEnvelope && !native.has(child))
       child.traverseVisible((m) => append(m, 1));
   for (const lod of gardens) {
     lod.updateMatrixWorld(true);
     append(lod.children[0], 1);
   }
   let id = 0;
-  for (const { district, layers, trees, extraTrees } of cells.values()) {
+  for (const {
+    district,
+    layers,
+    trees,
+    extraTrees,
+    interior,
+  } of cells.values()) {
     const sections = [packLocalTrees(trees)];
     const info = layers.map((layer) =>
       Array.from(layer.values(), ({ surface, scale, xyz, rgb, normals }) => {
@@ -176,6 +209,7 @@ export function saveRegions(
     const siwash =
       x === 600 * Math.round(rock.position.x / 600) &&
       z === 600 * Math.round(rock.position.z / 600);
+    if (trees.length) district.forest = true;
     district.region = writePack(
       folder,
       'region-' + id++,
@@ -184,6 +218,7 @@ export function saveRegions(
         x,
         z,
         layers: info,
+        interior,
         siwash,
         trees: extraTrees,
         localTrees: trees.length,

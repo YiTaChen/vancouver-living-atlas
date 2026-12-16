@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { finishSteps } from './startup-steps';
 import {
   OCCLUDER_MIN,
   OCCLUDER_MAX,
-  occluderBounds,
-  terrainOccluderBounds,
+  occluderBoundsSteps,
+  terrainOccluderBoundsSteps,
   type TravelOcclusionPart,
 } from './travel-occluder-bounds';
 
@@ -88,7 +89,7 @@ interface CoverageOptions {
  * Original material/geometry ownership, collision, opacity and sorting remain.
  */
 export class TravelOcclusion {
-  private readonly roots: readonly THREE.Object3D[];
+  private roots: readonly THREE.Object3D[] = [];
   private readonly terrainRoots: ReadonlySet<THREE.Object3D>;
   private readonly patches = new Map<THREE.Material, Patch>();
   private readonly geometryPatches = new WeakMap<
@@ -108,13 +109,14 @@ export class TravelOcclusion {
   };
   private disposed = false;
   private meshCount = 0;
+  private visitCount = 0;
   private unsupportedCount = 0;
   private shaderFailures = 0;
   private updates = 0;
   private length = 0;
   private readonly added = (event: THREE.Object3DEventMap['childadded']) => {
     if (!this.disposed && allowedAncestors(event.child))
-      this.visit(event.child);
+      finishSteps(this.visitSteps(event.child));
   };
   private readonly removed = (
     event: THREE.Object3DEventMap['childremoved'],
@@ -132,24 +134,50 @@ export class TravelOcclusion {
     parts: readonly TravelOcclusionParts[] = [],
     terrainRoots: readonly THREE.Object3D[] = [],
   ) {
-    this.roots = roots;
     this.terrainRoots = new Set(terrainRoots);
+    finishSteps(this.installSteps(roots, parts));
+  }
+
+  /** A cancelled city load never publishes a partial controller or leaves
+   * material hooks and subtree listeners watching an abandoned scene. */
+  static *createSteps(
+    roots: readonly THREE.Object3D[],
+    parts: readonly TravelOcclusionParts[] = [],
+    terrainRoots: readonly THREE.Object3D[] = [],
+  ): Generator<void, TravelOcclusion> {
+    const occlusion = new TravelOcclusion([], [], terrainRoots);
+    let complete = false;
+    try {
+      yield* occlusion.installSteps(roots, parts);
+      complete = true;
+      return occlusion;
+    } finally {
+      if (!complete) occlusion.dispose();
+    }
+  }
+
+  private *installSteps(
+    roots: readonly THREE.Object3D[],
+    parts: readonly TravelOcclusionParts[],
+  ) {
+    this.roots = roots;
     // GIS source spans must precede generic component discovery: adjacent city
     // buildings can touch, and the whole city deliberately shares one draw.
     for (const binding of parts)
-      this.registerParts(binding.mesh, binding.parts);
-    this.refresh();
+      yield* this.prepareGeometry(binding.mesh.geometry, binding.parts);
+    for (const root of roots)
+      if (allowedAncestors(root)) yield* this.visitSteps(root);
   }
 
   /** Source vertex spans isolate logical objects inside a merged city mesh. */
   registerParts(mesh: THREE.Mesh, parts: readonly TravelOcclusionPart[]) {
-    if (!this.disposed) this.prepareGeometry(mesh.geometry, parts);
+    if (!this.disposed) finishSteps(this.prepareGeometry(mesh.geometry, parts));
   }
 
   refresh(additionalRoots: readonly THREE.Object3D[] = this.roots) {
     if (this.disposed) return;
     for (const root of additionalRoots)
-      if (allowedAncestors(root)) this.visit(root);
+      if (allowedAncestors(root)) finishSteps(this.visitSteps(root));
   }
 
   /** Release listeners/references only; the resource owner disposes its assets.
@@ -158,7 +186,7 @@ export class TravelOcclusion {
     if (!this.disposed) this.unwatch(root);
   }
 
-  private visit(object: THREE.Object3D) {
+  private *visitSteps(object: THREE.Object3D): Generator<void> {
     if (excluded(object)) return;
     if (!this.watched.has(object)) {
       this.watched.add(object);
@@ -177,10 +205,18 @@ export class TravelOcclusion {
         ? object.material
         : [object.material];
       if (materials.some(eligibleMaterial))
-        this.prepareGeometry(object.geometry, undefined, terrain);
+        yield* this.prepareGeometry(object.geometry, undefined, terrain);
+      if (!this.watched.has(object)) return;
       for (const material of materials) this.patch(material);
     }
-    for (const child of object.children) this.visit(child);
+    // A staged load can overlap a late landmark replacement. Enrollment of
+    // additions is handled by childadded; skip children removed during a turn.
+    if (++this.visitCount % 32 === 0) yield;
+    if (!object.children.length) return;
+    for (const child of object.children.slice()) {
+      if (!this.watched.has(object)) break;
+      if (child.parent === object) yield* this.visitSteps(child);
+    }
   }
 
   private isTerrain(object: THREE.Object3D) {
@@ -193,68 +229,69 @@ export class TravelOcclusion {
     return false;
   }
 
-  private prepareGeometry(
+  private *prepareGeometry(
     geometry: THREE.BufferGeometry,
     parts?: readonly TravelOcclusionPart[],
     terrain = false,
-  ) {
-    const previous = this.geometryPatches.get(geometry);
+  ): Generator<void> {
     let metadata = metadataByGeometry.get(geometry);
-    if (!metadata) {
-      const bounds = terrain
-        ? terrainOccluderBounds(geometry)
-        : occluderBounds(geometry, parts);
-      const previousMin = geometry.getAttribute(OCCLUDER_MIN);
-      const previousMax = geometry.getAttribute(OCCLUDER_MAX);
-      geometry.setAttribute(OCCLUDER_MIN, bounds.min);
-      geometry.setAttribute(OCCLUDER_MAX, bounds.max);
-      // This closure owns only geometry/metadata, never a controller or city.
-      const disposed = () => {
-        state.pendingDisposal = true;
-        for (const owner of state.owners) owner.deref()?.release();
-        state.owners.clear();
-        geometry.removeEventListener('dispose', disposed);
-        // Our listener can precede Three's renderer listener. Every synchronous
-        // handler must enumerate the uploaded attrs before they are restored.
-        queueMicrotask(() => {
-          // A new owner can synchronously re-enroll an already-disposed source
-          // before this callback. Its future render reuploads these same attrs.
-          if (!state.pendingDisposal) return;
-          if (geometry.getAttribute(OCCLUDER_MIN) === state.min) {
-            if (previousMin) geometry.setAttribute(OCCLUDER_MIN, previousMin);
-            else geometry.deleteAttribute(OCCLUDER_MIN);
-          }
-          if (geometry.getAttribute(OCCLUDER_MAX) === state.max) {
-            if (previousMax) geometry.setAttribute(OCCLUDER_MAX, previousMax);
-            else geometry.deleteAttribute(OCCLUDER_MAX);
-          }
-          if (metadataByGeometry.get(geometry) === state)
-            metadataByGeometry.delete(geometry);
-        });
-      };
-      const state: GeometryMetadata = {
-        ...bounds,
-        previousMin,
-        previousMax,
-        sourceParts: parts,
-        terrain,
-        owners: new Set(),
-        pendingDisposal: false,
-        disposed,
-      };
-      metadata = state;
-      metadataByGeometry.set(geometry, state);
-      geometry.addEventListener('dispose', disposed);
-    } else {
-      // Only module-owned metadata is reused; arbitrary preexisting attributes
-      // with these names remain borrowed originals and are restored unchanged.
-      if (
-        (parts !== undefined && metadata.sourceParts !== parts) ||
-        (terrain && !metadata.terrain)
-      ) {
-        const bounds = terrain
-          ? terrainOccluderBounds(geometry)
-          : occluderBounds(geometry, parts);
+    if (
+      !metadata ||
+      (parts !== undefined && metadata.sourceParts !== parts) ||
+      (terrain && !metadata.terrain)
+    ) {
+      const bounds = yield* terrain
+        ? terrainOccluderBoundsSteps(geometry)
+        : occluderBoundsSteps(geometry, parts);
+      // Another owner can enroll the same geometry between batches. Recheck
+      // identity before attaching attributes or replacing shared metadata.
+      if (metadataByGeometry.get(geometry) !== metadata) {
+        yield* this.prepareGeometry(geometry, parts, terrain);
+        return;
+      }
+      if (!metadata) {
+        const previousMin = geometry.getAttribute(OCCLUDER_MIN);
+        const previousMax = geometry.getAttribute(OCCLUDER_MAX);
+        geometry.setAttribute(OCCLUDER_MIN, bounds.min);
+        geometry.setAttribute(OCCLUDER_MAX, bounds.max);
+        // This closure owns only geometry/metadata, never a controller or city.
+        const disposed = () => {
+          state.pendingDisposal = true;
+          for (const owner of state.owners) owner.deref()?.release();
+          state.owners.clear();
+          geometry.removeEventListener('dispose', disposed);
+          // Our listener can precede Three's renderer listener. Every synchronous
+          // handler must enumerate the uploaded attrs before they are restored.
+          queueMicrotask(() => {
+            // A new owner can synchronously re-enroll an already-disposed source
+            // before this callback. Its future render reuploads these same attrs.
+            if (!state.pendingDisposal) return;
+            if (geometry.getAttribute(OCCLUDER_MIN) === state.min) {
+              if (previousMin) geometry.setAttribute(OCCLUDER_MIN, previousMin);
+              else geometry.deleteAttribute(OCCLUDER_MIN);
+            }
+            if (geometry.getAttribute(OCCLUDER_MAX) === state.max) {
+              if (previousMax) geometry.setAttribute(OCCLUDER_MAX, previousMax);
+              else geometry.deleteAttribute(OCCLUDER_MAX);
+            }
+            if (metadataByGeometry.get(geometry) === state)
+              metadataByGeometry.delete(geometry);
+          });
+        };
+        const state: GeometryMetadata = {
+          ...bounds,
+          previousMin,
+          previousMax,
+          sourceParts: parts,
+          terrain,
+          owners: new Set(),
+          pendingDisposal: false,
+          disposed,
+        };
+        metadata = state;
+        metadataByGeometry.set(geometry, state);
+        geometry.addEventListener('dispose', disposed);
+      } else {
         metadata.min.copyArray(bounds.min.array);
         metadata.max.copyArray(bounds.max.array);
         metadata.min.needsUpdate = true;
@@ -263,11 +300,12 @@ export class TravelOcclusion {
         metadata.sourceParts = parts;
         metadata.terrain = terrain;
       }
-      if (metadata.pendingDisposal) {
-        metadata.pendingDisposal = false;
-        geometry.addEventListener('dispose', metadata.disposed);
-      }
     }
+    if (metadata.pendingDisposal) {
+      metadata.pendingDisposal = false;
+      geometry.addEventListener('dispose', metadata.disposed);
+    }
+    const previous = this.geometryPatches.get(geometry);
     if (previous?.metadata === metadata) return;
     previous?.release();
     const controller = new WeakRef(this);

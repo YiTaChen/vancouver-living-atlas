@@ -2,11 +2,17 @@
  * Consume the actual mitered walkway sections, never resample triangle edges:
  * floating-point misses in that lookup used to drop complete railing panels.
  */
+import { finishSteps } from './startup-steps';
 import type { GeometryResult, XYZ } from './causeway-geometry';
 import type { SurfaceSegment, XZ } from './causeway-profile';
 import { bridgeStation } from './walkway-attachments';
 export const LIONS_WALK_SOURCES = new Set([70954668, 70954672]);
 export function buildLionsRailings(
+  ...args: Parameters<typeof lionsRailingSteps>
+) {
+  return finishSteps(lionsRailingSteps(...args));
+}
+export function* lionsRailingSteps(
   paths: GeometryResult,
   segments: SurfaceSegment[],
   start: XZ,
@@ -82,6 +88,7 @@ export function buildLionsRailings(
       return { s: s.s, p, station: bridgeStation([p[0], p[2]], start, end).s };
     });
     for (let i = 1; i < edge.length; i++) {
+      if (i % 16 === 0) yield;
       const a = edge[i - 1],
         b = edge[i];
       if (b.s - a.s < 1e-7) continue;

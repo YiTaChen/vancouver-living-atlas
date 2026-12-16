@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import type { CityEngine } from './engine';
 import type { CausewayData } from './causeway';
 import {
@@ -43,7 +44,12 @@ export function completeCausewayAttachment(data: CausewayData) {
 }
 
 /** Only the explicitly connected upper source chains use this road profile. */
-export function northernCausewayWalkways(e: CityEngine) {
+export function northernCausewayWalkways(
+  ...args: Parameters<typeof northernWalkwaySteps>
+) {
+  return finishSteps(northernWalkwaySteps(...args));
+}
+export function* northernWalkwaySteps(e: CityEngine) {
   const data = e.data.causeway as CausewayData;
   const road = completeCausewayAttachment(data);
   const sample = createWalkwayAttachment(road, {
@@ -51,6 +57,7 @@ export function northernCausewayWalkways(e: CityEngine) {
     endpointAllowanceM: 0.12,
     topOffsetM: 0.13,
   });
+  yield;
   const ways: SourceWay[] = source.features.map((f) => ({
     geometry: f.geometry,
     properties: {
@@ -64,6 +71,7 @@ export function northernCausewayWalkways(e: CityEngine) {
     [WEST, 'causeway-west-path', 'lions:west-upper', true],
   ] as const) {
     const chain = createChain(ways, ids, project, reverse);
+    yield;
     const baked = bakeSurface(
       chain,
       (s) => {

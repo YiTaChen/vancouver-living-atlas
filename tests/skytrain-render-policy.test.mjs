@@ -41,6 +41,7 @@ const code = ts.transpileModule(
   `
   import * as THREE from '${import.meta.resolve('three')}';
   import { project } from '${cityModule('geo')}';
+  import { retryCityMaterials } from '${cityModule('material-library')}';
   import { firstPerson } from '${cityModule('travel-camera')}';
   export class RenderHarness {
     ${members('engine', 'CityEngine', ['renderScene', 'fly', 'navigateMinimap'], ts.isMethodDeclaration)}

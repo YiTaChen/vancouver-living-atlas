@@ -6,7 +6,8 @@ import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
 import { readPositions } from './startup-vertices';
 
-import { DistrictRenderer, type DistrictView } from './startup-district-render';
+import type { RoadMaterialKind } from './road-surfaces';
+import { districtShader } from './startup-mask';
 import { StartupLighting } from './startup-lighting';
 import { StartupRegions } from './startup-regions';
 import { localView, nearestCell } from './startup-focus';
@@ -40,6 +41,7 @@ export class StartupOverview {
   private lastHud = -Infinity;
   private sampledAt = performance.now();
   private renderedFrames = 0;
+  private sampleDrawAt = 0;
   private night = 0;
   private baseBuildings: number;
   private baseTrees: number;
@@ -64,18 +66,45 @@ export class StartupOverview {
     this.invalidate();
   };
   private tile?: District;
-  private visual?: DistrictView;
-  private districtRenderer: DistrictRenderer;
+  private get visual() {
+    return this.regions.view;
+  }
   private lighting: StartupLighting;
-  private owner = { value: 0 };
+  private decks: {
+    mesh: T.Mesh;
+    kind: RoadMaterialKind;
+    base: T.Material;
+  }[] = [];
+  private decksLit = false;
+  private shadeDecks(lit: boolean) {
+    if (lit === this.decksLit) return;
+    this.decksLit = lit;
+    for (const { mesh, kind, base } of this.decks) {
+      if (lit && !mesh.geometry.hasAttribute('uv')) {
+        const p = mesh.geometry.getAttribute('position');
+        const uv = new Float32Array(p.count * 2);
+        for (let i = 0; i < p.count; i++) {
+          uv[2 * i] = p.getX(i) / 3;
+          uv[2 * i + 1] = p.getZ(i) / 3;
+        }
+        mesh.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+        mesh.geometry.computeVertexNormals();
+      }
+      mesh.material = lit ? this.regions.roadMaterial(kind) : base;
+      mesh.receiveShadow = lit;
+      mesh.castShadow = lit;
+    }
+  }
+  private usableMarked = false;
   private drawn?: string;
   private readyMarked = false;
+  private completedQuality?: string;
   private reason?: string;
-  private centre = new T.Vector2(1e6, 1e6);
-  private recent = new Map<string, DistrictView>();
   private departure?: { x: number; z: number };
   get priorityTarget() {
-    return this.departure ?? this.city.controls.target;
+    return (
+      this.travel.minimapTarget ?? this.departure ?? this.city.controls.target
+    );
   }
   private input = (ev: Event) => {
     if (!ev.isTrusted) return;
@@ -124,6 +153,7 @@ export class StartupOverview {
     this.baseBuildings = meta.buildings ?? 0;
     this.baseTrees = meta.trees;
     const scene = this.scene;
+    this.shortcuts = new StartupShortcuts(districts, queue);
     this.regions = new StartupRegions(
       city,
       scene,
@@ -133,8 +163,14 @@ export class StartupOverview {
         this.changed = true;
         this.lastHud = -Infinity;
       },
+      this.shortcuts,
+      () => {
+        this.drawn = this.reason;
+        this.changed = true;
+        this.lastHud = -Infinity;
+      },
     );
-    this.districtRenderer = new DistrictRenderer(city);
+    this.regions.setLandmarks(meta.landmarks);
     this.home = city.controls.target.clone();
     scene.background = new T.Color(0xc4deea);
     scene.fog = new T.FogExp2(0xc4deea, 0.000035);
@@ -165,14 +201,15 @@ export class StartupOverview {
       material.customProgramCacheKey = () =>
         walls ? 'atlas-wall' : 'atlas-street';
       material.onBeforeCompile = (s) => {
-        if (walls) s.uniforms.districtOwner = this.owner;
-        if (!walls) s.uniforms.districtCentre = { value: this.centre };
+        s.uniforms.districtMask = { value: this.regions.mask.texture };
         s.uniforms.sunMap = { value: shadow };
         s.uniforms.sunProjection = {
           value: new T.Vector3(...meta.sunXZ, meta.span),
         };
         s.vertexShader =
-          (walls ? 'attribute float wall; uniform float districtOwner;' : '') +
+          (walls
+            ? 'attribute float wall; uniform sampler2D districtMask;'
+            : '') +
           `varying vec4 atlasPos;
       ` +
           s.vertexShader.replace(
@@ -182,22 +219,23 @@ export class StartupOverview {
           );
         // Upper bits identify the packet owning each complete building. Hide
         // it only after its measured replacement is ready, including at seams.
-        if (walls)
+        if (walls && material === surface)
           s.vertexShader = s.vertexShader.replace(
             '#include <project_vertex>',
             `#include <project_vertex>
-          if(districtOwner>0. && floor(wall*0.5)==districtOwner) gl_Position=vec4(2.,2.,2.,1.);`,
+          float owner = floor(wall*.5);
+          if(texture2D(districtMask, (vec2(mod(owner,16.),floor(owner/16.))+.5)/16.).b>.5) gl_Position=vec4(2.,2.,2.,1.);`,
           );
         s.fragmentShader =
           `varying vec4 atlasPos;
-      uniform vec2 districtCentre;
+      ${walls ? '' : districtShader}
       uniform sampler2D sunMap;
       uniform vec3 sunProjection;
       ` +
           s.fragmentShader.replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-      ${walls ? '' : 'if(distance(cameraPosition,atlasPos.xyz)<45.||all(lessThan(abs(atlasPos.xz-districtCentre),vec2(299.))))discard;'}
+      ${walls ? '' : 'if(distance(cameraPosition,atlasPos.xyz)<45.||districtAt(atlasPos.xz).g>.5)discard;'}
       vec2 uvSun=(atlasPos.xz-atlasPos.y*sunProjection.xy)/sunProjection.z+.5;
       float occ=smoothstep(3.,10.,texture2D(sunMap,uvSun).r*255.-atlasPos.y);
       diffuseColor.rgb*=mix(vec3(1.),vec3(.48,.56,.66),occ);
@@ -229,7 +267,10 @@ export class StartupOverview {
       landmarks = new T.Group();
     scene.add(buildings, landmarks);
     let land!: T.Mesh;
-    for (const [index, { count, scale, unique }] of meta.layers.entries()) {
+    for (const [
+      index,
+      { count, scale, unique, deck },
+    ] of meta.layers.entries()) {
       const p = new Float32Array(count * 3),
         color = new Uint8Array(buffer, offset, count * 3),
         walls = new Uint8Array(buffer, offset + count * 3, count);
@@ -259,6 +300,7 @@ export class StartupOverview {
       mesh.userData.excludeFromSSAO = true;
       mesh.frustumCulled = false;
       if (index === 1) land = mesh;
+      if (deck && count) this.decks.push({ mesh, kind: deck, base: surface });
       if (index === 3) buildings.add(mesh);
       else if (index === 4) landmarks.add(mesh);
       else scene.add(mesh);
@@ -334,7 +376,6 @@ export class StartupOverview {
       this.regions.settings(city.settings.buildings, city.settings.trees);
       buildings.visible = landmarks.visible = city.settings.buildings;
       canopy.visible = trunks.visible = city.settings.trees;
-      if (this.visual) this.visual.buildings.visible = city.settings.buildings;
     };
     this.tint = (night, overcast) => {
       const light = (overcast ? 0.74 : 1) * (1 - 0.86 * night);
@@ -364,7 +405,6 @@ export class StartupOverview {
         capture: true,
         passive: true,
       });
-    this.shortcuts = new StartupShortcuts(districts, queue);
     this.travel = new StartupTravel(
       city,
       scene,
@@ -386,6 +426,7 @@ export class StartupOverview {
     this.changed = true;
   }
   private render(time: number) {
+    this.shadeDecks(!!(this.tile || this.travel.mode));
     if (this.tile || this.travel.mode) {
       this.lighting.render(time, this.travel.activeWorld);
     } else {
@@ -403,9 +444,39 @@ export class StartupOverview {
     const { camera, controls, container } = this.city;
     if (this.city.disposed || this.city.contextLost) return;
     this.frame = requestAnimationFrame(this.draw);
-    if (document.hidden || this.city.pageSuspended) return;
+    if (document.hidden || this.city.pageSuspended) {
+      this.sampleDrawAt = 0;
+      return;
+    }
+    const frameStart = performance.now();
     if (!this.travel.active) controls.update();
     this.travel.update();
+    const { autoQuality, settings } = this.city;
+    // Choosing a departure still shows the map. Cap an actual flight on its
+    // first regional draw, before shadows and ambient occlusion are selected.
+    const trip = this.travel.active ? this.travel.mode : null;
+    const mode =
+      trip === 'seaplane' || trip === 'helicopter'
+        ? 'flight'
+        : (trip ?? 'orbit');
+    if (
+      settings.qualityMode === 'auto' &&
+      autoQuality.observeOpening(
+        frameStart,
+        this.sampleDrawAt && this.tile
+          ? frameStart - this.sampleDrawAt
+          : undefined,
+        !this.travel.mode && !this.held.size && frameStart - this.inputAt > 500,
+        mode,
+        this.city.compatibleGraphics ? 'balanced' : 'high',
+      )
+    ) {
+      settings.quality = autoQuality.snapshot().quality;
+      this.city.resizeQuality();
+      this.changed = true;
+      performance.mark('atlas.auto-opening.' + autoQuality.snapshot().reason);
+    }
+    this.sampleDrawAt = 0;
     const time = performance.now();
     const distance = camera.position.distanceTo(controls.target);
     if (this.focusChanged && !this.travel.mode) {
@@ -416,13 +487,15 @@ export class StartupOverview {
         : undefined;
       if (next !== this.tile) this.focus(next ? 'camera' : null, target);
     }
-    if (!this.queue.paused)
+    if (!this.queue.selecting)
       this.regions.update(
         time,
         this.travel.camera ?? camera,
         this.priorityTarget,
       );
     this.regions.prepare(this.travel.camera ?? camera);
+    if (this.travel.mode && this.tile && this.visual)
+      this.travel.surface(this.regions.pavements(this.priorityTarget));
     if (
       this.tile &&
       (distance < 1600 ||
@@ -472,12 +545,11 @@ export class StartupOverview {
         stats.distance = distance;
         stats.heading = heading;
         stats.clock = this.city.clock.snapshot();
-        const detail = this.visual;
         // Background construction owns city.stats. Publish only the visible
         // layers here and leave the final scene counters intact for handoff.
         this.city.onStats({
           ...stats,
-          buildings: this.baseBuildings + (detail?.extraBuildings ?? 0),
+          buildings: this.baseBuildings + this.regions.extraBuildings,
           trees: this.baseTrees + this.regions.extraTrees,
         });
       }
@@ -491,25 +563,56 @@ export class StartupOverview {
     this.lastWidth = container.clientWidth;
     this.lastHeight = container.clientHeight;
     this.changed = false;
+    if (this.visual && this.regions.active && settings.qualityMode === 'auto')
+      this.sampleDrawAt = frameStart;
     this.render(time);
     this.renderedFrames++;
     this.regions.submitted();
-    // Only report the first fully textured primary draw. The watchdog and
-    // background queue never wait on optional maps, failures or neighbours.
+    // These marks describe submitted primary draws, separately from
+    // neighbouring cells, optional upgrades and the full city handoff.
+    const trees = this.city.detailedTrees;
     if (
-      !this.readyMarked &&
       this.tile?.region &&
-      this.regions.active &&
-      this.visual?.texturesReady &&
-      this.city.detailedTrees?.detailReady
+      this.regions.ready(this.tile) &&
+      this.visual &&
+      trees
     ) {
-      performance.mark('atlas.region-ready.' + this.tile.region.file, {
-        detail: {
-          quality: this.city.settings.quality,
-          texturedTrees: this.city.detailedTrees.hidden.size,
-        },
-      });
-      this.readyMarked = true;
+      const detail = {
+        quality: this.city.settings.quality,
+        texturedTrees: trees.hidden.size,
+      };
+      if (
+        !this.usableMarked &&
+        this.visual.texturesUsable &&
+        trees.detailUsable
+      ) {
+        performance.mark('atlas.region-usable.' + this.tile.region.file, {
+          detail,
+        });
+        this.usableMarked = true;
+      }
+      if (
+        !this.readyMarked &&
+        this.visual.texturesReady &&
+        trees.detailReady &&
+        this.regions.landmarksReady
+      ) {
+        performance.mark('atlas.region-ready.' + this.tile.region.file, {
+          detail,
+        });
+        this.readyMarked = true;
+      }
+      // Only report this after a real render of every requested layer.
+      // Unlike region-ready, this also waits for cells outside the primary.
+      if (this.completedQuality !== detail.quality && trees.detailReady) {
+        const cells = this.regions.completeView;
+        if (cells) {
+          performance.mark('atlas.view-ready.' + this.reason, {
+            detail: { ...detail, cells, primary: this.tile.region.file },
+          });
+          this.completedQuality = detail.quality;
+        }
+      }
     }
     this.travel.submitted();
     this.city.updateLabels();
@@ -535,6 +638,8 @@ export class StartupOverview {
     this.focusChanged = false;
     this.changed = true;
     this.viewFrame = id;
+    this.regions.replan();
+    this.completedQuality = undefined;
     this.resumeAt = performance.now() + 850;
     this.departure = undefined;
     this.focus(id === 'overview' ? null : id, this.city.controls.target);
@@ -612,7 +717,7 @@ export class StartupOverview {
     if (
       selected === this.tile &&
       (!selected ||
-        this.queue.paused ||
+        this.queue.selecting ||
         (this.visual && this.regions.ready(selected)))
     ) {
       if (!selected) this.queue.cancel();
@@ -626,59 +731,29 @@ export class StartupOverview {
       return;
     }
     this.reason = reason ?? undefined;
-    this.regions.clear();
     this.tile = selected;
-    this.readyMarked = false;
-    this.visual?.group.removeFromParent();
-    this.owner.value = 0;
-    this.visual = undefined;
+    this.readyMarked = this.usableMarked = false;
+    this.completedQuality = undefined;
     this.lastHud = -Infinity;
-    this.travel.surface();
     this.drawn = undefined;
-    this.centre.setScalar(1e6);
     this.changed = true;
     if (!selected) {
       this.queue.cancel();
+      this.regions.clear();
+      this.travel.surface();
       return;
     }
-    const part = selected;
     performance.mark('atlas.detail-request.' + reason);
-    void this.queue.prioritize(async (signal) => {
-      const regional = this.regions.select(part, signal);
-      try {
-        let view = this.recent.get(part.file);
-        if (!view) {
-          const packet = await this.shortcuts.read(part, signal);
-          signal.throwIfAborted();
-          view = this.districtRenderer.read(packet, part);
-        }
-        this.recent.delete(part.file);
-        this.recent.set(part.file, view);
-        if (this.recent.size > 3) {
-          const oldest = this.recent.keys().next().value!;
-          this.districtRenderer.release(this.recent.get(oldest)!);
-          this.recent.delete(oldest);
-        }
-        this.visual = view;
-        this.owner.value = this.districts.indexOf(part) + 1;
-        this.syncLayers();
-        this.lastHud = -Infinity;
-        this.travel.surface(view.pavement);
-        this.scene.add(view.group);
-        this.city.renderer.shadowMap.needsUpdate = true;
-        this.centre.set(part.x, part.z);
-        this.changed = true;
-        this.drawn = this.reason;
-      } catch {
-        if (signal.aborted) return;
-        performance.mark('atlas.detail-fallback.' + reason);
-      } finally {
-        // Each stream publishes independently. The background may resume
-        // only after both have had a chance to submit their ready geometry.
-        await regional;
-        if (!signal.aborted) await this.regions.painted();
-      }
-    });
+    void this.queue.prioritize(
+      (signal) =>
+        this.regions.select(
+          selected,
+          signal,
+          reason!,
+          this.travel.camera ?? this.city.camera,
+        ),
+      1200,
+    );
   }
   // Never impose a fixed maximum gesture duration. Allow the lightweight
   // network and worker jobs to progress while the user controls the map.
@@ -706,14 +781,10 @@ export class StartupOverview {
     for (const type of inputEvents)
       window.removeEventListener(type, this.input, true);
     this.queue.cancel();
+    this.shadeDecks(false);
     this.regions.dispose();
     this.sea.dispose();
-    this.visual?.group.removeFromParent();
-    this.owner.value = 0;
-    this.recent.forEach((v) => this.districtRenderer.release(v));
-    this.districtRenderer.dispose();
     this.lighting.dispose();
-    this.recent.clear();
     const materials = new Set<T.Material>();
     this.scene.traverse((m) => {
       if (!(m instanceof T.Mesh)) return;

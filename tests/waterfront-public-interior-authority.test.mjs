@@ -5,11 +5,16 @@ import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
 import { cityElevation } from './helpers/city-elevation.mjs';
 const { PublicInteriors } = await import(cityModule('interiors'));
-const { SkyTrainStations } = await import(cityModule('skytrain-stations'));
+const { SkyTrainStations, SkyTrainStationOwner } = await import(
+  cityModule('skytrain-stations')
+);
 const { adaptSkyTrainStationFrame } = await import(
   cityModule('skytrain-ride-path')
 );
 const { StreetNavigation } = await import(cityModule('navigation'));
+const { StreamingStreetNavigation } = await import(
+  cityModule('navigation-ground')
+);
 const { GroundSurfaceIndex, walkableGroundMeshes } = await import(
   cityModule('ground-surface')
 );
@@ -18,7 +23,12 @@ const packet = JSON.parse(
   ),
   routes = JSON.parse(fs.readFileSync('public/models/skytrain-routes.json')),
   adapted = () => adaptSkyTrainStationFrame(structuredClone(packet), routes);
-function fixture(failConstruction = false, complete = true) {
+function fixture(
+  failConstruction = false,
+  complete = true,
+  Navigation = StreetNavigation,
+  options = {},
+) {
   const scene = new THREE.Scene(),
     landmarks = new THREE.Group(),
     e = {
@@ -32,11 +42,10 @@ function fixture(failConstruction = false, complete = true) {
       settings: { buildings: true, mode: 'walk' },
     },
     interiors = new PublicInteriors(e),
-    nav = {
+    nav = Object.assign(Object.create(Navigation.prototype), {
       e,
       groundSurface: null,
-      groundHeight: StreetNavigation.prototype.groundHeight,
-    };
+    });
   scene.add(landmarks);
   e.interiors = interiors;
   e.navigation = nav;
@@ -50,6 +59,7 @@ function fixture(failConstruction = false, complete = true) {
     streetHeightAt: (x, z) => nav.groundHeight(x, z),
     fetchStation: async () => data,
     prepareOwner: (data) => interiors.prepareWaterfrontStationAuthority(data),
+    ...options,
   });
   e.skyTrainTravel = { stations };
   const site = interiors.sites.find((s) => s.id === 'waterfront');
@@ -401,5 +411,139 @@ test('the real graded SeaBus connector replaces the old higher deck and crosses 
     }
   } finally {
     f.stations.dispose();
+  }
+});
+
+await test('Waterfront handoff and rollback retain the permanent city ground between bus updates', async () => {
+  const f = fixture(false, true, StreamingStreetNavigation);
+  f.nav.groundSurface = null;
+  for (const _step of f.nav.prepareGroundSteps()) {
+    assert.equal(f.nav.groundSurface, null);
+  }
+  const permanent = f.nav.groundSurface.base;
+  assert(permanent instanceof GroundSurfaceIndex);
+  const checkBusGround = () => {
+    assert(Number.isFinite(f.nav.groundHeight(0, 0)));
+    assert.equal(f.nav.groundSurface.base, permanent);
+  };
+  try {
+    await f.stations.ensure('waterfront');
+    checkBusGround();
+    f.interiors.update();
+    checkBusGround();
+  } finally {
+    f.stations.dispose();
+  }
+  checkBusGround();
+});
+
+await test('visible Waterfront floor and collision stay authoritative across geometry yields and program warmup', async (t) => {
+  let now = 0,
+    frames = 0;
+  t.mock.method(performance, 'now', () => (now += 9));
+  const warming = Promise.withResolvers(),
+    gate = Promise.withResolvers();
+  const f = fixture(false, true, StreamingStreetNavigation, {
+    nextFrame: async () => {
+      frames++;
+      checkLegacy();
+    },
+    warmOwner(group) {
+      checkLegacy();
+      warming.resolve(group);
+      return gate.promise;
+    },
+  });
+  const prepare = t.mock.method(
+    f.interiors,
+    'prepareWaterfrontStationAuthority',
+  );
+  f.nav.groundSurface = null;
+  for (const _step of f.nav.prepareGroundSteps()) {
+    /* finish initial ground */
+  }
+  const point = f.interiors.world(f.site, 0, 0);
+  const before = f.nav.groundHeight(...point);
+  const clear = f.interiors.clear(...point, 'walk');
+  const originalFloors = walkableGroundMeshes(f.site.legacyHall);
+  assert(originalFloors.length > 0);
+  function checkLegacy() {
+    f.interiors.update();
+    assert.equal(f.stations.get('waterfront'), null);
+    assert.equal(f.site.legacyHall.visible, true);
+    assert.equal(f.interiors.waterfrontAuthority, null);
+    assert.equal(f.nav.groundHeight(...point), before);
+    assert.equal(f.interiors.clear(...point, 'walk'), clear);
+    assert.deepEqual(walkableGroundMeshes(f.site.legacyHall), originalFloors);
+  }
+  const request = f.stations.ensure('waterfront');
+  try {
+    const group = await Promise.race([warming.promise, request]);
+    assert(frames > 1);
+    assert.equal(group.parent, null);
+    assert.equal(
+      prepare.mock.callCount(),
+      1,
+      'do not reacquire during each geometry slice',
+    );
+    checkLegacy();
+    gate.resolve();
+    const owner = await request;
+    assert.equal(owner.group, group);
+    assert.equal(group.parent, f.e.scene);
+    assert.equal(prepare.mock.callCount(), 2);
+    f.interiors.update();
+    assert.equal(f.site.legacyHall.visible, false);
+    const foot = clearHallFoot(owner);
+    const [x, y, z] = owner.toWorld(foot);
+    assert(Math.abs(f.nav.groundHeight(x, z) - y) < 1e-7);
+    assert.equal(f.interiors.clear(x, z, 'walk'), true);
+    assert.equal(f.interiors.clear(x, z, 'drive'), false);
+  } finally {
+    gate.resolve();
+    f.stations.dispose();
+  }
+});
+
+await test('interrupted Waterfront construction and failed warmup release private geometry without publishing new ground', async (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => (now += 9));
+  const cleanup = t.mock.method(SkyTrainStationOwner.prototype, 'dispose');
+  for (const stop of ['frame', 'warmup', 'dispose']) {
+    const f = fixture(false, true, StreamingStreetNavigation, {
+      nextFrame:
+        stop === 'frame'
+          ? async () => {
+              throw new Error('frame failed');
+            }
+          : undefined,
+      warmOwner: async () => {
+        assert.equal(f.interiors.waterfrontAuthority, null);
+        if (stop === 'dispose') f.stations.dispose();
+        else throw new Error('warmup failed');
+      },
+    });
+    const prepare = t.mock.method(
+      f.interiors,
+      'prepareWaterfrontStationAuthority',
+    );
+    const count = cleanup.mock.callCount();
+    const point = f.interiors.world(f.site, 0, 0),
+      height = f.nav.groundHeight(...point);
+    try {
+      await assert.rejects(
+        f.stations.ensure('waterfront'),
+        stop === 'dispose' ? /superseded/ : new RegExp(stop + ' failed'),
+      );
+      assert.equal(prepare.mock.callCount(), 1);
+      assert.equal(cleanup.mock.callCount(), count + 1);
+      assert.equal(cleanup.mock.calls[count].this.group.children.length, 0);
+      assert.equal(f.stations.get('waterfront'), null);
+      assert.equal(f.interiors.waterfrontAuthority, null);
+      assert.equal(f.site.legacyHall.visible, true);
+      assert.equal(f.nav.groundHeight(...point), height);
+    } finally {
+      f.stations.dispose();
+    }
   }
 });

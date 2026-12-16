@@ -152,9 +152,9 @@ function createActualShoreStrips(e) {
 export function createFixture({ harmonize = true } = {}) {
   const geometry = load('lib/city/causeway-geometry.ts'),
     captures = [],
-    build = geometry.buildCausewayGeometry;
-  geometry.buildCausewayGeometry = (...args) => {
-    const result = build(...args);
+    build = geometry.causewayGeometrySteps;
+  geometry.causewayGeometrySteps = function* (...args) {
+    const result = yield* build(...args);
     captures.push({ input: args[0], options: args[1], result });
     return result;
   };

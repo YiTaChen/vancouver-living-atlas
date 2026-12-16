@@ -61,6 +61,9 @@ const MODES: readonly AutoQualityMode[] = [
 const SCALES: readonly ResolutionScale[] = [1, 0.8, 0.65];
 const WINDOW_MS = 6_000;
 const WINDOW_CAPACITY = 240;
+// A continuous 360 Hz render needs 343 samples to span 950 ms. Keep the
+// opening history independent of the steady-state percentile window.
+const OPENING_CAPACITY = 384;
 const WARMUP_MS = 2_000;
 const EVALUATION_MS = 500;
 const COOLDOWN_MS = 4_000;
@@ -103,31 +106,79 @@ export class AutoQualityController {
   private maxFrame: number | null = null;
   private lastFrame: number | null = null;
 
+  private opening: FrameSample[] = [];
+  private openingUpgrade = false;
+
+  /** Only the RAF immediately following a submitted local draw qualifies.
+   * The mode cap still applies before the first draw or after an idle gap. */
+  observeOpening(
+    nowMs: number,
+    frameMs: number | undefined,
+    allowHigh: boolean,
+    mode: AutoQualityMode = this.mode,
+    maxQuality: AutoTier = this.maxQuality,
+  ) {
+    const changes = this.changes;
+    if (this.syncContext(mode, maxQuality)) {
+      // The pending interval belongs to the previous camera and scene.
+      const changed = this.changes !== changes;
+      if (changed) this.decisions++;
+      return changed;
+    }
+    if (frameMs === undefined) return false;
+    if (
+      !Number.isFinite(frameMs) ||
+      frameMs <= 0 ||
+      frameMs >= PAUSE_GAP_MS ||
+      !Number.isFinite(nowMs)
+    ) {
+      this.opening.length = 0;
+      return false;
+    }
+    this.opening.push({ nowMs, frameMs });
+    while (
+      this.opening.length > OPENING_CAPACITY ||
+      this.opening[0].nowMs < nowMs - 2600
+    )
+      this.opening.shift();
+    if (this.opening.length < 22 || nowMs - this.opening[0].nowMs < 950)
+      return false;
+    const sorted = this.opening.map((s) => s.frameMs).sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const tail = sorted[Math.ceil(sorted.length * 0.95) - 1];
+    if (median > 38 && this.scale === 1) {
+      if (this.quality === 'high') {
+        this.failedPromotions++;
+        this.retryAt = this.foregroundMs + 60000;
+        this.change('balanced', 1, 'opening-lower-quality');
+      } else this.change('balanced', 0.8, 'opening-lower-resolution');
+    } else if (
+      allowHigh &&
+      !this.openingUpgrade &&
+      this.quality === 'balanced' &&
+      this.scale === 1 &&
+      this.foregroundMs >= this.retryAt &&
+      this.cap() === 'high' &&
+      median <= 18 &&
+      tail <= 22 &&
+      sorted.at(-1)! < 70
+    ) {
+      this.promotions++;
+      this.openingUpgrade = true;
+      this.change('high', 1, 'opening-raise-quality');
+    } else return false;
+    this.decisions++;
+    return true;
+  }
+
   observe(input: AutoQualityObservation): AutoQualitySnapshot {
     if (!this.validContext(input)) {
       this.excluded++;
       return this.resetTiming('invalid-input');
     }
 
-    const maxQuality = input.maxQuality ?? 'high';
-    if (input.mode !== this.mode || maxQuality !== this.maxQuality) {
-      this.mode = input.mode;
-      this.maxQuality = maxQuality;
-      // A mode/cap change is the only evidence of changed context available here.
-      // It does not claim to detect another city block or a different GPU load.
-      this.failedPromotions = 0;
-      this.retryAt = this.foregroundMs;
-      this.clearTiming('context-warmup');
-    }
+    this.syncContext(input.mode, input.maxQuality ?? 'high');
     this.moving = input.moving;
-
-    if (this.cap() === 'balanced' && this.quality === 'high') {
-      this.change(
-        'balanced',
-        this.scale,
-        this.mode === 'flight' ? 'flight-cap' : 'quality-cap',
-      );
-    }
     if (!input.visible || input.transitioning) {
       this.excluded++;
       return this.resetTiming(!input.visible ? 'hidden' : 'transition');
@@ -220,6 +271,25 @@ export class AutoQualityController {
     );
   }
 
+  /** Apply the same hard limits to a regional preview and its city handoff.
+   * A gesture can inhibit promotion without forcing a change to the tier. */
+  private syncContext(mode: AutoQualityMode, maxQuality: AutoTier) {
+    if (mode === this.mode && maxQuality === this.maxQuality) return false;
+    this.mode = mode;
+    this.maxQuality = maxQuality;
+    this.failedPromotions = 0;
+    this.retryAt = this.foregroundMs;
+    this.clearTiming('context-warmup');
+    if (this.cap() === 'balanced' && this.quality === 'high') {
+      this.change(
+        'balanced',
+        this.scale,
+        this.mode === 'flight' ? 'flight-cap' : 'quality-cap',
+      );
+    }
+    return true;
+  }
+
   private cap(): AutoTier {
     return this.mode === 'flight' || this.maxQuality === 'balanced'
       ? 'balanced'
@@ -231,6 +301,7 @@ export class AutoQualityController {
   }
 
   private clearTiming(reason: string): void {
+    this.opening.length = 0;
     this.resets++;
     this.lastNow = null;
     this.warmupMs = 0;

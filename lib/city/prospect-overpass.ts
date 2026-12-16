@@ -1,9 +1,10 @@
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import type { FeatureCollection } from './types';
 import { lines, unproject } from './geo';
 import {
-  buildCausewayGeometry,
+  causewayGeometrySteps,
   type GeometryResult,
   type GeometryOptions,
   type GroundPolygon,
@@ -79,6 +80,7 @@ export interface ProspectOverpass {
   setAccessOpenings: (
     options: Pick<GeometryOptions, 'railAllowed' | 'shoulderOpenings'>,
   ) => void;
+  geometrySteps: () => Generator<void, GeometryResult>;
   geometry: GeometryResult;
 }
 const smooth = (t: number) => {
@@ -746,6 +748,54 @@ export function prepareProspectOverpass(options: {
     GeometryOptions,
     'railAllowed' | 'shoulderOpenings'
   > = {};
+  // Only the ramp's last 12 m open the main-road barrier. The candidate
+  // set depends on the alignment, independent of the point being probed.
+  const railOpening = rampSegments.filter(
+    (s) => distance(s.b, ramp.at(-1)!) <= 12,
+  );
+  function* geometrySteps(): Generator<void, GeometryResult> {
+    return (geometry ||= closeGroundSeams(
+      yield* causewayGeometrySteps(segments, {
+        shoulderWidthM: 0.3,
+        shoulderRiseM: 0.08,
+        slabDepthM: 0.5,
+        splitSlabEndCaps: true,
+        groundRoadTop: options.groundRoadTop,
+        surfaceTop: junctionHeight,
+        shoulderOpenings: (id) => [
+          ...junctionShoulderOpenings(id),
+          ...(accessOpenings.shoulderOpenings?.(id) ?? []),
+        ],
+        tapers: [{ routeId: 'prospect:main', startM: 12, endM: 12 }],
+        bridgeSourceIds: new Set([1599]),
+        rails: true,
+        // At-grade main-road/off-ramp junction: its real roadway is an opening,
+        // rather than a continuous roadside rail through the vehicle entrance.
+        railAllowed: (id, x, z) =>
+          (accessOpenings.railAllowed?.(id, x, z) ?? true) &&
+          !railOpening.some((s) => {
+            const dx = s.b[0] - s.a[0],
+              dz = s.b[1] - s.a[1],
+              t = Math.max(
+                0,
+                Math.min(
+                  1,
+                  ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / (dx * dx + dz * dz),
+                ),
+              );
+            return (
+              distance([x, z], [s.a[0] + dx * t, s.a[1] + dz * t]) <
+              s.width / 2 + 0.4
+            );
+          }),
+        paint: true,
+        allowedModes: (_id, kind) =>
+          kind === 'road' ? ['drive', 'walk'] : ['walk'],
+      }),
+      segments,
+      options.groundRoadTop,
+    ));
+  }
   return {
     center,
     deckTop,
@@ -814,50 +864,9 @@ export function prepareProspectOverpass(options: {
       accessOpenings = openings;
       geometry = undefined;
     },
+    geometrySteps,
     get geometry() {
-      return (geometry ||= closeGroundSeams(
-        buildCausewayGeometry(segments, {
-          shoulderWidthM: 0.3,
-          shoulderRiseM: 0.08,
-          slabDepthM: 0.5,
-          splitSlabEndCaps: true,
-          groundRoadTop: options.groundRoadTop,
-          surfaceTop: junctionHeight,
-          shoulderOpenings: (id) => [
-            ...junctionShoulderOpenings(id),
-            ...(accessOpenings.shoulderOpenings?.(id) ?? []),
-          ],
-          tapers: [{ routeId: 'prospect:main', startM: 12, endM: 12 }],
-          bridgeSourceIds: new Set([1599]),
-          rails: true,
-          // At-grade main-road/off-ramp junction: its real roadway is an opening,
-          // rather than a continuous roadside rail through the vehicle entrance.
-          railAllowed: (id, x, z) =>
-            (accessOpenings.railAllowed?.(id, x, z) ?? true) &&
-            !rampSegments.some((s) => {
-              if (distance(s.b, ramp.at(-1)!) > 12) return false;
-              const dx = s.b[0] - s.a[0],
-                dz = s.b[1] - s.a[1],
-                t = Math.max(
-                  0,
-                  Math.min(
-                    1,
-                    ((x - s.a[0]) * dx + (z - s.a[1]) * dz) /
-                      (dx * dx + dz * dz),
-                  ),
-                );
-              return (
-                distance([x, z], [s.a[0] + dx * t, s.a[1] + dz * t]) <
-                s.width / 2 + 0.4
-              );
-            }),
-          paint: true,
-          allowedModes: (_id, kind) =>
-            kind === 'road' ? ['drive', 'walk'] : ['walk'],
-        }),
-        segments,
-        options.groundRoadTop,
-      ));
+      return geometry ?? finishSteps(geometrySteps());
     },
   };
 }

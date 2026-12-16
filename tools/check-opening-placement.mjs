@@ -2,7 +2,9 @@
 import { chromium } from 'playwright';
 import { strict as assert } from 'node:assert';
 import fs from 'node:fs';
-const [url, dir, ...scenarios] = process.argv.slice(2);
+const [url, dir, ...options] = process.argv.slice(2);
+const cold = options.includes('--cold');
+const scenarios = options.filter((o) => o !== '--cold');
 if (!['localhost', '127.0.0.1'].includes(new URL(url).hostname))
   throw Error('Use localhost');
 fs.mkdirSync(dir, { recursive: true });
@@ -117,11 +119,14 @@ for (const scenario of scenarios.length
         await route.continue().catch(() => {});
       });
     if (scenario !== 'late')
-      await page.route('**/data/parks.geojson', async (route) => {
-        report.withheld = true;
-        await hold.promise;
-        await route.continue().catch(() => {});
-      });
+      await page.route(
+        cold ? /\/data\/(?!startup\/)/ : '**/data/parks.geojson',
+        async (route) => {
+          report.withheld = true;
+          await hold.promise;
+          await route.continue().catch(() => {});
+        },
+      );
     await page.goto(url, { waitUntil: 'commit' });
     await phase('map');
     if (scenario === 'late') await page.waitForTimeout(12000);
@@ -156,6 +161,20 @@ for (const scenario of scenarios.length
     await phase('moving');
     await page.waitForSelector('canvas[data-trip-position]', { timeout: 2500 });
     report.start = await snapshot();
+    if (cold && scenario !== 'late') {
+      assert(
+        await page.evaluate(
+          () =>
+            performance.getEntriesByName('atlas.travel-collision').length > 0,
+        ),
+      );
+      assert.equal(
+        await page.evaluate(
+          () => performance.getEntriesByName('atlas.city-submitted').length,
+        ),
+        0,
+      );
+    }
     const key = fly ? 'r' : 'w';
     await page.keyboard.down(key);
     await page.waitForTimeout(1200);

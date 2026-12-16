@@ -44,6 +44,7 @@ const treeSource = ts.transpileModule(
 ).outputText;
 const treeImports = {
   three: fakeThree,
+  './progressive-textures': cityModule('progressive-textures'),
   './tree-selection': cityModule('tree-selection'),
   './assets/tree-geometry': fakeFactory,
   './assets/mature-trees': fakeMature,

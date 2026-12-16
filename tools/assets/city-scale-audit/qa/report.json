@@ -9,7 +9,7 @@
     "engine": "Node.js CPU, Three.js math/geometry only",
     "webgl": "not_run",
     "blender": "not_run",
-    "dependencyLockSha256": "e7ffeb295a483298d9a7aa173a40dfe7491f89b385459c356cb44a93399a243f"
+    "dependencyLockSha256": "9298c08b8a9dc70cd0696b4ad22c6d05ca7e03f483f08c272ff2774b9d2f1274"
   },
   "A01": {
     "status": "pass",

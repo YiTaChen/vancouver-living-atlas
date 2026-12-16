@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { runSteps } from './startup-steps';
 import { SkyTrainTravel } from './skytrain-travel';
 import type { CityEngine } from './engine';
 import { project } from './geo';
@@ -82,6 +83,21 @@ const pair = (line: LineId, from: StationId, to: StationId) =>
 const separation = (a: readonly number[], b: readonly number[]) =>
   Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+function nextTransitFrame() {
+  return new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === 'undefined') {
+      setTimeout(resolve, 0);
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, 100);
+    requestAnimationFrame(() => setTimeout(done, 0));
+  });
+}
+
 /** Geographic service and passenger ownership are independent. No selected
  * destination, panel, proximity trigger or passenger starts a train clock. */
 export class SkyTrainWorldTravel extends SkyTrainTravel {
@@ -142,7 +158,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     Map<string, readonly StationBoardingDoor[]>
   >();
   constructor(city: CityEngine) {
-    super(city);
+    super(city, nextTransitFrame);
     // The legacy controller's unused preview is never exposed to the world.
     this.train.group.visible = false;
     for (const light of this.lightPool) {
@@ -180,19 +196,47 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     );
     this.bindGroundOpeningMaterials();
   }
-  private nextFrame() {
-    return new Promise<void>((resolve) => {
-      if (typeof requestAnimationFrame === 'undefined') {
-        setTimeout(resolve, 0);
-        return;
+  private *networkSteps(data: WorldSkyTrainData) {
+    yield* this.buildPathSteps();
+    performance.mark('atlas.routes-aligned');
+    for (const route of data.routes) {
+      for (let i = 0; i < route.segments.length; i++) {
+        const from = route.stops[i].stationId,
+          to = route.stops[i + 1].stationId;
+        const core =
+          from && to ? this.paths.get(pair(route.lineId, from, to)) : undefined;
+        const path =
+          core ??
+          new SkyTrainWorldPath(
+            route,
+            i,
+            this.stopPose(route, i),
+            this.stopPose(route, i + 1),
+            (x, z) => this.city.elevation(x, z),
+          );
+        this.worldPaths.set(`${route.sourceTripId}:${i}`, path);
+        yield;
+        // CurvePath.getLength only warms component lengths. The first camera
+        // update would otherwise build every fleet car's arc lookup at once.
+        if (!core) {
+          path.curve.getLengths();
+          yield;
+        }
       }
-      const done = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(done, 100);
-      requestAnimationFrame(() => setTimeout(done, 0));
-    });
+      const returning = data.routes.find(
+        (r) => r.lineId === route.lineId && r.direction !== route.direction,
+      )!;
+      this.terminalPaths.set(
+        route.sourceTripId,
+        new SkyTrainTerminalPath(
+          this.stopPose(route, route.stops.length - 1),
+          this.stopPose(returning, 0),
+          route.lineId,
+        ),
+      );
+      yield;
+    }
+    return true;
   }
   private async loadWorld() {
     try {
@@ -218,44 +262,12 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         this.metadata.set(station.id, descriptions[i]),
       );
       // Publish fleet and route readiness only after every segment is built.
-      for (const _step of this.buildPathSteps()) {
-        await this.nextFrame();
-        if (this.disposed) return;
-      }
-      performance.mark('atlas.routes-aligned');
+      const complete = await runSteps(this.networkSteps(data), async () => {
+        await nextTransitFrame();
+        return !this.disposed;
+      });
+      if (!complete || this.disposed) return;
       this.worldData = data;
-      for (const route of data.routes) {
-        for (let i = 0; i < route.segments.length; i++) {
-          const from = route.stops[i].stationId,
-            to = route.stops[i + 1].stationId;
-          const core =
-            from && to
-              ? this.paths.get(pair(route.lineId, from, to))
-              : undefined;
-          this.worldPaths.set(
-            `${route.sourceTripId}:${i}`,
-            core ??
-              new SkyTrainWorldPath(
-                route,
-                i,
-                this.stopPose(route, i),
-                this.stopPose(route, i + 1),
-                (x, z) => this.city.elevation(x, z),
-              ),
-          );
-        }
-        const returning = data.routes.find(
-          (r) => r.lineId === route.lineId && r.direction !== route.direction,
-        )!;
-        this.terminalPaths.set(
-          route.sourceTripId,
-          new SkyTrainTerminalPath(
-            this.stopPose(route, route.stops.length - 1),
-            this.stopPose(returning, 0),
-            route.lineId,
-          ),
-        );
-      }
       for (const line of ['expo', 'canada'] as const) {
         const routes = data.routes.filter((r) => r.lineId === line),
           cycle = new WorldSkyTrainRun(routes[0], routes[1])
@@ -292,7 +304,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       this.ready = true;
       this.prepareOpenings();
       const openings = this.openings!;
-      await this.nextFrame();
+      await nextTransitFrame();
       // Retain the seven actual geographic stations. Construction is spread
       // over turns; a camera change never disposes the station under a rider.
       for (const station of SKYTRAIN_STATIONS) {
@@ -326,7 +338,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         this.syncViewCutaway();
         this.updateBuildingReplacement();
         performance.mark('atlas.station.' + station.id);
-        await this.nextFrame();
+        await nextTransitFrame();
       }
       this.publish();
     } catch (error) {

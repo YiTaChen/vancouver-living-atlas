@@ -15,6 +15,18 @@ export function saveOverview(
 ) {
   const arrays = [],
     layers = [];
+  // Each complete silhouette has a stable slot, including triangles beyond
+  // the road grid. Only small ground plans and bounds accompany the panorama.
+  const landmarkOwners = new Map();
+  const landmarks = (e.landmarkDetails ?? []).map((site, i) => {
+    if (!site.groundPlan || i >= 8) throw Error('Unexpected startup landmark');
+    site.holder.traverse((object) => landmarkOwners.set(object, i + 1));
+    return {
+      plan: site.groundPlan,
+      min: site.bounds.min.toArray(),
+      max: site.bounds.max.toArray(),
+    };
+  });
   const color = new T.Color(),
     normal = new T.Vector3(),
     pt = new T.Vector3(),
@@ -60,7 +72,14 @@ export function saveOverview(
         }
     }
   }
-  function layer(root, scale, minArea, building = false) {
+  // The material library derives its colour from the shader, so the white
+  // material tint alone cannot represent the elevated pavement in an overview.
+  const decks = new Map(
+    ['asphalt-fine', 'sidewalk-concrete']
+      .map((key) => [e.roadMaterials.get(key), key])
+      .filter(([material]) => material),
+  );
+  function layer(root, scale, minArea, building = false, deck) {
     const positions = [],
       colors = [];
     root.updateMatrixWorld(true);
@@ -69,9 +88,11 @@ export function saveOverview(
       const station = m.parent === stationEnvelope;
       if (
         !m.isMesh ||
+        (root === e.roads && decks.get(m.material) !== deck) ||
         m.isInstancedMesh ||
         (station && !building) ||
         roads.includes(m) ||
+        m.name.startsWith('Road paint ') ||
         m.name === 'Geographic ground paths'
       )
         return;
@@ -80,6 +101,7 @@ export function saveOverview(
         n = g.attributes.normal,
         c = g.attributes.color;
       const body = m === e.data.rocketBuildingMesh;
+      const landmark = landmarkOwners.get(m) ?? 0;
       const matrix = new T.Matrix3().getNormalMatrix(m.matrixWorld);
       const ix = (i) => (g.index ? g.index.getX(i) : i);
       const a = new T.Vector3(),
@@ -92,7 +114,7 @@ export function saveOverview(
           i += deferred.get(i) - 3;
           continue;
         }
-        const owner = body ? owners[i] : station ? stationOwner : 0;
+        const owner = body ? owners[i] : station ? stationOwner : landmark;
         if (minArea) {
           a.fromBufferAttribute(p, ix(i));
           b.fromBufferAttribute(p, ix(i + 1));
@@ -105,7 +127,8 @@ export function saveOverview(
           pt.fromBufferAttribute(p, k).applyMatrix4(m.matrixWorld);
           if (n) normal.fromBufferAttribute(n, k).applyNormalMatrix(matrix);
           else normal.set(0, 1, 0);
-          if (c) color.fromBufferAttribute(c, k);
+          if (deck) color.setHex(deck === 'asphalt-fine' ? 0x484b4b : 0xb4b1a7);
+          else if (c) color.fromBufferAttribute(c, k);
           else color.copy(m.material.color ?? new T.Color(0xd6e1db));
           const wall = building && !station && Math.abs(normal.y) < 0.5;
           if (wall) color.lerp(new T.Color(0x7aabbd), 0.34);
@@ -134,8 +157,8 @@ export function saveOverview(
         if (i % 3 !== 1) positions[i] = Math.round(positions[i] / 2);
     }
     const { unique, bytes } = packPositions(positions, readPositions);
-    layers.push({ count, scale, unique });
-    // The wall byte holds the flag in bit 0 and its district in bits 1–7.
+    layers.push({ count, scale, unique, deck });
+    // Bits 1–7 encode a district for wall batches or a landmark for layer 4.
     const rgba = new Uint8Array(count * 4);
     for (let i = 0; i < count; i++) {
       const code = colors[i];
@@ -151,6 +174,7 @@ export function saveOverview(
   layer(e.roads, 8, 0.7);
   layer(e.buildings, 8, 0, true);
   layer(e.landmarks, 8, 0.25);
+  for (const deck of decks.values()) layer(e.roads, 8, 0.7, false, deck);
   const streets = [],
     ribbon = [];
   const graph = e.data.roadGraph;
@@ -189,6 +213,7 @@ export function saveOverview(
       inset,
       buildings: e.stats.buildings - deferred.size,
       extraTrees,
+      landmarks,
       layers,
       streets: ribbon.length,
       trees: trees.length,

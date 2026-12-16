@@ -105,7 +105,7 @@ function dispose(group) {
   });
 }
 const report = [];
-test('actual module worker builds all seven resolved factories without DOM, transfers byte-exact geometry', async () => {
+void test('actual module worker builds all seven resolved factories without DOM, transfers byte-exact geometry', async () => {
   for (const plan of [...existing, ...extra]) {
     const start = performance.now(),
       g = await client.request(plan.kind, plan, 0).promise,
@@ -136,7 +136,7 @@ test('actual module worker builds all seven resolved factories without DOM, tran
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(port.audits, 7);
 });
-test('resolved BC/Harbour/Convention plans equal direct actual-surface geometry and null never invokes legacy defaults', async () => {
+void test('resolved BC/Harbour/Convention plans equal direct actual-surface geometry and null never invokes legacy defaults', async () => {
   const secondary = await import(cityModule('assets/secondary-landmarks')),
     convention = await import(cityModule('assets/convention-centre'));
   const functions = {
@@ -164,7 +164,7 @@ test('resolved BC/Harbour/Convention plans equal direct actual-surface geometry 
       dispose(b);
     }
 });
-test('missing/corrupt resolved samples and changed placement fail rather than call guessed defaults', async () => {
+void test('missing/corrupt resolved samples and changed placement fail rather than call guessed defaults', async () => {
   const science = structuredClone(existing.find((p) => p.kind === 'science'));
   science.footings.pop();
   await assert.rejects(
@@ -186,7 +186,7 @@ test('missing/corrupt resolved samples and changed placement fail rather than ca
   convention.entries[0].left += 0.02;
   assert.throws(() => createWorkerLandmark(false, convention), /source entry/);
 });
-test('geodata actual Stage8 triangle-derived plans also pass the same worker contract', async () => {
+void test('geodata actual Stage8 triangle-derived plans also pass the same worker contract', async () => {
   const plans = JSON.parse(
     readFileSync(
       new URL('fixtures/landmark-worker-stage8-plans.json', import.meta.url),
@@ -207,6 +207,37 @@ test('geodata actual Stage8 triangle-derived plans also pass the same worker con
         plan.entries?.length ?? plan.bays?.filter((b) => b.entry).length,
     });
     dispose(g);
+    dispose(expected);
+  }
+});
+void test('regional medium jobs use all eight exact city factories including authored shader hooks', async () => {
+  const { CIVIC_LANDMARK_SITES } = await import(
+    cityModule('civic-landmark-sites')
+  );
+  const library = {
+    kind: 'central-library',
+    schema: 1,
+    sourceRevision: 'test',
+    placement: CIVIC_LANDMARK_SITES['central-library'].placement,
+  };
+  for (const plan of [...existing, ...extra, library]) {
+    const group = await client.request(plan.kind, plan, 0, false).promise;
+    const expected = createWorkerLandmark(false, plan);
+    assert.equal(signature(group), signature(expected), plan.kind);
+    assert.deepEqual(group.userData.nightPoints, expected.userData.nightPoints);
+    group.traverse((o) => {
+      if (
+        o.material?.userData.canadaMembrane ||
+        o.material?.userData.sciencePaint
+      )
+        assert.equal(
+          o.material.customProgramCacheKey(),
+          o.material.userData.canadaMembrane
+            ? 'canada-ptfe-membrane-v1'
+            : 'science-red-painted-panels-v1',
+        );
+    });
+    dispose(group);
     dispose(expected);
   }
 });

@@ -1029,3 +1029,30 @@ test('all 156 directional carriage doors match rendered openings, preserve sourc
     assert.equal(count, 156);
   }
 });
+
+await test('a streamed station stays private until shader warmup and releases on a mid-warmup shutdown', async () => {
+  const scene = new THREE.Scene();
+  const warmed = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const stations = new SkyTrainStations({
+    scene,
+    heightAt: cityElevation,
+    fetchStation: async (id) =>
+      structuredClone(catalog.find((d) => d.id === id)),
+    warmOwner: (group) => {
+      started.resolve(group);
+      return warmed.promise;
+    },
+  });
+  const request = stations.ensure('yaletown-roundhouse');
+  const group = await started.promise;
+  assert(group.children.length);
+  assert.equal(group.parent, null);
+  assert.equal(stations.get('yaletown-roundhouse'), null);
+  stations.dispose();
+  warmed.resolve();
+  await assert.rejects(request, /superseded/);
+  assert.equal(group.children.length, 0);
+  assert.equal(scene.children.length, 0);
+  assert.equal(stations.owners.length, 0);
+});

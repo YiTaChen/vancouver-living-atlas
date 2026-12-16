@@ -24,6 +24,8 @@ export function createLandmarkWorkerService() {
       }) as unknown as LandmarkWorkerPort;
     },
     (packet) => unpackLandmark(THREE, packet, shaders),
+    30_000,
+    [350, 1500],
   );
 }
 

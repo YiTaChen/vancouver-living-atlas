@@ -1,8 +1,5 @@
-import {
-  TreeSelection,
-  TreeAssetBarrier,
-  type TreeCandidate,
-} from './tree-selection';
+import { TreeSelection, type TreeCandidate } from './tree-selection';
+import { preloadTreeTextures } from './progressive-textures';
 import * as THREE from 'three';
 import { createTreeGeometry } from './assets/tree-geometry';
 import { MatureTrees } from './assets/mature-trees';
@@ -46,7 +43,7 @@ export class DetailedTrees {
   private selection: TreeCandidate<(typeof this.trees)[number]>[] = [];
   private spatial!: TreeSelection<(typeof this.trees)[number]>;
   private regional?: TreeSelection<(typeof this.trees)[number]>;
-  private assetBarrier = new TreeAssetBarrier();
+  private treeMaps?: ReturnType<typeof preloadTreeTextures>;
   private refresh = false;
   private selectionAt = -Infinity;
   private motionPolicy = '';
@@ -56,13 +53,21 @@ export class DetailedTrees {
   private urgentBroken = false;
   private disposed = false;
   private wantedPools = 0;
-  get detailReady() {
+  private wantsMature = false;
+  get detailUsable() {
     return (
       !this.wantedPools ||
       (this.assetsReady &&
         this.pools.length >= this.wantedPools &&
-        !this.refresh &&
-        this.matureTrees.status !== 'loading')
+        !this.refresh)
+    );
+  }
+  get detailReady() {
+    return (
+      !this.wantedPools ||
+      (this.detailUsable &&
+        !!this.treeMaps?.full &&
+        (!this.wantsMature || this.matureTrees.status === 'ready'))
     );
   }
   private leafCandidate: TreeLeafCandidate | null = null;
@@ -116,34 +121,25 @@ export class DetailedTrees {
   initialize() {
     if (this.ready || this.disposed || this.e.disposed) return;
     this.ready = true;
-    const loader = new THREE.TextureLoader();
-    const settled = (asset: 'leaf' | 'bark', success: boolean) => {
+    const maps = (this.treeMaps = preloadTreeTextures(
+      this.e,
+      new THREE.TextureLoader(),
+    ));
+    maps.onChange = () => {
       if (this.disposed || this.e.disposed) return;
-      this.assetsReady = this.assetBarrier.settle(asset, success);
+      this.assetsReady = maps.usable;
       this.refresh = true;
     };
-    const atlas = loader.load(
-      '/textures/trees/leaf-atlas.png',
-      () => settled('leaf', true),
-      undefined,
-      () => settled('leaf', false),
-    );
+    if (maps.usable) maps.onChange();
+    const { leaf: atlas, bark } = maps.textures;
     atlas.colorSpace = THREE.SRGBColorSpace;
     atlas.anisotropy = Math.min(
       8,
       this.e.renderer.capabilities.getMaxAnisotropy(),
     );
-    const bark = loader.load(
-      '/textures/trees/bark-albedo.png',
-      () => settled('bark', true),
-      undefined,
-      () => settled('bark', false),
-    );
     bark.colorSpace = THREE.SRGBColorSpace;
     bark.wrapS = bark.wrapT = THREE.RepeatWrapping;
     bark.anisotropy = atlas.anisotropy;
-    this.e.extraTextures.add(atlas);
-    this.e.extraTextures.add(bark);
     const trunkMat = new THREE.MeshStandardMaterial({
       map: bark,
       bumpMap: bark,
@@ -317,6 +313,8 @@ export class DetailedTrees {
     if (this.disposed) return;
     this.disposed = true;
     this.matureTrees.dispose();
+    if (this.treeMaps) this.treeMaps.onChange = undefined;
+    this.treeMaps = undefined;
     this.assetsReady = false;
     this.wantedPools = 0;
     if (
@@ -459,6 +457,8 @@ export class DetailedTrees {
         : 6
       : 0;
     const allowNew = (motion?.allowNewDetails ?? true) && !retainFlight;
+    if (this.wantedPools && allowNew && this.treeMaps && !this.treeMaps.full)
+      this.treeMaps.retry();
     if (this.selection.length && !this.ready && allowNew) {
       if (budget) budget.run(() => this.initialize(), { admission: true });
       else this.initialize();
@@ -467,13 +467,16 @@ export class DetailedTrees {
     // Ultra pays for this package, once an eligible close source tree exists.
     const useMatureTrees =
       detailQuality === 'ultra' && this.geometryCandidate === 'blender';
+    if (changed)
+      this.wantsMature =
+        useMatureTrees &&
+        this.selection.some(
+          ({ t, d }) => !t.conifer && d < (motion ? 40 * 40 : 45 * 45),
+        );
     if (
-      useMatureTrees &&
+      this.wantsMature &&
       allowNew &&
-      this.matureTrees.status === 'idle' &&
-      this.selection.some(
-        ({ t, d }) => !t.conifer && d < (motion ? 40 * 40 : 45 * 45),
-      )
+      (this.matureTrees.status === 'idle' || this.matureTrees.canRetry)
     ) {
       const load = () => {
         void this.matureTrees.load().then(() => {

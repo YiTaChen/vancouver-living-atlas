@@ -1,6 +1,41 @@
 import * as T from 'three';
 import { saveGeometry as encodeGeometry } from './startup-pack.mjs';
 
+// Sample the exact city field, including contributions from lamps *outside*
+// this cell. One texel of overlap preserves linear filtering at every edge.
+export function nightPatches(lighting, x, z) {
+  const result = [];
+  for (const [field, light] of (lighting?.receiverFields ?? []).entries()) {
+    const { data, width: size } = light.texture.image;
+    const bounds = light.uniforms.uAtlasNightBounds.value;
+    const start = (p, lo, inv) =>
+      Math.max(0, Math.floor((p - 300 - lo) * inv * size) - 1);
+    const end = (p, lo, inv) =>
+      Math.min(size, Math.ceil((p + 300 - lo) * inv * size) + 1);
+    const left = start(x, bounds.x, bounds.z);
+    const top = start(z, bounds.y, bounds.w);
+    const width = end(x, bounds.x, bounds.z) - left;
+    const height = end(z, bounds.y, bounds.w) - top;
+    if (width <= 0 || height <= 0) continue;
+    const patch = Buffer.alloc(width * height * 4);
+    for (let row = 0; row < height; row++) {
+      const i = 4 * ((top + row) * size + left);
+      patch.set(data.subarray(i, i + 4 * width), 4 * row * width);
+    }
+    if (!patch.some(Boolean)) continue;
+    result.push({
+      field,
+      left,
+      top,
+      width,
+      height,
+      heights: light.uniforms.uAtlasNightHeights.value.toArray(),
+      pixels: patch.toString('base64'),
+    });
+  }
+  return result;
+}
+
 // Collect runs of adjacent triangles before copying attributes. Keeping only
 // spans until a cell is written avoids expanding the whole city into JS arrays.
 function append(cell, name, geometry, start, count) {
@@ -46,6 +81,8 @@ export function prepareDistricts(
   roads,
   envelope,
   saveGeometry = encodeGeometry,
+  lighting,
+  waterfront,
 ) {
   const cells = new Map();
   const key = (x, z) => x + ',' + z;
@@ -61,6 +98,7 @@ export function prepareDistricts(
         batches: new Map(),
         buildings: 0,
         trees: [],
+        lamps: [],
       };
       if (cell.owner > 127) throw Error('District exceeds overview owner byte');
       cells.set(id, cell);
@@ -80,13 +118,15 @@ export function prepareDistricts(
     const g = worldGeometry(mesh);
     const p = g.attributes.position.array;
     const { groundPath, groundObstruction, asphaltSurface } = mesh.userData;
-    const kind = groundPath
-      ? 'path'
-      : groundObstruction
-        ? 'curb'
-        : asphaltSurface
-          ? 'asphalt'
-          : 'sidewalk';
+    const kind = mesh.name.startsWith('Road paint ')
+      ? 'paint'
+      : groundPath
+        ? 'path'
+        : groundObstruction
+          ? 'curb'
+          : asphaltSurface
+            ? 'asphalt'
+            : 'sidewalk';
     const name = g.hasAttribute('aHeritagePaving') ? 'brick-' + kind : kind;
     for (let i = 0; i < p.length; i += 9) {
       const x = 600 * Math.round((p[i] + p[i + 3] + p[i + 6]) / 1800);
@@ -95,23 +135,33 @@ export function prepareDistricts(
     }
   }
   for (const m of roads) road(m);
-  for (const m of e.roads.children) if (m.userData.groundPath) road(m);
+  for (const m of e.roads.children)
+    if (m.userData.groundPath || m.name.startsWith('Road paint ')) road(m);
 
   // Keep the shell intact, independently of passenger or interior state.
   const station = district(
     centre(envelope.position.x),
     centre(envelope.position.z),
   );
-  envelope.traverse((mesh) => {
-    if (!mesh.isMesh) return;
-    const g = worldGeometry(mesh);
-    const kind = mesh.material.transparent
-      ? 'station-glass'
-      : mesh.material.isMeshBasicMaterial
-        ? 'station-light'
-        : 'station';
-    append(station, kind, g, 0, g.attributes.position.count);
-  });
+  for (const root of [envelope, waterfront?.group]) {
+    root?.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const g = worldGeometry(mesh);
+      const prefix = root === envelope ? 'station' : 'station-interior';
+      const kind = mesh.userData.interiorRoof
+        ? 'station-roof'
+        : mesh.material.transparent
+          ? prefix + '-glass'
+          : mesh.material.isMeshBasicMaterial
+            ? prefix + '-light'
+            : prefix;
+      append(station, kind, g, 0, g.attributes.position.count);
+    });
+  }
+  if (waterfront) {
+    const { origin, yaw, floor, polys } = waterfront;
+    station.interior = { origin, yaw, floor, polys };
+  }
   if (!cells.get('1200,0')?.batches.has('station'))
     throw Error('Missing Waterfront shell');
 
@@ -142,6 +192,11 @@ export function prepareDistricts(
   if (vertices !== owners.length)
     throw Error('Incomplete district building bodies');
 
+  // Each pole and its cap have one owner, even if the arm crosses an edge.
+  // The reconciled list includes surveyed Stanley Park fixtures.
+  for (const [x, z, yaw] of e.data.streetLampPoints ?? [])
+    district(centre(x), centre(z)).lamps.push(x, e.elevation(x, z) + 1, z, yaw);
+
   const cellAt = (x, z) => cells.get(key(centre(x), centre(z)));
   // Keep the tallest silhouette in each small patch. Individual tree positions
   // are packed only once across the base and the optional district overlays.
@@ -166,18 +221,31 @@ export function prepareDistricts(
     throw Error('Scenery omitted or duplicated in overview partition');
   const extraTrees = Math.max(...totals.map((c) => c.trees.length));
   const forests = new Map();
-  const details = totals.map(({ x, z, batches, buildings, trees }, i) => {
-    forests.set(key(x, z), trees);
-    return {
-      x,
-      z,
-      ...saveGeometry(folder, 'detail-' + i, Array.from(batches, batch), {
+  const details = totals.map(
+    ({ x, z, batches, buildings, trees, lamps, interior }, i) => {
+      forests.set(key(x, z), trees);
+      return {
         x,
         z,
-        buildings,
-      }),
-    };
-  });
+        atlas: [
+          'asphalt',
+          'sidewalk',
+          'brick-asphalt',
+          'brick-sidewalk',
+          'curb',
+          'bodies',
+        ].some((k) => batches.has(k)),
+        ...saveGeometry(folder, 'detail-' + i, Array.from(batches, batch), {
+          x,
+          z,
+          buildings,
+          lamps,
+          interior,
+          night: nightPatches(lighting, x, z),
+        }),
+      };
+    },
+  );
   return {
     deferred,
     owners,

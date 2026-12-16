@@ -1,9 +1,14 @@
 import * as THREE from 'three';
+import { finishSteps } from './startup-steps';
 import type { CityEngine } from './engine';
 
 /** Share materials, but give static road geometry local bounds. A street camera
  * should not submit every newly detailed road triangle across the peninsula. */
-export function addStreetMeshes(
+export function addStreetMeshes(...args: Parameters<typeof streetMeshSteps>) {
+  return finishSteps(streetMeshSteps(...args));
+}
+
+export function* streetMeshSteps(
   e: CityEngine,
   positions: number[],
   material: THREE.Material,
@@ -20,6 +25,7 @@ export function addStreetMeshes(
     { positions: number[]; uv: number[]; attributes: Record<string, number[]> }
   >();
   for (let i = 0; i < positions.length; i += 9) {
+    if (i && i % (9 * 4096) === 0) yield;
     const x = (positions[i] + positions[i + 3] + positions[i + 6]) / 3,
       z = (positions[i + 2] + positions[i + 5] + positions[i + 8]) / 3,
       key = `${Math.floor(x / 600)},${Math.floor(z / 600)}`;
@@ -45,6 +51,7 @@ export function addStreetMeshes(
   }
   const meshes: THREE.Mesh[] = [];
   for (const [key, cell] of cells) {
+    yield;
     const mesh = new THREE.Mesh(
       e.geometry(
         cell.positions,

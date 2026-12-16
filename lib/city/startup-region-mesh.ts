@@ -3,8 +3,13 @@ import type { CityEngine } from './engine';
 import { SiwashRockDetail } from './siwash-rock-detail';
 import { readPositions } from './startup-vertices';
 import { wetlandMap, mapWetlandUV } from './beaver-lake-wetland';
+import { StartupLandmarks, type LandmarkInterior } from './startup-landmarks';
+import { districtLighting } from './startup-street-lighting';
 
 type Surface = {
+  track?: boolean;
+  interior?: LandmarkInterior['id'];
+  interiorFloor?: boolean;
   emissive?: number;
   intensity?: number;
   night?: number;
@@ -25,6 +30,7 @@ type Packet = {
   z: number;
   layers: Batch[][];
   siwash: boolean;
+  interior?: LandmarkInterior;
 };
 
 // The same half-open cut applies to colour and directional-shadow draws.
@@ -54,17 +60,66 @@ export class RegionMeshes {
     T.MeshStandardMaterial | T.MeshBasicMaterial
   >();
   private night = new Map<T.MeshStandardMaterial, number>();
+  private tracks = new Set<T.Material>();
   private depth = new T.MeshDepthMaterial();
   private rock?: SiwashRockDetail;
   private camera: T.Camera;
+  private landmarks: StartupLandmarks;
 
-  constructor(private city: CityEngine) {
+  constructor(
+    private city: CityEngine,
+    invalidate: () => void = () => {},
+  ) {
     clipCell(this.depth);
     this.camera = city.camera;
+    this.landmarks = new StartupLandmarks(city, invalidate);
   }
 
-  private material(surface: Surface) {
-    const key = JSON.stringify(surface);
+  setLandmarks(entries: unknown) {
+    this.landmarks.configure(entries);
+  }
+
+  showLandmarks(scene: T.Scene, cells: readonly { x: number; z: number }[]) {
+    this.landmarks.show(scene, cells);
+  }
+
+  get landmarksReady() {
+    return this.landmarks.ready;
+  }
+
+  get allLandmarksReady() {
+    return this.landmarks.allReady;
+  }
+
+  submitted() {
+    this.landmarks.submitted();
+  }
+
+  maskBase(s: Parameters<T.Material['onBeforeCompile']>[0], inside: string) {
+    // Only land and landmark layers use this shader. The eight reserved IDs
+    // never participate in the ordinary building owner's district mask.
+    s.uniforms.atlasNative = { value: this.landmarks.mask };
+    s.vertexShader =
+      'uniform float atlasNative[8]; varying float atlasSite;\n' +
+      s.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        atlasSite = floor(wall * .5);
+        if (atlasSite > .5 && atlasNative[int(atlasSite) - 1] > .5)
+          gl_Position = vec4(2.,2.,2.,1.);`,
+      );
+    s.fragmentShader =
+      inside +
+      'varying float atlasSite;\n' +
+      s.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if(atlasSite < .5 && hasRegion(atlasPos.xz)) discard;`,
+      );
+  }
+
+  private material(surface: Surface, parkOnly: boolean) {
+    const key = JSON.stringify([surface, parkOnly]);
     let m = this.materials.get(key);
     if (!m) {
       const common = {
@@ -86,7 +141,22 @@ export class RegionMeshes {
           });
       if (surface.night && m instanceof T.MeshStandardMaterial)
         this.night.set(m, surface.night);
-      clipCell(m);
+      if (!surface.interior) clipCell(m);
+      else if (m instanceof T.MeshStandardMaterial) {
+        // Same coloured ambient term as the public hall's merged surfaces.
+        m.onBeforeCompile = (s) => {
+          s.fragmentShader = s.fragmentShader.replace(
+            '#include <emissivemap_fragment>',
+            '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb;\n#endif',
+          );
+        };
+        m.customProgramCacheKey = () => 'interior-coloured-ambient-v1';
+      }
+      if (surface.track) {
+        m.visible = this.city.settings.trains;
+        this.tracks.add(m);
+      } else if (m instanceof T.MeshStandardMaterial)
+        districtLighting(this.city)?.wrapMaterial(m, { parkOnly });
       this.materials.set(key, m);
     }
     return m;
@@ -102,7 +172,9 @@ export class RegionMeshes {
       offset > buffer.byteLength
     )
       throw Error('Invalid region packet');
-    const layer = (batches: Batch[]) => {
+    const hall = meta.interior && new T.Group();
+    let floor = false;
+    const layer = (batches: Batch[], parkOnly: boolean) => {
       if (!Array.isArray(batches)) throw Error('Invalid local mesh layer');
       const group = new T.Group();
       for (const { count, unique, scale, surface } of batches) {
@@ -154,18 +226,31 @@ export class RegionMeshes {
         );
         offset = next + 6 * count;
         if (surface.wetland) mapWetlandUV(g, surface.wetland, meta.x, meta.z);
-        const mesh = new T.Mesh(g, this.material(surface));
+        const mesh = new T.Mesh(g, this.material(surface, parkOnly));
         mesh.castShadow = surface.cast;
         mesh.receiveShadow = surface.receive;
-        if (surface.cast) mesh.customDepthMaterial = this.depth;
-        group.add(mesh);
+        if (surface.interior) {
+          if (!hall || meta.interior?.id !== surface.interior || parkOnly)
+            throw Error('Invalid regional interior');
+          if (surface.interiorFloor && count > 0) floor = true;
+          hall.add(mesh);
+        } else {
+          if (surface.cast) mesh.customDepthMaterial = this.depth;
+          group.add(mesh);
+        }
       }
       return group;
     };
-    const terrain = layer(meta.layers[0]),
-      models = layer(meta.layers[1]);
+    const terrain = layer(meta.layers[0], true),
+      models = layer(meta.layers[1], false);
     if (offset !== buffer.byteLength)
       throw Error('Unexpected local map length');
+    if (hall && meta.interior) {
+      if (!floor) throw Error('Missing public interior floor');
+      hall.name = 'Public interior / ' + meta.interior.id;
+      hall.position.set(meta.x, 0, meta.z);
+      this.landmarks.installInterior(meta.interior, hall, models);
+    }
     if (meta.siwash) {
       const landmarks = new T.Group();
       const city = this.city;
@@ -187,14 +272,17 @@ export class RegionMeshes {
     return { terrain, models };
   }
 
-  update(camera: T.Camera = this.city.camera) {
+  update(camera: T.Camera = this.city.camera, allowNeighbours = true) {
     this.camera = camera;
     this.rock?.update();
+    this.landmarks.update(camera, allowNeighbours);
+    for (const m of this.tracks) m.visible = this.city.settings.trains;
     for (const [m, intensity] of this.night)
       m.emissiveIntensity = this.city.uniforms.night.value * intensity;
   }
 
   release(terrain: T.Group, models: T.Group) {
+    this.landmarks.releaseInterior(models);
     if (this.rock?.holder.parent?.parent === models) {
       this.rock.dispose();
       this.rock = undefined;
@@ -205,6 +293,7 @@ export class RegionMeshes {
   }
 
   dispose() {
+    this.landmarks.dispose();
     this.rock?.dispose();
     this.rock = undefined;
     this.depth.dispose();
@@ -213,6 +302,7 @@ export class RegionMeshes {
       material.dispose();
     }
     this.night.clear();
+    this.tracks.clear();
     this.materials.clear();
   }
 }

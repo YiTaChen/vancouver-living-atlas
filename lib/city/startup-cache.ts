@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { unpackGeometry, type Surface } from './startup-surfaces';
+import { transfer } from './startup-transfer';
 import { SurfaceDecoder } from './startup-decoder';
 export { unpackGeometry } from './startup-surfaces';
 import { RESIDENTIAL_GROUND_LIMITS } from './residential-ground-plan';
@@ -10,6 +11,8 @@ import { heritagePavingMaterial } from './heritage-paving-material';
 import type { StartupQueue } from './startup-queue';
 export interface District extends Part {
   region?: Part;
+  forest?: boolean;
+  atlas?: boolean;
   x: number;
   z: number;
 }
@@ -21,9 +24,11 @@ export interface TravelParts {
   water: Part;
   roads: Part;
   air: Part;
+  collision: Part;
 }
 interface Manifest {
   launches: TravelParts;
+  harbour?: import('./startup-harbour').HarbourPart[];
   sources: Record<string, string>;
   overview: Part;
   land: Part;
@@ -56,43 +61,39 @@ export function canStream() {
     : null;
 }
 
+// A failed HTTP 200 can persist in the browser cache. Keep the normal
+// backoff but bypass that entry on the next request for the same manifest part.
+const stale = new WeakSet<Part>();
 export async function readPack(
   part: Part,
   signal: AbortSignal,
   urgent = false,
   timeoutMs?: number,
 ) {
-  // A stuck optional section must not block the source-based path.
-  const controller = new AbortController();
-  const stop = () => controller.abort();
-  signal.throwIfAborted();
-  signal.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(
-    stop,
+  const bytes = await transfer(
+    '/data/startup/' + part.file,
+    signal,
+    urgent || part === cityPack?.overview,
     timeoutMs ?? (urgent ? 4000 : part === cityPack?.overview ? 30000 : 15000),
+    fetch,
+    stale.has(part),
   );
-  try {
-    const response = await fetch('/data/startup/' + part.file, {
-      signal: controller.signal,
-      priority: urgent || part === cityPack?.overview ? 'high' : 'low',
-    });
-    if (!response.ok) throw Error('Missing startup section');
-    const bytes = await response.arrayBuffer();
-    if (!(await matchesDigest(bytes, part.sha)))
-      throw Error('Stale startup section');
-    const data = await new Response(
-      new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
-    ).arrayBuffer();
-    signal.throwIfAborted();
-    const length = new DataView(data).getUint32(0, true);
-    const meta = JSON.parse(
-      new TextDecoder().decode(new Uint8Array(data, 4, length)),
-    );
-    return { meta, buffer: data.slice(4 + length) };
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', stop);
+  signal.throwIfAborted();
+  if (!(await matchesDigest(bytes, part.sha))) {
+    stale.add(part);
+    throw Error('Stale startup section');
   }
+  stale.delete(part);
+  signal.throwIfAborted();
+  const data = await new Response(
+    new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+  ).arrayBuffer();
+  signal.throwIfAborted();
+  const length = new DataView(data).getUint32(0, true);
+  const meta = JSON.parse(
+    new TextDecoder().decode(new Uint8Array(data, 4, length)),
+  );
+  return { meta, buffer: data.slice(4 + length) };
 }
 // Load the nearest road districts first. Chunks never become collision inputs
 // individually. The source order is restored before the bridge builder runs.

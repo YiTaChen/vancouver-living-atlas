@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loadTextureSet } from './progressive-textures';
 import manifest from '../../public/materials/city/manifest.json';
 
 /** One authored catalogue for building, street and architectural detail maps.
@@ -18,31 +19,40 @@ export interface CityMaterialLibrary {
   normal: THREE.Texture;
   orm: THREE.Texture;
   ready: THREE.IUniform<number>;
+  readonly fullReady: boolean;
+  retry(): void;
 }
 const libraries = new WeakMap<MaterialHost, CityMaterialLibrary>();
+
+// A stationary view can outlast a brief CDN outage. Recheck pending maps
+// only when rendering, without creating an atlas or requiring camera movement.
+export function retryCityMaterials(host: MaterialHost) {
+  const active = libraries.get(host);
+  if (active && !active.fullReady) active.retry();
+}
 
 /** Three atlas textures per engine. Individual materials never dispose them. */
 export function getCityMaterialLibrary(
   host: MaterialHost,
 ): CityMaterialLibrary {
   const cached = libraries.get(host);
-  if (cached) return cached;
-  const ready = { value: 0 },
-    loader = new THREE.TextureLoader();
-  let loaded = 0;
-  const texture = (name: keyof typeof manifest.files, color = false) => {
-    const result = loader.load(
-      `/materials/city/${name}.png?v=${manifest.files[name].sha256.slice(0, 12)}`,
-      () => {
-        loaded++;
-        if (loaded === 3 && !host.disposed) ready.value = 1;
-      },
-      undefined,
-      () => {
-        // All slots retain their catalogue appearance if a map is unavailable.
-        ready.value = 0;
-      },
-    );
+  if (cached) {
+    cached.retry();
+    return cached;
+  }
+  const url = (name: keyof typeof manifest.files) =>
+    `/materials/city/${name}.png?v=${manifest.files[name].sha256.slice(0, 12)}`;
+  const maps = loadTextureSet(host, new THREE.TextureLoader(), {
+    color: url('color'),
+    normal: url('normal'),
+    orm: url('orm'),
+  });
+  const ready = { value: Number(maps.usable) };
+  maps.onChange = () => {
+    ready.value = Number(maps.usable);
+  };
+  const texture = (name: keyof typeof maps.textures, color = false) => {
+    const result = maps.textures[name];
     result.name = `Shared city material ${name}`;
     result.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     result.wrapS = result.wrapT = THREE.ClampToEdgeWrapping;
@@ -51,7 +61,6 @@ export function getCityMaterialLibrary(
     // The shader controls the footprint and fades before padded slot edges can
     // mix. Anisotropic samples could reach beyond that explicit guard.
     result.anisotropy = 1;
-    host.extraTextures.add(result);
     return result;
   };
   const library = {
@@ -59,6 +68,10 @@ export function getCityMaterialLibrary(
     normal: texture('normal'),
     orm: texture('orm'),
     ready,
+    retry: () => maps.retry(),
+    get fullReady() {
+      return maps.full;
+    },
   };
   libraries.set(host, library);
   return library;
@@ -146,7 +159,7 @@ export function installCityMaterialLibrary(
       (m) =>
         new THREE.Vector4(
           ...coursePattern(m.pattern),
-          [...m.id].reduce((sum, c) => sum + c.charCodeAt(0), 0),
+          Array.from(m.id).reduce((sum, c) => sum + c.charCodeAt(0), 0),
         ),
     ),
   };

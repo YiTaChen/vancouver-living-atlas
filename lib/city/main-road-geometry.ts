@@ -2,6 +2,7 @@
  * main.start/end are geographic coordinates and must use the app projection.
  * The returned rounded asphalt triangles are also the authoritative drive floor.
  * The existing bridge body/towers/cables are retained by the caller. */
+import { finishSteps } from './startup-steps';
 import type { SurfaceSegment, Project, XZ } from './causeway-profile';
 import type { CrossSectionData } from './main-cross-section';
 import { createMainCrossSection } from './main-cross-section';
@@ -73,8 +74,13 @@ export interface MainRoadResult {
 const f32 = Math.fround,
   eps = 1e-8;
 export function buildMainRoadGeometry(
+  ...args: Parameters<typeof mainRoadGeometrySteps>
+) {
+  return finishSteps(mainRoadGeometrySteps(...args));
+}
+export function* mainRoadGeometrySteps(
   options: MainRoadOptions,
-): MainRoadResult {
+): Generator<void, MainRoadResult> {
   const { project, main } = options,
     origin = project(main.start),
     end = project(main.end);
@@ -188,8 +194,10 @@ export function buildMainRoadGeometry(
       split(m, b, depth + 1);
     } else all.push(b);
   }
-  for (let i = 1; i < sourceCuts.length; i++)
+  for (let i = 1; i < sourceCuts.length; i++) {
+    if (i % 16 === 0) yield;
     split(at(sourceCuts[i - 1]), at(sourceCuts[i]));
+  }
   const buffers: Record<MainBuffer, number[]> = {
     asphalt: [],
     platform: [],
@@ -279,6 +287,7 @@ export function buildMainRoadGeometry(
   const segments: SurfaceSegment[] = [],
     perSegment: MainRoadResult['perSegment'] = [];
   for (let i = 1; i < all.length; i++) {
+    if (i % 16 === 0) yield;
     const a = all[i - 1],
       b = all[i],
       start = buffers.asphalt.length;

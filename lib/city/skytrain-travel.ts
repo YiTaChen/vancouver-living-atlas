@@ -121,13 +121,18 @@ export class SkyTrainTravel {
   } | null = null;
   protected readonly life = new AbortController();
   onChange = () => {};
-  constructor(protected readonly city: CityEngine) {
+  constructor(
+    protected readonly city: CityEngine,
+    nextFrame?: () => Promise<void>,
+  ) {
     this.stations = new SkyTrainStations({
+      nextFrame,
       heightAt: (x, z) => city.elevation(x, z),
       streetHeightAt: (x, z) =>
         city.navigation?.groundHeight(x, z) ?? city.elevation(x, z),
       prepareOwner: (data) =>
         city.interiors?.prepareWaterfrontStationAuthority?.(data),
+      warmOwner: (group) => city.prepareStationPrograms?.(group),
       scene: city.scene,
       fetchStation: async (id, signal) => {
         const model = city.startupModels?.take(id);
@@ -686,7 +691,7 @@ export class SkyTrainTravel {
       };
       this.paths.set(
         keyFor(segment.lineId, segment.from, segment.to),
-        new SkyTrainRidePath(
+        yield* SkyTrainRidePath.createSteps(
           this.routeData!,
           segment.lineId,
           segment.from,

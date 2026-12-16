@@ -31,7 +31,14 @@ scope.onmessage = (event) => {
       throw new Error('Worker/factory bundle version mismatch');
     assertResolvedPlan(job.plan, job.landmark);
     const start = performance.now();
-    const group = createWorkerLandmark(true, job.plan);
+    const group = createWorkerLandmark(job.detail !== false, job.plan);
+    // Keep the first renderer cull and the holder bounds calculation from
+    // scanning every transferred landmark vertex on the interaction thread.
+    group.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+      if (!node.geometry.boundingSphere) node.geometry.computeBoundingSphere();
+    });
     const factoryMs = performance.now() - start;
     const result = packLandmark(THREE, group);
     scope.postMessage(

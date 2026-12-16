@@ -1,3 +1,4 @@
+import { finishSteps } from './startup-steps';
 import { orderedBounds } from './ordered-bounds';
 /** Original LicenseRef-Vancouver-Living-Atlas-NC-1.0 (see LICENSE; prior MIT grants remain valid). Pure position arrays; no Three, DOM, renderer or terrain mutation.
  * Source centerline XY and baked final asphalt Y remain the anchors.
@@ -267,9 +268,14 @@ function openIntervals(a: XZ, b: XZ, areas: readonly GroundPolygon[]) {
 }
 
 export function buildCausewayGeometry(
+  ...args: Parameters<typeof causewayGeometrySteps>
+) {
+  return finishSteps(causewayGeometrySteps(...args));
+}
+export function* causewayGeometrySteps(
   input: readonly SurfaceSegment[],
   options: GeometryOptions = {},
-): GeometryResult {
+): Generator<void, GeometryResult> {
   const shoulder = options.shoulderWidthM ?? 1.5,
     rise = options.shoulderRiseM ?? 0.13,
     slabDepth = options.slabDepthM ?? 0.75,
@@ -329,7 +335,7 @@ export function buildCausewayGeometry(
   }>((routeId) =>
     /south-(east|west)$/.test(routeId)
       ? [{ routeId, startM: 30 }]
-      : /south-park-access$/.test(routeId)
+      : routeId.endsWith('south-park-access')
         ? [{ routeId, endM: 20 }]
         : [],
   );
@@ -437,7 +443,7 @@ export function buildCausewayGeometry(
         gz <= Math.floor(b[3] / grid);
         gz++
       ) {
-        let p = clip(
+        const p = clip(
           clip(
             clip(
               clip(poly, (v) => v.x - gx * grid),
@@ -458,9 +464,13 @@ export function buildCausewayGeometry(
   }
   const endpoints: { section: V[]; seg: SurfaceSegment; atStart: boolean }[] =
     [];
+  // Keep iteration order identical to the synchronous bake, including
+  // intersections, ties, and the offsets of every emitted triangle.
+  let work = 0;
   for (const [routeId, list] of groups) {
     const crossSections: V[][] = [];
     for (let i = 0; i <= list.length; i++) {
+      if (++work % 16 === 0) yield;
       const prev = list[i - 1],
         next = list[i],
         s = next ?? prev,
@@ -530,7 +540,8 @@ export function buildCausewayGeometry(
       { section: crossSections[0], seg: list[0], atStart: true },
       { section: crossSections.at(-1)!, seg: list.at(-1)!, atStart: false },
     );
-    list.forEach((s, i) => {
+    for (const [i, s] of list.entries()) {
+      if (++work % 16 === 0) yield;
       const a = crossSections[i],
         b = crossSections[i + 1];
       pieces.push({ segment: s, a, b });
@@ -545,8 +556,9 @@ export function buildCausewayGeometry(
           plans.push({ p, identity: identity(s), bounds: box(p) });
           emitTop(p, 'asphalt', [identity(s)], 'road', 0, inputIndices.get(s)!);
         }
-    });
+    }
   }
+  yield;
   const planIndex = orderedBounds(plans, (p) => p.bounds, 24, eps);
   // Fill only uncovered endpoint sectors; subtract existing asphalt plans so
   // the fan does not overlay/slant over already-rendered approach triangles.
@@ -670,6 +682,7 @@ export function buildCausewayGeometry(
       return u >= -eps && v >= -eps && u + v <= 1 + eps;
     });
   for (const piece of pieces) {
+    if (++work % 8 === 0) yield;
     const { segment: s, a, b } = piece;
     for (const [outer, inner] of [
       [0, 1],
@@ -792,7 +805,9 @@ export function buildCausewayGeometry(
       noFillWallSplits,
     },
   };
+  yield;
   const lookup = createCausewayTriangleLookup(result);
+  yield;
   const point = (piece: Piece, t: number, ratio: number) => {
     const c =
         ratio < 0
@@ -834,6 +849,7 @@ export function buildCausewayGeometry(
     quad('rails', ...(q as [XYZ, XYZ, XYZ, XYZ]));
   };
   for (const piece of pieces) {
+    if (++work % 8 === 0) yield;
     const s = piece.segment,
       scope = { surfaceId: s.surfaceId, layer: s.layer },
       length = s.s1 - s.s0;
@@ -908,12 +924,13 @@ export function buildCausewayGeometry(
     shoulder: [],
     topTriangleIndices: [],
   }));
-  topTriangles.forEach((t, index) => {
-    if (t.inputIndex < 0) return;
+  for (const [index, t] of topTriangles.entries()) {
+    if (index % 1024 === 0) yield;
+    if (t.inputIndex < 0) continue;
     const p = result.perSegment[t.inputIndex];
     p[t.buffer].push(...buffers[t.buffer].slice(t.offset, t.offset + 9));
     p.topTriangleIndices.push(index);
-  });
+  }
   for (const p of result.perSegment)
     for (const kind of ['road', 'shoulder'] as const) {
       const id = identity(p.segment),
@@ -1031,13 +1048,23 @@ export function createCausewayTriangleLookup(
           (role === 'road' ? t.role === 'shoulder' : t.role !== 'shoulder'))
       )
         continue;
-      const [a, b, c] = vertices(t),
-        det = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+      // Read the shared Float32-rounded positions directly. Rails and paint
+      // make thousands of probes, previously slicing three arrays per candidate.
+      const values = geometry.buffers[t.buffer],
+        i = t.offset,
+        ax = values[i],
+        ay = values[i + 1],
+        az = values[i + 2],
+        bx = values[i + 3] - ax,
+        bz = values[i + 5] - az,
+        cx = values[i + 6] - ax,
+        cz = values[i + 8] - az,
+        det = bx * cz - bz * cx;
       if (Math.abs(det) < 1e-12) continue;
-      const u = ((x - a[0]) * (c[2] - a[2]) - (z - a[2]) * (c[0] - a[0])) / det,
-        v = ((b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])) / det;
+      const u = ((x - ax) * cz - (z - az) * cx) / det,
+        v = (bx * (z - az) - bz * (x - ax)) / det;
       if (u < -2e-5 || v < -2e-5 || u + v > 1 + 2e-5) continue;
-      const y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]);
+      const y = ay + u * (values[i + 4] - ay) + v * (values[i + 7] - ay);
       if (!best || y > best.y) best = { y, triangle: t };
     }
     return best;
