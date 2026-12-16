@@ -135,15 +135,40 @@ export class AutoQualityController {
       this.opening.length = 0;
       return false;
     }
+    const previous = this.opening.at(-1);
+    if (
+      previous &&
+      (nowMs <= previous.nowMs || nowMs - previous.nowMs - frameMs > 250)
+    )
+      this.opening.length = 0;
     this.opening.push({ nowMs, frameMs });
     while (
       this.opening.length > OPENING_CAPACITY ||
-      this.opening[0].nowMs < nowMs - 2600
+      this.opening[0].nowMs < nowMs - 1500
     )
       this.opening.shift();
-    if (this.opening.length < 22 || nowMs - this.opening[0].nowMs < 950)
-      return false;
-    const sorted = this.opening.map((s) => s.frameMs).sort((a, b) => a - b);
+    const span = nowMs - this.opening[0].nowMs;
+    // A dense run of inexpensive local draws can promote before the city
+    // resumes. Ignore the initial upload only after a fresh half-second of
+    // stable frames. An idle gap must never count towards this fast path.
+    let sample = this.opening;
+    if (span < 500) return false;
+    if (span < 950) {
+      if (!allowHigh || this.quality !== 'balanced' || sample.length < 28)
+        return false;
+      const lastSlow = sample.findLastIndex((s) => s.frameMs > 21);
+      if (
+        sample.length - lastSlow <= 28 ||
+        nowMs - sample[lastSlow + 1].nowMs < 500
+      )
+        return false;
+      sample = sample.slice(lastSlow + 1);
+    } else if (sample.length < 22) {
+      // Sustained single-digit FPS cannot supply 22 samples inside 1.5 s.
+      // Only allow a downgrade on this path, never promote sparse frames.
+      if (sample.length < 5 || sample.some((s) => s.frameMs < 80)) return false;
+    }
+    const sorted = sample.map((s) => s.frameMs).sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
     const tail = sorted[Math.ceil(sorted.length * 0.95) - 1];
     if (median > 38 && this.scale === 1) {

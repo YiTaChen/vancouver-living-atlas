@@ -10,10 +10,22 @@ export function createSkyTrainGuidewayUniforms() {
   };
 }
 type Uniforms = Partial<ReturnType<typeof createSkyTrainGuidewayUniforms>>;
-interface GuidewayFrame {
+export interface GuidewayFrame {
   origin: readonly [number, number, number];
   yaw: number;
   railY: number;
+}
+export function setMainStreetStation(
+  uniforms: Uniforms & { skyTrainReplacement: { value: THREE.Vector4 } },
+  frame: GuidewayFrame | null,
+  seed?: number,
+  podium?: number,
+) {
+  const replacement = uniforms.skyTrainReplacement.value;
+  if (frame && Number.isFinite(seed))
+    replacement.set(seed!, frame.origin[0], frame.origin[2], 170);
+  else replacement.set(-1, 0, 0, 0);
+  setMainSkyTrainGuideway(uniforms, frame, podium);
 }
 export function setMainSkyTrainGuideway(
   uniforms: Uniforms,

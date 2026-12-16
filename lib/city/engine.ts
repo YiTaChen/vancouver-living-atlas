@@ -156,6 +156,7 @@ import { StartupOverview } from './startup-overview';
 export class CityEngine {
   private overview: StartupOverview | null = null;
   startupModels?: StartupModels;
+  startupStation?: import('./startup-station').StartupStation;
   runtimePerformance: RuntimePerformanceDiagnostics | null = null;
   soundscape: CitySoundscape | null = null;
   private soundscapeWorld: CitySoundscapeWorld | null = null;
@@ -1047,7 +1048,10 @@ export class CityEngine {
     this.skyTrainTravel.onChange = () => this.publishSkyTrainTravel();
     performance.mark('atlas.placement-created');
     this.startupQA?.mark('controller.placement.created');
-    if (!cached) void this.skyTrainTravel.load();
+    // A source mismatch can rebuild city geometry while the preview still
+    // owns the station masks. Keep both paths on the same handoff boundary.
+    const deferTransit = !!cached || !!this.overview;
+    if (!deferTransit) void this.skyTrainTravel.load();
     else {
       this.skyTrainTravel.prepareOpenings();
       if (!(await checkpoint())) return;
@@ -1182,6 +1186,8 @@ export class CityEngine {
     }
     if (this.disposed || this.contextLost) return;
     this.openingHandoff = this.overview?.travel.handoff() ?? false;
+    // Keep the submitted elevated station until its live owner publishes.
+    if (this.startupStation) this.scene.attach(this.startupStation);
     this.overview?.dispose();
     this.overview = null;
     this.onProgress(100);
@@ -1203,8 +1209,14 @@ export class CityEngine {
       this.startupQA?.begin('render.first-city-frame');
     }
     this.animate(this.fpsAt);
-    performance.mark('atlas.city-submitted');
-    if (cached && !this.disposed) void this.skyTrainTravel.load();
+    performance.mark('atlas.city-submitted', {
+      detail: {
+        architectureCells: this.architecturalDetails?.stats.visibleCells ?? 0,
+        architectureInstances:
+          this.architecturalDetails?.stats.visibleInstances ?? 0,
+      },
+    });
+    if (deferTransit && !this.disposed) void this.skyTrainTravel.load();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.end('render.first-city-frame');
       this.startupQA?.frameSubmitted(this);
@@ -2311,6 +2323,7 @@ export class CityEngine {
     this.controls.autoRotateSpeed = 0.5;
     this.trafficGroup.visible = settings.traffic;
     if (this.railway) this.railway.group.visible = settings.trains;
+    if (!this.overview) this.startupStation?.setTrains(settings.trains);
     if (this.harbour) this.harbour.group.visible = settings.harbour;
     this.landmarks.visible = settings.buildings;
     if (this.libraryGroundCover)
@@ -2866,6 +2879,7 @@ export class CityEngine {
     this.busWorldService = null;
     this.busVisit?.dispose();
     this.skyTrainTravel?.dispose();
+    this.startupStation?.dispose();
     this.skyTrainTravel = null;
     this.busVisit = null;
     this.navigation?.destroy();

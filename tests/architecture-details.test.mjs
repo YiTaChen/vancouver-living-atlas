@@ -191,3 +191,26 @@ test('streamed architecture bounds visible batches, per-cell data, cache and can
   system.update();
   system.dispose();
 });
+
+await test('opening spends its first cell on a roof in frame and preserves the normal city selection', () => {
+  const e = host();
+  e.settings.quality = 'balanced';
+  e.camera.position.set(15, 15, 0);
+  const box = (id, z) => ({
+    id,
+    parts: [],
+    bounds: new THREE.Box3(
+      new THREE.Vector3(0, 0, z),
+      new THREE.Vector3(30, 24, z + 10),
+    ),
+  });
+  const cells = [box('behind', 15), box('visible', -125)];
+  const details = new ArchitecturalDetails(e, undefined, cells);
+  details.update(true, true);
+  assert.equal(details.stats.readySelectedCells, 1);
+  assert(details.records.get('visible/roof').ready);
+  assert(!details.records.get('behind/roof').ready);
+  details.update(false, true);
+  assert.equal(details.stats.readySelectedCells, 2);
+  details.dispose();
+});

@@ -302,6 +302,7 @@ await test('a failed lossless map alone falls back to PNG and does not advance r
 await test('unsupported WebP skips the full WebP and a stalled upgrade cannot overwrite PNG recovery', async (t) => {
   const { host, loads } = browser(t, true);
   const trees = preloadTreeTextures(host);
+  trees.requestOriginal('bark');
   loads[0].onerror();
   assert.equal(loads[2].url, '/textures/trees/leaf-atlas.png');
   assert.equal(loads[2].fetchPriority, 'high');
@@ -323,6 +324,7 @@ await test('unsupported WebP skips the full WebP and a stalled upgrade cannot ov
 await test('a corrupt preview bypasses to high priority PNG and lost upgrades keep the preview through backoff and reconnect', async (t) => {
   const { host, loads, events } = browser(t);
   const trees = preloadTreeTextures(host);
+  trees.requestOriginal('bark');
   loads[0].corrupt = true;
   await decode(loads[0], loads[1]);
   assert.equal(trees.usable, false, 'bark alone must not reveal a tree');
@@ -432,4 +434,84 @@ await test('a cancelled decoder cannot hold the replacement’s upgrades hostage
   assert.equal(loads.length, 6);
   stale();
   assert.equal(loads.length, 6);
+});
+
+await test('visible tree pixels drive independent leaf and bark upgrades across camera moves and the handoff', async (t) => {
+  const { host, loads } = browser(t, true);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 4000);
+  camera.position.set(0, 11, 100);
+  Object.assign(host, {
+    settings: { quality: 'ultra', trees: true },
+    camera,
+    vegetation: new THREE.Group(),
+    renderer: {
+      domElement: { height: 1000 },
+      shadowMap: {},
+      capabilities: { getMaxAnisotropy: () => 4 },
+    },
+    data: {},
+    elevation: () => 0,
+  });
+  const trees = [
+    { x: 0, z: 0, h: 20, conifer: true, seed: 2 },
+    { x: 0, z: 120, h: 20, conifer: true, seed: 3 },
+  ];
+  const detail = new DetailedTrees(host, trees);
+  const maps = preloadTreeTextures(host);
+  await decode(...loads);
+  for (let i = 0; i < 12; i++) detail.update();
+  assert.equal(loads.length, 2, 'the closer tree is behind the camera');
+  assert.equal(maps.full, false);
+  assert.equal(detail.detailReady, true);
+  assert.equal(detail.textureLevel, 'near');
+  camera.position.z = 42;
+  detail.update();
+  assert.equal(loads.length, 3);
+  assert.match(loads[2].url, /full-leaf/);
+  assert.equal(detail.detailReady, false);
+  await decode(loads[2]);
+  detail.update();
+  assert.equal(detail.textureLevel, 'original-leaf');
+  assert.equal(detail.detailReady, true);
+  camera.position.z = 26; // below the spatial query's 18m movement threshold
+  detail.update();
+  assert.equal(loads.length, 4);
+  assert.match(loads[3].url, /full-bark/);
+  assert.equal(detail.detailReady, false);
+  await decode(loads[3]);
+  detail.update();
+  assert.equal(detail.textureLevel, 'original');
+  assert.equal(maps.full, true);
+  camera.position.z = 100;
+  detail.setRegion(new THREE.Group(), trees);
+  detail.update(true, camera);
+  detail.setRegion(null);
+  assert.equal(detail.textureLevel, 'original');
+  assert.equal(loads.length, 4);
+  detail.dispose();
+});
+
+await test('leaving a close view before its first draw withdraws the queued originals without losing the shared preview', async (t) => {
+  const { host, loads } = browser(t, true);
+  const { reservePrimaryTextures } = await import(
+    cityModule('progressive-textures')
+  );
+  const release = reservePrimaryTextures(host);
+  const trees = preloadTreeTextures(host);
+  trees.requestOriginal('leaf');
+  trees.requestOriginal('bark');
+  await decode(...loads);
+  assert.equal(loads.length, 2);
+  trees.requestOriginal('bark', false);
+  release();
+  assert.equal(loads.length, 3);
+  assert.match(loads[2].url, /full-leaf/);
+  await decode(loads[2]);
+  assert.equal(trees.usable, true);
+  assert.equal(trees.hasOriginal('bark'), false);
+  trees.requestOriginal('bark');
+  trees.requestOriginal('bark');
+  assert.equal(loads.length, 4);
+  await decode(loads[3]);
+  assert.equal(trees.full, true);
 });

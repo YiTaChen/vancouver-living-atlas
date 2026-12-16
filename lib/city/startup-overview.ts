@@ -42,6 +42,7 @@ export class StartupOverview {
   private sampledAt = performance.now();
   private renderedFrames = 0;
   private sampleDrawAt = 0;
+  private probeUntil = 0;
   private night = 0;
   private baseBuildings: number;
   private baseTrees: number;
@@ -473,6 +474,7 @@ export class StartupOverview {
     ) {
       settings.quality = autoQuality.snapshot().quality;
       this.city.resizeQuality();
+      this.probeUntil = -1;
       this.changed = true;
       performance.mark('atlas.auto-opening.' + autoQuality.snapshot().reason);
     }
@@ -492,8 +494,38 @@ export class StartupOverview {
         time,
         this.travel.camera ?? camera,
         this.priorityTarget,
+        mode,
       );
     this.regions.prepare(this.travel.camera ?? camera);
+    // The city owns a different set of building groups. Prepare its nearest
+    // windows and roofs in spare frames while the preview still draws them.
+    // Keep the same per-frame work limit as normal city rendering.
+    if (
+      this.visual &&
+      this.usableMarked &&
+      !this.queue.selecting &&
+      !this.travel.mode &&
+      !this.held.size &&
+      frameStart - this.inputAt > 280 &&
+      performance.now() - frameStart < 5
+    )
+      this.city.architecturalDetails?.update(false, true);
+    // Once per opening, sample real local frames for a short interval.
+    // A 20 Hz on-demand water redraw alone cannot expose sustained GPU load.
+    if (
+      this.probeUntil !== -1 &&
+      this.visual &&
+      this.regions.active &&
+      settings.qualityMode === 'auto' &&
+      settings.quality === 'balanced' &&
+      !this.city.compatibleGraphics &&
+      !this.travel.mode &&
+      !this.held.size
+    ) {
+      if (!this.probeUntil) this.probeUntil = frameStart + 850;
+      if (frameStart < this.probeUntil) this.changed = true;
+      else this.probeUntil = -1;
+    }
     if (this.travel.mode && this.tile && this.visual)
       this.travel.surface(this.regions.pavements(this.priorityTarget));
     if (
@@ -580,6 +612,7 @@ export class StartupOverview {
       const detail = {
         quality: this.city.settings.quality,
         texturedTrees: trees.hidden.size,
+        treeMaps: trees.textureLevel,
       };
       if (
         !this.usableMarked &&

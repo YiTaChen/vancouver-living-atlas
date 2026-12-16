@@ -11,6 +11,8 @@ type TextureSet<K extends Name> = {
   textures: Record<K, THREE.Texture>;
   readonly usable: boolean;
   readonly full: boolean;
+  hasOriginal(key: K): boolean;
+  requestOriginal(key: K, wanted?: boolean): void;
   onChange?: () => void;
   retry(): void;
 };
@@ -52,17 +54,43 @@ export function loadTextureSet<K extends Name>(
   host: TextureHost,
   loader: THREE.TextureLoader,
   urls: Record<K, string>,
+  deferOriginals = false,
 ): TextureSet<K> {
   const pack = typeof __CITY_PACK__ === 'undefined' ? undefined : __CITY_PACK__;
   const keys = Object.keys(urls) as K[];
   const waiting = new Set(keys);
   const originals = new Set(keys);
-  const upgrades: (() => void)[] = [];
+  const requested = new Set(deferOriginals ? [] : keys);
+  const upgrades = new Map<K, () => void>();
+  function start(key: K) {
+    const upgrade = upgrades.get(key);
+    if (!upgrade || waiting.size || !requested.has(key) || host.disposed)
+      return;
+    upgrades.delete(key);
+    const queue = holds.get(host);
+    if (queue) {
+      // The next view can change demand while a first draw owns the network.
+      // Recheck before issuing a multi-megabyte request, and retain its
+      // starter if this view no longer needs the original.
+      queue.pending.push(() => {
+        upgrades.set(key, upgrade);
+        start(key);
+      });
+    } else upgrade();
+  }
   const failures = new Map<() => void, number>();
   const group: TextureSet<K> = {
     textures: {} as Record<K, THREE.Texture>,
     retry() {
       for (const [resume, next] of failures) if (Date.now() >= next) resume();
+    },
+    hasOriginal: (key) => !originals.has(key),
+    requestOriginal(key, wanted = true) {
+      if (!wanted) requested.delete(key);
+      else {
+        requested.add(key);
+        start(key);
+      }
     },
     get usable() {
       return waiting.size === 0;
@@ -76,13 +104,11 @@ export function loadTextureSet<K extends Name>(
       if (host.disposed) return;
       waiting.delete(key);
       if (full) originals.delete(key);
-      if (upgrade) upgrades.push(upgrade);
+      if (upgrade) upgrades.set(key, upgrade);
       if (!group.usable) return;
       group.onChange?.();
       // Avoid competing with the first level of the same set.
-      const queue = holds.get(host);
-      if (queue) queue.pending.push(...upgrades.splice(0));
-      else for (const start of upgrades.splice(0)) start();
+      for (const name of keys) start(name);
     };
     const preview = pack?.nearTextures?.[key];
     const exact = pack?.fullTextures?.[key];
@@ -214,10 +240,15 @@ export function preloadTreeTextures(
     cached.retry();
     return cached;
   }
-  const maps = loadTextureSet(host, loader, {
-    leaf: '/textures/trees/leaf-atlas.png',
-    bark: '/textures/trees/bark-albedo.png',
-  });
+  const maps = loadTextureSet(
+    host,
+    loader,
+    {
+      leaf: '/textures/trees/leaf-atlas.png',
+      bark: '/textures/trees/bark-albedo.png',
+    },
+    true,
+  );
   treeSets.set(host, maps);
   return maps;
 }

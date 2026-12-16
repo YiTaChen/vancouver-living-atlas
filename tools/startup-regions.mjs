@@ -27,6 +27,8 @@ export function saveRegions(
   { details, forests, stationEnvelope },
   readPositions,
   railway,
+  architecture,
+  mainStreet,
 ) {
   const cells = new Map();
   const key = (x, z) => x + ',' + z;
@@ -49,7 +51,7 @@ export function saveRegions(
     vertexColor = new T.Color();
   // Keep triangles that cross a cell edge in both parcels. The GPU clips
   // them at that same world-space edge independently of arrival order.
-  function append(mesh, layer, interior, track = false) {
+  function append(mesh, layer, interior, track = false, station = false) {
     if (!mesh.isMesh) return;
     const g = mesh.geometry,
       p = g.attributes.position,
@@ -59,6 +61,7 @@ export function saveRegions(
     const emissive = mat.emissive?.getHex();
     const surface = {
       track: track || undefined,
+      station: station || undefined,
       interior: interior?.id,
       interiorFloor: interior && mesh.userData.walkSurface === true,
       emissive: emissive || undefined,
@@ -155,6 +158,35 @@ export function saveRegions(
     for (const mesh of railway.group.children)
       if (mesh.isMesh && mesh !== railway.smoke.mesh)
         append(mesh, 0, undefined, true);
+  // Only the elevated station fits its entire above-ground structure in
+  // one district. Underground stops need the live world's portal masks.
+  if (mainStreet) {
+    const { origin, yaw, group } = mainStreet;
+    const x = Math.round(origin[0] / 600) * 600;
+    const z = Math.round(origin[2] / 600) * 600;
+    const owner = cells.get(key(x, z));
+    const seed = e.data.buildingProfiles.get('osm-structure-303')?.seed;
+    const podium = e.data.buildingProfiles.get('133436')?.seed;
+    const railY = mainStreet.toWorld(
+      mainStreet.trainStop('expo', 'westbound').position,
+    )[1];
+    if (!owner || ![...origin, yaw, seed, podium, railY].every(Number.isFinite))
+      throw Error('Invalid Main Street station placement');
+    owner.station = { origin, yaw, seed, podium, railY };
+    group.updateMatrixWorld(true);
+    group.traverseVisible((m) => {
+      if (!m.isMesh) return;
+      const b = new T.Box3().setFromObject(m);
+      if (
+        b.min.x < x - 300 ||
+        b.max.x >= x + 300 ||
+        b.min.z < z - 300 ||
+        b.max.z >= z + 300
+      )
+        throw Error('Station exceeds its district');
+      append(m, 0, undefined, true, true);
+    });
+  }
   for (const m of e.scene.children)
     if (m.isLOD && m.children[0]?.name.endsWith('-beach-amenities'))
       append(m.children[0], 0);
@@ -190,6 +222,7 @@ export function saveRegions(
     trees,
     extraTrees,
     interior,
+    station,
   } of cells.values()) {
     const sections = [packLocalTrees(trees)];
     const info = layers.map((layer) =>
@@ -218,6 +251,8 @@ export function saveRegions(
         x,
         z,
         layers: info,
+        architecture: architecture?.get(key(x, z)),
+        station,
         interior,
         siwash,
         trees: extraTrees,

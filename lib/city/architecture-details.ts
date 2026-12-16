@@ -35,10 +35,14 @@ export interface ArchitectureQAAdapter {
   update(): boolean;
   dispose(): void;
 }
-type Cell = { id: string; parts: ArchitecturePart[]; bounds: THREE.Box3 };
+export type ArchitectureCell = {
+  id: string;
+  parts: ArchitecturePart[];
+  bounds: THREE.Box3;
+};
 type RecordState = {
   id: string;
-  cell: Cell;
+  cell: ArchitectureCell;
   tier: ArchitectureTier;
   group: THREE.Group;
   ready: boolean;
@@ -59,8 +63,19 @@ export const ARCHITECTURE_BUDGET = {
   streetInstancesPerCell: 1800,
   cachedCells: 38,
   maxStepsPerFrame: 96,
+  openingStepsPerFrame: 1024,
   buildMs: 1.25,
 } as const;
+
+export function architectureRange(quality: string) {
+  return quality === 'ultra'
+    ? 2500
+    : quality === 'high'
+      ? 1700
+      : quality === 'balanced'
+        ? 650
+        : 0;
+}
 
 /** Bounded, original architectural appearance layered over unchanged GIS/collision.
  * Instance data is prepared cooperatively; at most one small cell uploads/frame.
@@ -68,7 +83,7 @@ export const ARCHITECTURE_BUDGET = {
  * Blender templates and the existing atlas; all other details remain boxes. */
 export class ArchitecturalDetails {
   readonly root = new THREE.Group();
-  readonly cells: Cell[];
+  readonly cells: ArchitectureCell[];
   readonly records = new Map<string, RecordState>();
   readonly geometry = new THREE.BoxGeometry(1, 1, 1);
   readonly materials = {
@@ -96,6 +111,8 @@ export class ArchitecturalDetails {
     maxPlanMs: 0,
     maxAttachmentMs: 0,
   };
+  private frustum = new THREE.Frustum();
+  private projection = new THREE.Matrix4();
   private selected = new Set<string>();
   private pending: RecordState[] = [];
   private build: Build | null = null;
@@ -129,12 +146,19 @@ export class ArchitecturalDetails {
         >
       >,
     rooftopEquipment?: RooftopEquipment,
+    cells?: ArchitectureCell[],
   ) {
     if (rooftopEquipment) this.rooftopEquipment = rooftopEquipment;
     this.root.name =
       'Vancouver architecture — streamed roofs and lowrise fronts';
     this.e.buildings.add(this.root);
-    const groups = new Map<string, Cell>();
+    this.cells = cells ?? ArchitecturalDetails.plan(e);
+  }
+
+  /** The startup bake and the completed city must agree on roof exclusions,
+   * pitched eaves and which source buildings have custom replacements. */
+  static plan(e: Pick<CityEngine, 'data'>) {
+    const groups = new Map<string, ArchitectureCell>();
     const profiles = e.data.buildingProfiles as Map<string, Profile>;
     const foundations = e.data.buildingFoundations as Map<string, number>;
     const bodyRoofs = e.data.buildingRoofs as
@@ -199,9 +223,9 @@ export class ArchitecturalDetails {
         .map((p) => p.polygon);
       cell.parts.push(part);
     }
-    this.cells = [...groups.values()];
+    const cells = [...groups.values()];
     // Source-file reordering must not reshuffle the visible subset at a cell budget.
-    for (const cell of this.cells)
+    for (const cell of cells)
       cell.parts.sort(
         (a, b) =>
           a.key.localeCompare(b.key) ||
@@ -210,6 +234,7 @@ export class ArchitecturalDetails {
           a.polygon[0][0][0] - b.polygon[0][0][0] ||
           a.polygon[0][0][1] - b.polygon[0][0][1],
       );
+    return cells;
   }
 
   /** QA-only replacement hook; the normal build cannot enable this adapter. */
@@ -230,14 +255,7 @@ export class ArchitecturalDetails {
   }
   invalidateQAStreetCells(cells: ReadonlySet<string>) {
     if (process.env.VANCOUVER_VISUAL_QA !== '1' || this.disposed) return;
-    if (!cells.size) return;
-    const affected = (record: RecordState) =>
-      record.tier === 'street' && cells.has(record.cell.id);
-    if (this.build && affected(this.build.record)) this.cancelBuild();
-    this.pending = this.pending.filter((record) => !affected(record));
-    for (const record of this.records.values())
-      if (affected(record)) this.release(record);
-    this.last.set(Infinity, Infinity, Infinity);
+    this.invalidateCells(cells, 'street');
   }
   /** Reversible comparison control; production defaults to accepted assets. */
   setRooftopEnabled(enabled: boolean) {
@@ -246,16 +264,20 @@ export class ArchitecturalDetails {
     this.last.set(Infinity, Infinity, Infinity);
   }
   private invalidateRoofCells(cells: ReadonlySet<string>) {
+    this.invalidateCells(cells, 'roof');
+  }
+  /** Evict both tiers when the owner of a regional footprint leaves cache. */
+  invalidateCells(cells: ReadonlySet<string>, tier?: ArchitectureTier) {
     if (!cells.size) return;
     const affected = (record: RecordState) =>
-      record.tier === 'roof' && cells.has(record.cell.id);
+      (!tier || record.tier === tier) && cells.has(record.cell.id);
     if (this.build && affected(this.build.record)) this.cancelBuild();
     this.pending = this.pending.filter((record) => !affected(record));
     for (const record of this.records.values())
       if (affected(record)) this.release(record);
     this.last.set(Infinity, Infinity, Infinity);
   }
-  update(force = false) {
+  update(force = false, opening = false) {
     if (this.disposed) return;
     this.invalidateRoofCells(this.rooftopEquipment.takeInvalidated());
     if (process.env.VANCOUVER_VISUAL_QA === '1' && this.qaAdapter?.update())
@@ -291,11 +313,10 @@ export class ArchitecturalDetails {
           (a, b) =>
             a.distance - b.distance || a.cell.id.localeCompare(b.cell.id),
         );
-      const roofRange =
-        q === 'ultra' ? 2500 : q === 'high' ? 1700 : q === 'balanced' ? 650 : 0;
+      const roofRange = architectureRange(q);
       const streetRange = q === 'ultra' ? 550 : q === 'high' ? 300 : 0;
       const selected: {
-        cell: Cell;
+        cell: ArchitectureCell;
         tier: ArchitectureTier;
         distance: number;
       }[] = [];
@@ -382,7 +403,7 @@ export class ArchitecturalDetails {
       }
       this.evict();
     }
-    this.pump();
+    this.pump(opening);
     this.refreshStats();
   }
 
@@ -397,7 +418,7 @@ export class ArchitecturalDetails {
         yield box;
       }
   }
-  private pump() {
+  private pump(opening: boolean) {
     const motion = this.e.sceneryMotion,
       budget = this.e.detailWorkBudget;
     if (motion && !motion.allowNewDetails) return;
@@ -408,11 +429,32 @@ export class ArchitecturalDetails {
       budget?.remainingMs() ?? ARCHITECTURE_BUDGET.buildMs,
     );
     if (allowance <= 0) return;
+    // During opening, the former step cap could take 19 frames to finish
+    // one dense facade even when each step took only microseconds. Use the
+    // same 1.25 ms deadline and still attach at most one cell per frame.
+    if (opening && !this.build && this.pending.length > 1) {
+      const camera = this.e.camera;
+      camera.updateWorldMatrix(true, false);
+      this.frustum.setFromProjectionMatrix(
+        this.projection.multiplyMatrices(
+          camera.projectionMatrix,
+          camera.matrixWorldInverse,
+        ),
+      );
+      // Re-evaluate when starting a cell, including turns in place. Only
+      // change the order, preserving the city's exact selection and limits.
+      const first = this.pending.findIndex((record) =>
+        this.frustum.intersectsBox(record.cell.bounds),
+      );
+      if (first > 0) this.pending.unshift(...this.pending.splice(first, 1));
+    }
     const steps = motion?.fast
       ? 8
       : motion?.moving
         ? 32
-        : ARCHITECTURE_BUDGET.maxStepsPerFrame;
+        : opening
+          ? ARCHITECTURE_BUDGET.openingStepsPerFrame
+          : ARCHITECTURE_BUDGET.maxStepsPerFrame;
     const work = () => this.pumpWork(allowance, steps);
     if (budget) budget.run(work, { admission: !this.build });
     else work();

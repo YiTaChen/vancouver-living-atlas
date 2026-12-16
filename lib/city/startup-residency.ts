@@ -6,6 +6,29 @@ type Pending = {
   selected: boolean;
 };
 
+export type StartupConnection = {
+  saveData?: boolean;
+  effectiveType?: string;
+  downlink?: number;
+};
+
+// The browser may omit network hints. In that case require a quick measured
+// response before overlapping the round trips of two visible street packets.
+export function visibleStreetSlots(
+  network: StartupConnection | undefined,
+  compatibleGraphics: boolean,
+  latencyMs: number,
+) {
+  if (
+    compatibleGraphics ||
+    network?.saveData ||
+    (network?.effectiveType && network.effectiveType !== '4g') ||
+    (network?.downlink !== undefined && network.downlink < 5)
+  )
+    return 1;
+  return latencyMs > 0 && latencyMs < (network?.downlink ? 1000 : 500) ? 2 : 1;
+}
+
 // Keep geometry resident independently for each layer. Only the layer that
 // actually became drawable hides its matching fallback. Tile identity is the
 // manifest entry (never the current camera or an in-flight request number).
@@ -13,6 +36,9 @@ export class DistrictLayer<View> {
   private cache = new Map<District, View>();
   private pending = new Map<District, Pending>();
   private failures = new Map<District, { attempts: number; after: number }>();
+  private drawn: District[] = [];
+  private demand: District[] = [];
+  latencyMs = 0;
   visible: District[] = [];
   constructor(
     private capacity: number,
@@ -27,6 +53,11 @@ export class DistrictLayer<View> {
   ) {}
   get size() {
     return this.cache.size;
+  }
+  // Leave one slot for a foreground replacement even when every previous
+  // district still owns a draw. Forecasts never evict active geometry.
+  get spare() {
+    return Math.max(0, this.capacity - this.visible.length - 1);
   }
   get(d: District) {
     return this.cache.get(d);
@@ -58,8 +89,24 @@ export class DistrictLayer<View> {
   reconnect() {
     for (const failure of this.failures.values()) failure.after = 0;
   }
+  submitted() {
+    this.drawn = this.visible;
+  }
   show(wanted: District[]) {
+    if (!wanted.length) this.drawn = [];
     const next = wanted.filter((d) => this.cache.has(d));
+    // Keep the last submitted owners through the first replacement draw,
+    // even on a cache hit. Only the real render callback advances drawn.
+    if (
+      wanted.length &&
+      (wanted[0] !== this.drawn[0] ||
+        next.some((cell) => !this.drawn.includes(cell)))
+    ) {
+      for (const d of this.drawn) {
+        if (next.length >= this.capacity - 1) break;
+        if (this.visible.includes(d) && !next.includes(d)) next.push(d);
+      }
+    }
     // While panning, keep drawing the previous edge until its replacement
     // is present. Reserve spare slots so a late decode never evicts a draw.
     if (next.length < wanted.length)
@@ -88,6 +135,7 @@ export class DistrictLayer<View> {
     const current = this.pending.get(d);
     if (current) return current;
     const controller = new AbortController();
+    const start = performance.now();
     const job = {
       controller,
       selected: false,
@@ -98,6 +146,10 @@ export class DistrictLayer<View> {
             return;
           }
           this.failures.delete(d);
+          const elapsed = performance.now() - start;
+          this.latencyMs = this.latencyMs
+            ? 0.75 * this.latencyMs + 0.25 * elapsed
+            : elapsed;
           this.cache.set(d, view);
           if (this.cache.size > this.capacity) {
             for (const [key, old] of this.cache) {
@@ -149,29 +201,52 @@ export class DistrictLayer<View> {
       signal.removeEventListener('abort', stop);
     }
   }
-  // A single optional request at a time. Selection adopts a matching request.
-  fill(wanted: District[], now: number, finish: (d: District) => void) {
-    this.retain(wanted);
-    if (this.pending.size) return;
-    const d = wanted.find((cell) => {
-      const failed = this.failures.get(cell);
-      return !this.cache.has(cell) && (!failed || failed.after <= now);
-    });
-    if (!d) return;
-    const job = this.request(d, d === wanted[0]);
-    void job.done.then(
-      () => {
-        if (!job.selected && !job.controller.signal.aborted) finish(d);
-      },
-      () => {
-        /* A later frame can retry without blocking the main scene. */
-      },
-    );
+  // A second lane is only for visible work after the primary draw. Predictions
+  // stay serial. Selection can adopt either lane and cancel the other.
+  fill(
+    wanted: District[],
+    now: number,
+    finish: (d: District) => void,
+    forecast: District[] = [],
+    visibleSlots: 1 | 2 = 1,
+  ) {
+    this.demand = wanted;
+    // Reuse an in-flight prediction that entered the frustum. Any other
+    // missing visible district pre-empts speculation, including retries.
+    const queue =
+      forecast.length && this.covers(wanted)
+        ? [...wanted, ...forecast.slice(0, this.spare)]
+        : wanted;
+    this.retain(queue);
+    const slots =
+      queue === wanted && this.spare > 0 && this.drawn[0] === wanted[0]
+        ? visibleSlots
+        : 1;
+    for (const d of queue) {
+      if (this.pending.size >= slots) break;
+      if (this.cache.has(d) || this.pending.has(d)) continue;
+      const failed = this.failures.get(d);
+      if (failed && failed.after > now) continue;
+      const job = this.request(d, d === wanted[0]);
+      void job.done.then(
+        () => {
+          if (
+            !job.selected &&
+            !job.controller.signal.aborted &&
+            this.demand.includes(d)
+          )
+            finish(d);
+        },
+        () => {
+          /* A later frame can retry without blocking the main scene. */
+        },
+      );
+    }
   }
   dispose() {
     this.retain([]);
     this.cache.forEach(this.release);
     this.cache.clear();
-    this.visible = [];
+    this.visible = this.drawn = this.demand = [];
   }
 }

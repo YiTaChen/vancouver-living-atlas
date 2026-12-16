@@ -1,5 +1,8 @@
 import * as T from 'three';
-import { saveGeometry as encodeGeometry } from './startup-pack.mjs';
+import {
+  saveGeometry as encodeGeometry,
+  splitDistrict,
+} from './startup-pack.mjs';
 
 // Sample the exact city field, including contributions from lamps *outside*
 // this cell. One texel of overlap preserves linear filtering at every edge.
@@ -224,6 +227,15 @@ export function prepareDistricts(
   const details = totals.map(
     ({ x, z, batches, buildings, trees, lamps, interior }, i) => {
       forests.set(key(x, z), trees);
+      const name = 'detail-' + i;
+      const packet = saveGeometry(folder, name, Array.from(batches, batch), {
+        x,
+        z,
+        buildings,
+        lamps,
+        interior,
+        night: nightPatches(lighting, x, z),
+      });
       return {
         x,
         z,
@@ -235,14 +247,7 @@ export function prepareDistricts(
           'curb',
           'bodies',
         ].some((k) => batches.has(k)),
-        ...saveGeometry(folder, 'detail-' + i, Array.from(batches, batch), {
-          x,
-          z,
-          buildings,
-          lamps,
-          interior,
-          night: nightPatches(lighting, x, z),
-        }),
+        ...splitDistrict(folder, name, packet),
       };
     },
   );

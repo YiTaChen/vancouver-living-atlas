@@ -434,7 +434,7 @@ await test('continuous high-refresh previews can accumulate the opening evaluati
     const frameMs = 1000 / hz;
     for (let frame = 1; frame <= hz * 2; frame++) {
       policy.observeOpening(frame * frameMs, frameMs, true);
-      if (frame * frameMs < 950)
+      if (frame * frameMs < 500)
         assert.equal(policy.snapshot().quality, 'balanced');
     }
     assert.equal(policy.snapshot().quality, 'high', String(hz));
@@ -489,4 +489,37 @@ await test('a new preview camera does not inherit slow draws from the previous m
     policy.observeOpening(1210 + i * 16, undefined, false, 'drive');
   assert.equal(policy.snapshot().mode, 'drive');
   assert.equal(policy.snapshot().changes, 0);
+});
+
+await test('only stable and contiguous local draws earn the early Auto promotion', () => {
+  for (const frameMs of [16, 24]) {
+    const p = new AutoQualityController();
+    for (let i = 1; i <= 20; i++) p.observeOpening(i * frameMs, frameMs, true);
+    for (let i = 1; i <= 20; i++)
+      p.observeOpening(3000 + i * frameMs, frameMs, true);
+    assert.equal(
+      p.snapshot().quality,
+      'balanced',
+      'never stitch two short samples across idle time',
+    );
+    for (let i = 21; i <= 34; i++)
+      p.observeOpening(3000 + i * frameMs, frameMs, true);
+    assert.equal(p.snapshot().quality, frameMs === 16 ? 'high' : 'balanced');
+  }
+});
+
+await test('opening distinguishes a cold upload, sustained overload and sparse redraws', () => {
+  const fast = new AutoQualityController();
+  fast.observeOpening(100, 100, true);
+  for (let i = 1; i <= 33; i++) fast.observeOpening(100 + i * 16, 16, true);
+  assert.equal(fast.snapshot().quality, 'high');
+  const slow = new AutoQualityController();
+  const sparse = new AutoQualityController();
+  for (let i = 1; i <= 12; i++) {
+    slow.observeOpening(i * 120, 120, true);
+    sparse.observeOpening(i * 120, 16, true);
+  }
+  assert.equal(slow.snapshot().resolutionScale, 0.8);
+  assert.equal(sparse.snapshot().resolutionScale, 1);
+  assert.equal(sparse.snapshot().quality, 'balanced');
 });

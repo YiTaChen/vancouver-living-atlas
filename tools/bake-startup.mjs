@@ -7,6 +7,7 @@ import {
 } from './startup-pack.mjs';
 import { saveLaunches } from './startup-launch.mjs';
 import { saveRegions } from './startup-regions.mjs';
+import { saveArchitecture } from './startup-architecture.mjs';
 import { bakeFullTextures, bakeNearTextures } from './bake-near-textures.mjs';
 import { prepareDistricts } from './startup-districts.mjs';
 import { saveHarbour } from './startup-harbour.mjs';
@@ -280,7 +281,46 @@ try {
     scenery,
   );
   const railway = (await source('railway')).createRailway(e);
-  saveRegions(folder, e, gardens, scenery, readPositions, railway);
+  const { ArchitecturalDetails } = await source('architecture-details');
+  const architecture = saveArchitecture(
+    folder,
+    ArchitecturalDetails.plan(e),
+    scenery.details,
+  );
+  const { SkyTrainStationOwner, validateRuntimeStation } =
+    await source('skytrain-stations');
+  const { adaptSkyTrainStationFrame, validateSkyTrainRoutes } =
+    await source('skytrain-ride-path');
+  const stationId = 'main-street-science-world';
+  const mainStreet = new SkyTrainStationOwner(
+    adaptSkyTrainStationFrame(
+      validateRuntimeStation(
+        JSON.parse(
+          fs.readFileSync(
+            'public/models/skytrain-stations/' + stationId + '.json',
+          ),
+        ),
+        stationId,
+      ),
+      validateSkyTrainRoutes(
+        JSON.parse(fs.readFileSync('public/models/skytrain-routes.json')),
+      ),
+    ),
+    (x, z) => e.elevation(x, z),
+    'ultra',
+    true,
+  );
+  saveRegions(
+    folder,
+    e,
+    gardens,
+    scenery,
+    readPositions,
+    railway,
+    architecture,
+    mainStreet,
+  );
+  mainStreet.dispose();
   railway.group.removeFromParent();
   lap('local map regions');
   manifest.launches = await saveLaunches(folder, e, source);
@@ -385,8 +425,9 @@ try {
     manifest.trees,
     manifest.corrections,
     ...manifest.roads,
-    ...manifest.details,
+    ...manifest.details.flatMap((d) => [d, ...(d.split?.tail ?? [])]),
     ...manifest.harbour,
+    ...architecture.values(),
     ...manifest.details.map((district) => district.region),
     ...Object.values(manifest.launches),
   ])

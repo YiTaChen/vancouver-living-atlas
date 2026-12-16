@@ -34,6 +34,7 @@ export class StartupShortcuts {
   private failures = new Set<District>();
   private open = false;
   private requested?: District;
+  private selected?: District;
   private unlock!: () => void;
   private afterPaint = new Promise<void>((resolve) => {
     this.unlock = resolve;
@@ -111,7 +112,7 @@ export class StartupShortcuts {
       result: readPack(
         part,
         controller.signal,
-        urgent,
+        () => urgent || this.selected === part,
         prediction ? 4000 : undefined,
       )
         .then((packet) => {
@@ -139,6 +140,7 @@ export class StartupShortcuts {
     return job;
   }
   interrupt(keep?: District) {
+    this.selected = keep;
     this.requested = undefined;
     this.pausedUntil = performance.now() + 320;
     if (this.pending && this.pending.part !== keep) {
@@ -181,7 +183,7 @@ export class StartupShortcuts {
       return packet;
     }
     if (![...this.presets.values()].includes(part))
-      return readPack(part, signal, urgent);
+      return readPack(part, signal, () => urgent || this.selected === part);
     const job = this.direct.get(part) ?? this.request(part, urgent, false);
     job.readers++;
     const stop = () => {

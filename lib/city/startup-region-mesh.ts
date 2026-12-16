@@ -5,9 +5,15 @@ import { readPositions } from './startup-vertices';
 import { wetlandMap, mapWetlandUV } from './beaver-lake-wetland';
 import { StartupLandmarks, type LandmarkInterior } from './startup-landmarks';
 import { districtLighting } from './startup-street-lighting';
+import { StartupStation, type StationFrame } from './startup-station';
+import {
+  StartupArchitecture,
+  type ArchitecturePacket,
+} from './startup-architecture';
 
 type Surface = {
   track?: boolean;
+  station?: boolean;
   interior?: LandmarkInterior['id'];
   interiorFloor?: boolean;
   emissive?: number;
@@ -31,6 +37,8 @@ type Packet = {
   layers: Batch[][];
   siwash: boolean;
   interior?: LandmarkInterior;
+  architecture?: ArchitecturePacket;
+  station?: StationFrame;
 };
 
 // The same half-open cut applies to colour and directional-shadow draws.
@@ -61,10 +69,12 @@ export class RegionMeshes {
   >();
   private night = new Map<T.MeshStandardMaterial, number>();
   private tracks = new Set<T.Material>();
+  private stations = new Map<T.Group, StartupStation>();
   private depth = new T.MeshDepthMaterial();
   private rock?: SiwashRockDetail;
   private camera: T.Camera;
   private landmarks: StartupLandmarks;
+  private architecture: StartupArchitecture;
 
   constructor(
     private city: CityEngine,
@@ -73,6 +83,7 @@ export class RegionMeshes {
     clipCell(this.depth);
     this.camera = city.camera;
     this.landmarks = new StartupLandmarks(city, invalidate);
+    this.architecture = new StartupArchitecture(city, invalidate);
   }
 
   setLandmarks(entries: unknown) {
@@ -81,6 +92,8 @@ export class RegionMeshes {
 
   showLandmarks(scene: T.Scene, cells: readonly { x: number; z: number }[]) {
     this.landmarks.show(scene, cells);
+    if (!cells.length) this.architecture.root.removeFromParent();
+    else if (!this.architecture.root.parent) scene.add(this.architecture.root);
   }
 
   get landmarksReady() {
@@ -173,6 +186,9 @@ export class RegionMeshes {
     )
       throw Error('Invalid region packet');
     const hall = meta.interior && new T.Group();
+    const station =
+      meta.station &&
+      new StartupStation(this.city, meta.station, meta.x, meta.z);
     let floor = false;
     const layer = (batches: Batch[], parkOnly: boolean) => {
       if (!Array.isArray(batches)) throw Error('Invalid local mesh layer');
@@ -229,7 +245,14 @@ export class RegionMeshes {
         const mesh = new T.Mesh(g, this.material(surface, parkOnly));
         mesh.castShadow = surface.cast;
         mesh.receiveShadow = surface.receive;
-        if (surface.interior) {
+        if (surface.station) {
+          if (!station || !parkOnly || !surface.track)
+            throw Error('Invalid station layer');
+          // The group may outlive the district until the transit owner arrives.
+          mesh.material = mesh.material.clone();
+          mesh.material.visible = true;
+          station.install(mesh);
+        } else if (surface.interior) {
           if (!hall || meta.interior?.id !== surface.interior || parkOnly)
             throw Error('Invalid regional interior');
           if (surface.interiorFloor && count > 0) floor = true;
@@ -269,19 +292,36 @@ export class RegionMeshes {
       landmarks.position.set(-meta.x, 0, -meta.z);
       models.add(landmarks);
     }
+    if (meta.architecture)
+      this.architecture.install(models, meta, meta.architecture);
+    if (station) {
+      if (!station.children.length) throw Error('Missing station structure');
+      this.stations.set(terrain, station);
+      terrain.add(station);
+    }
     return { terrain, models };
   }
 
-  update(camera: T.Camera = this.city.camera, allowNeighbours = true) {
+  update(
+    camera: T.Camera = this.city.camera,
+    allowNeighbours = true,
+    streets: readonly { x: number; z: number }[] = [],
+  ) {
     this.camera = camera;
     this.rock?.update();
     this.landmarks.update(camera, allowNeighbours);
+    this.architecture.update(camera, allowNeighbours, streets);
+    for (const station of this.stations.values()) station.update(streets);
     for (const m of this.tracks) m.visible = this.city.settings.trains;
     for (const [m, intensity] of this.night)
       m.emissiveIntensity = this.city.uniforms.night.value * intensity;
   }
 
   release(terrain: T.Group, models: T.Group) {
+    const station = this.stations.get(terrain);
+    if (station?.parent === terrain) station.dispose();
+    this.stations.delete(terrain);
+    this.architecture.release(models);
     this.landmarks.releaseInterior(models);
     if (this.rock?.holder.parent?.parent === models) {
       this.rock.dispose();
@@ -293,6 +333,7 @@ export class RegionMeshes {
   }
 
   dispose() {
+    this.architecture.dispose();
     this.landmarks.dispose();
     this.rock?.dispose();
     this.rock = undefined;
