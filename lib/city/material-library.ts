@@ -24,6 +24,13 @@ export interface CityMaterialLibrary {
 }
 const libraries = new WeakMap<MaterialHost, CityMaterialLibrary>();
 
+// A stationary view can outlast a brief CDN outage. Recheck pending maps
+// only when rendering, without creating an atlas or requiring camera movement.
+export function retryCityMaterials(host: MaterialHost) {
+  const active = libraries.get(host);
+  if (active && !active.fullReady) active.retry();
+}
+
 /** Three atlas textures per engine. Individual materials never dispose them. */
 export function getCityMaterialLibrary(
   host: MaterialHost,

@@ -247,3 +247,65 @@ await test('a slow selection releases background slots but a new selection can s
   await foreground;
   assert(!queue.paused && !queue.selecting);
 });
+
+await test('a full-sized placeholder set does not signal completion, even with the destination cached', async () => {
+  const layer = new DistrictLayer(
+    8,
+    async (d) => ({ d, ready: d !== third }),
+    () => {},
+    () => {},
+    () => {},
+  );
+  const signal = new AbortController().signal;
+  for (const cell of [first, second, third]) await layer.select(cell, signal);
+  layer.show([first, second]);
+  const wanted = [second, third];
+  assert.equal(layer.visible.length, wanted.length);
+  assert(!layer.covers(wanted));
+  layer.show(wanted);
+  assert(layer.covers(wanted));
+  assert(!layer.covers(wanted, (v) => v.ready));
+  layer.get(third).ready = true;
+  assert(layer.covers(wanted, (v) => v.ready));
+  layer.show([cells[3]]);
+  assert(
+    layer.covers(wanted),
+    'old draws survive a shrinking viewport until the new tile arrives',
+  );
+  layer.dispose();
+});
+
+await test('a stationary district can recover from repeated failures, after backoff or reconnection', async () => {
+  for (const reconnect of [false, true]) {
+    let attempts = 0;
+    const layer = new DistrictLayer(
+      8,
+      async () => {
+        if (++attempts <= 4) throw Error('temporary outage');
+        return first;
+      },
+      () => {},
+      () => {},
+      () => {},
+    );
+    await assert.rejects(layer.select(first, new AbortController().signal));
+    for (let i = 0; i < 3; i++) {
+      layer.fill([first], performance.now() + 35000, () =>
+        assert.fail('unverified response published'),
+      );
+      await new Promise(setImmediate);
+    }
+    layer.fill([first], performance.now(), () =>
+      assert.fail('immediate retry'),
+    );
+    assert.equal(attempts, 4);
+    if (reconnect) layer.reconnect();
+    const drawn = [];
+    layer.fill([first], performance.now() + (reconnect ? 0 : 35000), (d) =>
+      drawn.push(d),
+    );
+    await new Promise(setImmediate);
+    assert.deepEqual(drawn, [first]);
+    layer.dispose();
+  }
+});

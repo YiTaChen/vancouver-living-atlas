@@ -874,7 +874,8 @@ test('production engine updates cutaway before render from the current transform
     (node) => node.name?.getText(ast) === 'renderScene',
   );
   const code = ts.transpileModule(
-    `export class EngineRender { ${render.getText(ast)} }`,
+    `import { retryCityMaterials } from '${cityModule('material-library')}';
+     export class EngineRender { ${render.getText(ast)} }`,
     {
       compilerOptions: {
         module: ts.ModuleKind.ESNext,

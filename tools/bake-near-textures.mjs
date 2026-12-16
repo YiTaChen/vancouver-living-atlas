@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
-// First level only. The original Vancouver Living Atlas artwork by YiTaChen
-// (see LICENSE and public/materials/city/manifest.json) remains the final level.
+// Original Vancouver Living Atlas artwork by YiTaChen (see LICENSE and
+// public/materials/city/manifest.json). Keep the source PNGs as fallbacks.
 // Preserve the leaf quadrants and the neutral matte used by both depth shaders.
 // Normal and packed ORM channels are data. Never encode them through lossy YUV.
 const sources = {
@@ -16,30 +16,62 @@ const sources = {
   orm: ['materials/city/orm.png', 512],
 };
 
-export async function bakeNearTextures(folder) {
+// Only advertise a replacement when every original sample survives decoding.
+// This includes the neutral matte used as alpha, all packed channels, and RGB
+// under transparent pixels if an atlas gains an explicit alpha channel.
+async function exactWebp(source) {
+  const image = sharp(source);
+  const meta = await image.metadata();
+  if (meta.depth !== 'uchar' || meta.hasProfile || meta.space !== 'srgb')
+    return;
+  const bytes = await image.webp({ lossless: true, effort: 4 }).toBuffer();
+  const { data, info } = await sharp(bytes)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  if (
+    info.width !== meta.width ||
+    info.height !== meta.height ||
+    info.channels !== meta.channels ||
+    !data.equals(await sharp(source).raw().toBuffer())
+  )
+    return;
+  return bytes;
+}
+
+async function bakeTextures(folder, level) {
   await mkdir(folder, { recursive: true });
   const files = {};
   for (const [key, [path, width, quality]] of Object.entries(sources)) {
     const source = fileURLToPath(new URL('../public/' + path, import.meta.url));
-    const bytes = await sharp(source)
-      .resize({ width, withoutEnlargement: true })
-      .webp(
-        quality
-          ? { quality, smartSubsample: true, alphaQuality: 100 }
-          : { lossless: true },
-      )
-      .toBuffer();
+    const bytes =
+      level === 'full'
+        ? await exactWebp(source)
+        : await sharp(source)
+            .resize({ width, withoutEnlargement: true })
+            .webp(
+              quality
+                ? { quality, smartSubsample: true, alphaQuality: 100 }
+                : { lossless: true },
+            )
+            .toBuffer();
+    if (!bytes) continue;
     const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
-    files[key] = `near-${key}-${hash}.webp`;
+    files[key] = `${level}-${key}-${hash}.webp`;
     await writeFile(join(folder, files[key]), bytes);
   }
   const keep = new Set(Object.values(files));
   for (const name of await readdir(folder)) {
     if (
-      /^near-(leaf|bark|color|normal|orm)-[a-f0-9]{16}\.webp$/.test(name) &&
+      name.startsWith(level + '-') &&
+      /^(near|full)-(leaf|bark|color|normal|orm)-[a-f0-9]{16}\.webp$/.test(
+        name,
+      ) &&
       !keep.has(name)
     )
       await unlink(join(folder, name));
   }
   return files;
 }
+
+export const bakeNearTextures = (folder) => bakeTextures(folder, 'near');
+export const bakeFullTextures = (folder) => bakeTextures(folder, 'full');

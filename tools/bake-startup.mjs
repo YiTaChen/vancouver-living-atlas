@@ -7,7 +7,7 @@ import {
 } from './startup-pack.mjs';
 import { saveLaunches } from './startup-launch.mjs';
 import { saveRegions } from './startup-regions.mjs';
-import { bakeNearTextures } from './bake-near-textures.mjs';
+import { bakeFullTextures, bakeNearTextures } from './bake-near-textures.mjs';
 import { prepareDistricts } from './startup-districts.mjs';
 import { saveHarbour } from './startup-harbour.mjs';
 import { saveOverview } from './startup-overview.mjs';
@@ -230,9 +230,8 @@ try {
       .filter((l) => l.length > 1),
   };
   const { PublicInteriors } = await source('interiors');
-  const station = new PublicInteriors(e).sites.find(
-    (s) => s.id === 'waterfront',
-  );
+  e.interiors = new PublicInteriors(e);
+  const station = e.interiors.sites.find((s) => s.id === 'waterfront');
   const { WaterWorld } = await source('water-world');
   e.waterWorld = new WaterWorld(
     e.landPolys,
@@ -261,7 +260,7 @@ try {
   );
   // Interior batches now share the shell's owner. Keep a single copy and a
   // closed exterior in the fallback skyline, including the overwater SkyWalk.
-  station.group.removeFromParent();
+  for (const site of e.interiors.sites) site.group.removeFromParent();
   streetLighting.dispose();
   manifest.details = scenery.details;
   manifest.harbour = saveHarbour(
@@ -280,7 +279,9 @@ try {
     inset,
     scenery,
   );
-  saveRegions(folder, e, gardens, scenery, readPositions);
+  const railway = (await source('railway')).createRailway(e);
+  saveRegions(folder, e, gardens, scenery, readPositions, railway);
+  railway.group.removeFromParent();
   lap('local map regions');
   manifest.launches = await saveLaunches(folder, e, source);
   manifest.land = saveGeometry(
@@ -391,6 +392,7 @@ try {
   ])
     fs.copyFileSync(folder + '/' + file, 'public/data/startup/' + file);
   manifest.nearTextures = await bakeNearTextures('public/data/startup');
+  manifest.fullTextures = await bakeFullTextures('public/data/startup');
   fs.writeFileSync('.cache/city-startup.json', JSON.stringify(manifest));
 } finally {
   await vite.close();

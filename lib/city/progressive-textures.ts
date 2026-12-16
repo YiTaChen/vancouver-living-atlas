@@ -4,6 +4,7 @@ type Name = 'color' | 'normal' | 'orm' | 'leaf' | 'bark';
 type TextureHost = { extraTextures: Set<THREE.Texture>; disposed?: boolean };
 declare const __CITY_PACK__: {
   nearTextures?: Partial<Record<Name, string>>;
+  fullTextures?: Partial<Record<Name, string>>;
 } | null;
 
 type TextureSet<K extends Name> = {
@@ -52,10 +53,7 @@ export function loadTextureSet<K extends Name>(
   loader: THREE.TextureLoader,
   urls: Record<K, string>,
 ): TextureSet<K> {
-  const previews =
-    typeof __CITY_PACK__ === 'undefined'
-      ? undefined
-      : __CITY_PACK__?.nearTextures;
+  const pack = typeof __CITY_PACK__ === 'undefined' ? undefined : __CITY_PACK__;
   const keys = Object.keys(urls) as K[];
   const waiting = new Set(keys);
   const originals = new Set(keys);
@@ -86,7 +84,8 @@ export function loadTextureSet<K extends Name>(
       if (queue) queue.pending.push(...upgrades.splice(0));
       else for (const start of upgrades.splice(0)) start();
     };
-    const preview = previews?.[key];
+    const preview = pack?.nearTextures?.[key];
+    const exact = pack?.fullTextures?.[key];
     // Offline geometry baking has no image decoder and supplies a stub loader.
     const texture =
       typeof Image === 'undefined'
@@ -99,6 +98,7 @@ export function loadTextureSet<K extends Name>(
         : streamImage(
             host,
             preview && '/data/startup/' + preview,
+            exact && '/data/startup/' + exact,
             urls[key],
             loaded,
             failures,
@@ -112,6 +112,7 @@ export function loadTextureSet<K extends Name>(
 function streamImage(
   host: TextureHost,
   preview: string | undefined,
+  exact: string | undefined,
   original: string,
   loaded: (full: boolean, upgrade?: () => void) => void,
   failures: Map<() => void, number>,
@@ -137,10 +138,11 @@ function streamImage(
     failures.delete(resume);
     globalThis.removeEventListener?.('online', resume);
     retries = 0;
-    request(false);
+    request(exact && !attempts ? 'full' : 'png');
   }
-  function request(first: boolean) {
+  function request(level: 'near' | 'full' | 'png') {
     if (host.disposed || stopped) return;
+    const first = level === 'near';
     const image = (active = new Image());
     image.decoding = 'async';
     image.fetchPriority = texture.image ? 'low' : 'high';
@@ -152,11 +154,11 @@ function streamImage(
       if (host.disposed || stopped) return;
       if (!success) {
         image.removeAttribute('src');
-        // Missing/unsupported preview: bypass it immediately. An unsuccessful
-        // upgrade never clears a working preview or advances full readiness.
-        if (first) request(false);
+        // A missing or unsupported WebP goes straight to the source PNG.
+        // Keep any usable preview until a full-size replacement decodes.
+        if (level !== 'png') request('png');
         else if (retries < 2)
-          timer = setTimeout(() => request(false), [200, 800][retries++]);
+          timer = setTimeout(() => request('png'), [200, 800][retries++]);
         else {
           // No permanent negative entry. A later visit can recover even if
           // only the CDN had a problem and the browser never went offline.
@@ -183,14 +185,19 @@ function streamImage(
       );
     };
     timer = setTimeout(() => finish(false), first ? 4000 : 45000);
-    const suffix = attempts
-      ? (original.includes('?') ? '&' : '?') + 'retry=' + attempts
-      : '';
-    if (!first) attempts++;
-    image.src = first ? preview! : original + suffix;
+    if (first) image.src = preview!;
+    else if (level === 'full') image.src = exact!;
+    else {
+      const suffix = attempts
+        ? (original.includes('?') ? '&' : '?') + 'retry=' + attempts
+        : '';
+      attempts++;
+      image.src = original + suffix;
+    }
   }
   texture.addEventListener('dispose', cancel);
-  request(!!preview);
+  if (preview) request('near');
+  else resume();
   return texture;
 }
 

@@ -53,6 +53,7 @@ export class DetailedTrees {
   private urgentBroken = false;
   private disposed = false;
   private wantedPools = 0;
+  private wantsMature = false;
   get detailUsable() {
     return (
       !this.wantedPools ||
@@ -66,7 +67,7 @@ export class DetailedTrees {
       !this.wantedPools ||
       (this.detailUsable &&
         !!this.treeMaps?.full &&
-        this.matureTrees.status !== 'loading')
+        (!this.wantsMature || this.matureTrees.status === 'ready'))
     );
   }
   private leafCandidate: TreeLeafCandidate | null = null;
@@ -456,7 +457,8 @@ export class DetailedTrees {
         : 6
       : 0;
     const allowNew = (motion?.allowNewDetails ?? true) && !retainFlight;
-    if (changed && this.wantedPools && allowNew) this.treeMaps?.retry();
+    if (this.wantedPools && allowNew && this.treeMaps && !this.treeMaps.full)
+      this.treeMaps.retry();
     if (this.selection.length && !this.ready && allowNew) {
       if (budget) budget.run(() => this.initialize(), { admission: true });
       else this.initialize();
@@ -465,13 +467,16 @@ export class DetailedTrees {
     // Ultra pays for this package, once an eligible close source tree exists.
     const useMatureTrees =
       detailQuality === 'ultra' && this.geometryCandidate === 'blender';
+    if (changed)
+      this.wantsMature =
+        useMatureTrees &&
+        this.selection.some(
+          ({ t, d }) => !t.conifer && d < (motion ? 40 * 40 : 45 * 45),
+        );
     if (
-      useMatureTrees &&
+      this.wantsMature &&
       allowNew &&
-      this.matureTrees.status === 'idle' &&
-      this.selection.some(
-        ({ t, d }) => !t.conifer && d < (motion ? 40 * 40 : 45 * 45),
-      )
+      (this.matureTrees.status === 'idle' || this.matureTrees.canRetry)
     ) {
       const load = () => {
         void this.matureTrees.load().then(() => {

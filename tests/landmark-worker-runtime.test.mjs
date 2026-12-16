@@ -300,3 +300,67 @@ test('factory or prewarm failure retains medium and does not retry on repeated s
     state.dispose();
   }
 });
+
+await test('a transient module load failure reuses pending tickets, respects priority and ignores the dead worker', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ports = [];
+  const client = new LandmarkWorkerClient(
+    () => {
+      const port = new Port();
+      ports.push(port);
+      return port;
+    },
+    (packet) => packet,
+    500,
+    [30, 80],
+  );
+  const first = client.request('science', plan, 10);
+  const lateReply = ports[0].onmessage;
+  const lateError = ports[0].onerror;
+  ports[0].onerror({});
+  const obsolete = client.request('science', plan, 0);
+  const urgent = client.request('science', plan, 1);
+  obsolete.cancel();
+  await assert.rejects(obsolete.promise, { name: 'AbortError' });
+  t.mock.timers.tick(29);
+  assert.equal(ports.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(ports[0].terminated, 1);
+  assert.equal(ports[1].sent[0].job, 3);
+  ports[1].reply();
+  assert.deepEqual(await urgent.promise, { id: 3 });
+  lateError({});
+  lateReply({ data: { ...ports[0].sent[0], ok: true, packet: { id: 900 } } });
+  ports[1].reply(1);
+  assert.deepEqual(await first.promise, { id: 1 });
+  client.dispose();
+  t.mock.timers.tick(500);
+  assert.equal(ports.length, 2);
+});
+
+await test('a persistent worker failure is bounded and disposal cancels a scheduled restart', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const dispose of [true, false]) {
+    const ports = [];
+    const client = new LandmarkWorkerClient(
+      () => {
+        const port = new Port();
+        ports.push(port);
+        return port;
+      },
+      (packet) => packet,
+      50,
+      [30],
+    );
+    const ticket = client.request('science', plan, 0);
+    ports[0].onerror({});
+    if (dispose) client.dispose();
+    t.mock.timers.tick(30);
+    if (!dispose) ports[1].onerror({ message: 'down' });
+    await assert.rejects(ticket.promise, dispose ? /cancelled/ : /down/);
+    t.mock.timers.tick(500);
+    assert.equal(ports.length, dispose ? 1 : 2);
+    assert(ports.every((port) => port.terminated === 1));
+    client.dispose();
+  }
+});

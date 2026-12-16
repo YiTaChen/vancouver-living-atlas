@@ -12,13 +12,29 @@ const { findLandmark, cityLandmark } = await import(
 const { createWorkerLandmark } = await import(
   cityModule('landmark-worker-factories')
 );
-const plans = JSON.parse(
-  readFileSync(
-    new URL('fixtures/landmark-worker-stage7-plans.json', import.meta.url),
-    'utf8',
+const { project } = await import(cityModule('geo'));
+const { VIEWS } = await import(cityModule('types'));
+const { CIVIC_LANDMARK_SITES } = await import(
+  cityModule('civic-landmark-sites')
+);
+const plans = [7, 8].flatMap((stage) =>
+  JSON.parse(
+    readFileSync(
+      new URL(
+        `fixtures/landmark-worker-stage${stage}-plans.json`,
+        import.meta.url,
+      ),
+      'utf8',
+    ),
   ),
 );
-function fixture(t, kind, min, max, cells) {
+plans.push({
+  schema: 1,
+  sourceRevision: 'vancouver-civic-sites-v2',
+  kind: 'central-library',
+  placement: CIVIC_LANDMARK_SITES['central-library'].placement,
+});
+function fixture(t, kind, min, max, cells, neighbours = []) {
   const plan = plans.find((p) => p.kind === kind);
   const camera = new T.PerspectiveCamera(65, 1.4, 0.1, 4000);
   const target = new T.Vector3()
@@ -57,15 +73,15 @@ function fixture(t, kind, min, max, cells) {
     },
   };
   const startup = new StartupLandmarks(city, () => {});
-  startup.configure([{ plan, min, max }]);
+  startup.configure([{ plan, min, max }, ...neighbours]);
   const scene = new T.Scene();
   startup.show(scene, cells);
   t.after(() => {
     startup.dispose();
     disposeGroup(city.landmarks);
   });
-  const frame = async () => {
-    startup.update(camera);
+  const frame = async (allowNeighbours = true) => {
+    startup.update(camera, allowNeighbours);
     startup.submitted();
     await new Promise((resolve) => setImmediate(resolve));
   };
@@ -178,8 +194,247 @@ await test('a worker error retains the whole silhouette and the city can still s
   await frame();
   assert.equal(startup.mask[0], 0);
   assert.equal(startup.ready, false);
+  assert.equal(startup.allReady, false);
   cityLandmark(city, plan, () => createWorkerLandmark(false, plan));
   await frame();
   assert.equal(startup.mask[0], 1);
   assert.equal(startup.ready, true);
+  assert.equal(startup.allReady, true);
+});
+
+await test('the harbour preset finishes its primary landmark before visible Canada Place even with only one cell', async (t) => {
+  const { camera, city, scene, startup, frame, requests } = fixture(
+    t,
+    'convention',
+    [742, -1, -478],
+    [1013, 34, -232],
+    [{ x: 600, z: -600 }],
+    [
+      {
+        plan: plans.find((p) => p.kind === 'canada'),
+        min: [984, -2, -467],
+        max: [1486, 85, -128],
+      },
+    ],
+  );
+  const view = VIEWS.find((v) => v.id === 'harbour');
+  const [x, z] = project(view.coord);
+  const target = new T.Vector3(x, 0, z);
+  camera.fov = 42;
+  camera.aspect = 1.6;
+  camera.updateProjectionMatrix();
+  camera.position
+    .setFromSphericalCoords(
+      view.distance,
+      Math.PI / 2 - view.elevation,
+      view.azimuth,
+    )
+    .add(target);
+  camera.lookAt(target);
+  city.settings.quality = 'balanced';
+  await frame();
+  assert.deepEqual(
+    requests.map((r) => r.id),
+    ['convention'],
+  );
+  assert(!startup.ready && !startup.allReady);
+  await frame(false);
+  assert(startup.ready && !startup.allReady);
+  assert.equal(
+    requests.length,
+    1,
+    'neighbour must wait for the primary terrain and street draw',
+  );
+  await frame();
+  assert.equal(requests.at(-1).id, 'canada');
+  assert(startup.ready && !startup.allReady);
+  await frame();
+  assert(startup.ready && startup.allReady);
+  assert.deepEqual([...startup.mask].slice(0, 2), [1, 1]);
+  const canada = findLandmark(city, 'canada');
+  assert(canada.bounds.distanceToPoint(camera.position) > 600);
+  assert.equal(scene.children[0].children.length, 2);
+
+  city.settings.quality = 'ultra';
+  await frame();
+  assert.deepEqual(
+    requests.map((r) => r.id),
+    ['convention', 'canada', 'convention'],
+  );
+  assert(!startup.ready && !startup.allReady);
+  await frame();
+  assert(startup.ready && !startup.allReady);
+  assert.deepEqual(
+    requests.map((r) => r.detail),
+    [false, false, true, true],
+  );
+  await frame();
+  assert(canada.ultra.visible && startup.allReady);
+  startup.show(scene, [{ x: 0, z: -600 }]);
+  await frame(false);
+  assert(canada.ultra.visible && startup.allReady);
+  assert.deepEqual([...startup.mask].slice(0, 2), [1, 1]);
+  startup.show(scene, []);
+  assert(startup.allReady && startup.ready && !startup.mask.some(Boolean));
+});
+
+for (const plan of plans) {
+  await test(
+    plan.kind +
+      ' retains the city-owned exterior across cells, quality changes and handoff',
+    async (t) => {
+      const medium = createWorkerLandmark(false, plan);
+      const { lon, lat, yaw, baseY } = plan.placement;
+      const [x, z] = project([lon, lat]);
+      const holder = new T.Group();
+      holder.position.set(x, baseY, z);
+      holder.rotation.y = yaw;
+      holder.add(medium);
+      const bounds = new T.Box3().setFromObject(holder);
+      const centre = bounds.getCenter(new T.Vector3());
+      holder.remove(medium);
+      const { city, camera, scene, startup, frame, requests } = fixture(
+        t,
+        plan.kind,
+        bounds.min.toArray(),
+        bounds.max.toArray(),
+        [{ x: 0, z: -1200 }],
+      );
+      const owner = cityLandmark(city, plan, () => medium);
+      city.landmarkDetails.push(owner);
+      const check = (source) => {
+        assert.equal(startup.mask[0], 1);
+        const rendered = [];
+        scene.traverseVisible((o) => {
+          if (o.isMesh) rendered.push(o);
+        });
+        const expected = [];
+        source.traverseVisible((o) => {
+          if (o.isMesh) expected.push(o);
+        });
+        assert(rendered.length > 0);
+        assert.equal(rendered.length, expected.length);
+        rendered.forEach((o, i) => {
+          assert.equal(o.geometry, expected[i].geometry);
+          assert.equal(o.material, expected[i].material);
+        });
+      };
+      const move = (distance) => {
+        camera.position.set(centre.x, centre.y, bounds.max.z + distance);
+        camera.lookAt(centre);
+      };
+      move(900);
+      for (const quality of ['balanced', 'high']) {
+        city.settings.quality = quality;
+        await frame(false);
+        check(medium);
+        assert(startup.ready && startup.allReady);
+      }
+      city.settings.quality = 'ultra';
+      await frame(false);
+      check(medium);
+      assert.equal(requests.length, 0);
+      assert.equal(
+        startup.allReady,
+        plan.kind === 'central-library',
+        'library has its own 440m limit',
+      );
+      move(220);
+      await frame();
+      assert(startup.ready && !startup.allReady);
+      await frame();
+      check(owner.ultra);
+      assert(startup.allReady);
+      move(2400);
+      await frame(false);
+      check(medium);
+      move(220);
+      startup.show(scene, [{ x: -600, z: -1200 }]);
+      await frame(false);
+      check(owner.ultra);
+      assert.equal(requests.length, 1);
+      startup.dispose();
+      owner.update();
+      assert.equal(scene.children.length, 0);
+      assert(owner.ultra.visible && !owner.medium.visible && owner.detailReady);
+      assert.equal(requests.length, 1);
+    },
+  );
+}
+
+await test('live landmark occlusion cannot change the shader of a district already on screen', async (t) => {
+  const { StartupStreetLighting } = await import(
+    cityModule('startup-street-lighting')
+  );
+  const { NightStreetLighting } = await import(
+    cityModule('night-street-lighting')
+  );
+  const { TravelOcclusion } = await import(cityModule('travel-occlusion'));
+  const { city, startup, scene, frame } = fixture(
+    t,
+    'canada',
+    [984, -2, -467],
+    [1486, 85, -128],
+    [{ x: 1200, z: 0 }],
+  );
+  city.clock = { hour: 22 };
+  const lighting = new StartupStreetLighting(city);
+  t.after(() => lighting.dispose());
+  await frame();
+  await frame();
+  await frame();
+  const owner = findLandmark(city, 'canada');
+  const originals = new Map();
+  owner.ultra.traverseVisible((o) => {
+    if (o.isMesh) originals.set(o.geometry, o.material);
+  });
+  const previews = new Map();
+  let membrane = false;
+  scene.traverseVisible((o) => {
+    if (!o.isMesh || !o.material.isMeshStandardMaterial) return;
+    const original = originals.get(o.geometry);
+    assert(original);
+    assert.notEqual(original, o.material);
+    assert.equal(o.material.map, original.map);
+    assert(o.material.clippingPlanes[0] instanceof T.Plane);
+    const key = original.customProgramCacheKey();
+    assert.equal(o.material.customProgramCacheKey(), key);
+    if (o.material.userData.canadaMembrane) {
+      membrane = true;
+      assert.match(key, /canada-ptfe-membrane/);
+    }
+    if (previews.has(original))
+      assert.equal(previews.get(original).copy, o.material);
+    previews.set(original, { copy: o.material, key });
+  });
+  assert(membrane && previews.size > 1);
+  const blank = {
+    lamps: [],
+    allowed: () => false,
+    bounds: { minX: 0, minZ: 0, maxX: 30, maxZ: 30 },
+    size: 16,
+  };
+  const live = new NightStreetLighting({ ...blank, park: blank });
+  t.after(() => live.dispose());
+  lighting.handoff(live);
+  city.traffic = { streetLighting: live };
+  const cutaway = new TravelOcclusion([city.landmarks]);
+  t.after(() => cutaway.dispose());
+  let changed = 0,
+    released = 0;
+  for (const [source, { copy, key }] of previews) {
+    if (source.customProgramCacheKey() !== key) changed++;
+    source.emissiveIntensity = 0.33;
+    copy.addEventListener('dispose', () => released++);
+  }
+  await frame();
+  assert(changed > 0);
+  for (const { copy, key } of previews.values()) {
+    assert.equal(copy.customProgramCacheKey(), key);
+    assert.equal(copy.emissiveIntensity, 0.33);
+  }
+  const count = live.stats().wrappedMaterials;
+  startup.dispose();
+  assert.equal(released, previews.size);
+  assert.equal(live.stats().wrappedMaterials, count - previews.size);
 });

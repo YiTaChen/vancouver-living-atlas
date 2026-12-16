@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import { addStreetMeshes } from './street-meshes';
 import type { CityEngine } from './engine';
 import { cityRoadGraph } from './street-layout';
@@ -38,15 +37,19 @@ export function prepareRoadGraph(e: CityEngine) {
   e.stats.roads = graph.edges.length;
   return { graph, relief };
 }
-export function roadMaterialsForCity(e: CityEngine) {
+export type RoadMaterialKind = 'asphalt-fine' | 'sidewalk-concrete';
+export function roadMaterialsForCity(
+  e: CityEngine,
+  materials = e.roadMaterials,
+) {
   const library = getCityMaterialLibrary(e);
-  const material = (kind: 'asphalt-fine' | 'sidewalk-concrete') => {
-    if (!e.roadMaterials.has(kind))
-      e.roadMaterials.set(
+  const material = (kind: RoadMaterialKind) => {
+    if (!materials.has(kind))
+      materials.set(
         kind,
         cityGroundMaterial(library, kind === 'asphalt-fine' ? 7 : 2),
       );
-    return e.roadMaterials.get(kind)!;
+    return materials.get(kind)!;
   };
   return { material, library };
 }

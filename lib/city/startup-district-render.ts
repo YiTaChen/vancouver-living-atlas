@@ -4,7 +4,7 @@ import type { District, readPack } from './startup-cache';
 import { unpackGeometry, type Surface } from './startup-surfaces';
 import { buildingBodyMaterial } from './building-bodies';
 import { getCityMaterialLibrary } from './material-library';
-import { roadMaterialsForCity } from './road-surfaces';
+import { roadMaterialsForCity, type RoadMaterialKind } from './road-surfaces';
 import { heritagePavingMaterial } from './heritage-paving-material';
 import { StartupStreetLighting } from './startup-street-lighting';
 import {
@@ -27,9 +27,10 @@ export type DistrictView = {
   readonly texturesReady: boolean;
 };
 
-// The street atlas and its two base materials belong to the city. Only
-// construct local materials when the corresponding surface first arrives.
+// TravelOcclusion changes the city's road shader keys during construction.
+// Keep the active preview's materials stable while sharing the atlas textures.
 export class DistrictRenderer {
+  private roads = new Map<string, T.MeshStandardMaterial>();
   private local = new Map<string, T.Material>();
   private picking = new T.MeshBasicMaterial({ side: T.DoubleSide });
   private fixtures?: ReturnType<typeof streetLampResources>;
@@ -43,6 +44,13 @@ export class DistrictRenderer {
   private plane = new T.Plane(new T.Vector3(0, -1, 0), 1e7);
   constructor(private city: CityEngine) {
     this.lighting = new StartupStreetLighting(city);
+  }
+
+  roadMaterial(kind: RoadMaterialKind) {
+    const material = roadMaterialsForCity(this.city, this.roads).material(kind);
+    // Bridge decks can draw before the first district street packet arrives.
+    this.lighting.lighting.wrapMaterial(material);
+    return material;
   }
 
   update(camera: T.Camera = this.city.camera) {
@@ -80,17 +88,16 @@ export class DistrictRenderer {
       case 'asphalt':
       case 'sidewalk':
       case 'curb':
-        return roadMaterialsForCity(this.city).material(
+        return this.roadMaterial(
           name === 'asphalt' ? 'asphalt-fine' : 'sidewalk-concrete',
         );
       case 'brick-asphalt':
       case 'brick-sidewalk': {
-        const { material, library } = roadMaterialsForCity(this.city);
         const sidewalk = name === 'brick-sidewalk';
         result = heritagePavingMaterial(
-          material(sidewalk ? 'sidewalk-concrete' : 'asphalt-fine'),
+          this.roadMaterial(sidewalk ? 'sidewalk-concrete' : 'asphalt-fine'),
           sidewalk,
-          library,
+          getCityMaterialLibrary(this.city),
         );
         break;
       }
@@ -295,6 +302,8 @@ export class DistrictRenderer {
     this.lighting.dispose();
     if (this.fixtures)
       for (const resource of Object.values(this.fixtures)) resource.dispose();
+    for (const material of this.roads.values()) material.dispose();
+    this.roads.clear();
     for (const material of this.local.values()) material.dispose();
     this.local.clear();
     this.picking.dispose();

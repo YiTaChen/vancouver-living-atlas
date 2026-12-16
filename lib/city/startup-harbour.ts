@@ -24,6 +24,7 @@ interface Area {
 // Only one low-priority request at a time. A complete harbour is six small
 // groups, so re-entering a bay can reuse its geometry until city handoff.
 export class StartupHarbour {
+  ready = true;
   private areas: Area[];
   private frustum = new T.Frustum();
   private projection = new T.Matrix4();
@@ -49,6 +50,7 @@ export class StartupHarbour {
   }
 
   update(camera: T.PerspectiveCamera, local: boolean, canLoad = true) {
+    this.ready = true;
     if (!this.areas.length) return;
     if (local) {
       camera.updateMatrixWorld();
@@ -86,6 +88,7 @@ export class StartupHarbour {
               camera.fov,
               eye.distanceTo(this.city.controls.target),
             )));
+      if (show && !model) this.ready = false;
       if (model) model.visible = show;
       if (!show) {
         if (area === this.pending?.area) this.pending.controller.abort();

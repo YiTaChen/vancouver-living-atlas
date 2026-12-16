@@ -171,11 +171,22 @@ await test('baked lamp bases and caps share geometry, markings stay out of walki
   assert.equal(previous.stats().nightAmount, 0);
   const version = marking.material.customProgramCacheKey();
   assert.match(version, /atlas-night-street-v1/);
+  const cached = previous.receiverFields.map((field) => field.uniforms);
   adoptDistrictLights(city, full);
   assert.equal(districtLighting(city), full);
   assert.equal(previous.stats().disposed, true);
   assert.equal(marking.material.customProgramCacheKey(), version);
   assert.equal(full.wrapMaterial(marking.material), false);
+  full.update(22, 0.87);
+  for (const [i, uniforms] of cached.entries()) {
+    assert.equal(uniforms.uAtlasNightAmount.value, 0.87);
+    assert.equal(
+      uniforms.uAtlasNightField.value,
+      full.receiverFields[i].texture,
+    );
+  }
+  full.update(12, 0);
+  assert.equal(cached[0].uAtlasNightAmount.value, 0);
   let disposed = 0;
   base.geometry.addEventListener('dispose', () => disposed++);
   renderer.release(west);

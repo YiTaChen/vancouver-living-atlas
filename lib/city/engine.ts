@@ -61,6 +61,7 @@ import { harmonizeGround } from './harmonize-ground';
 import { TravelReturn } from './travel-return';
 import { TravelOcclusion } from './travel-occlusion';
 import { prepareScenePrograms } from './prepare-scene-programs';
+import { retryCityMaterials } from './material-library';
 import type { TravelMode } from './placement-geometry';
 import type { TravelView } from './travel-camera';
 import * as THREE from 'three';
@@ -1515,6 +1516,7 @@ export class CityEngine {
     });
     // High altitude uses a compact floating-origin scene and skips city LOD work.
     if (this.rocket?.renderSpace()) return;
+    retryCityMaterials(this);
     this.detailedTrees?.update();
     this.facadeDetails?.update();
     this.architecturalDetails?.update();

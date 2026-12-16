@@ -6,7 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import sharp from 'sharp';
-import { bakeNearTextures } from '../tools/bake-near-textures.mjs';
+import {
+  bakeFullTextures,
+  bakeNearTextures,
+} from '../tools/bake-near-textures.mjs';
 import { cityModule } from './helpers/city-modules.mjs';
 
 const { getCityMaterialLibrary } = await import(cityModule('material-library'));
@@ -70,7 +73,52 @@ await test('first-level maps fit the transfer budget and preserve the leaf cutou
   );
 });
 
-function browser(t) {
+await test('full WebPs preserve every source channel, dimension and leaf matte sample', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'atlas-full-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const near = 'near-leaf-0000000000000000.webp';
+  await writeFile(join(dir, near), '');
+  await writeFile(join(dir, 'full-leaf-0000000000000000.webp'), '');
+  const files = await bakeFullTextures(dir);
+  const sources = {
+    color: 'materials/city/color.png',
+    normal: 'materials/city/normal.png',
+    orm: 'materials/city/orm.png',
+    leaf: 'textures/trees/leaf-atlas.png',
+    bark: 'textures/trees/bark-albedo.png',
+  };
+  assert.deepEqual(Object.keys(files).sort(), Object.keys(sources).sort());
+  assert.deepEqual(
+    new Set(await readdir(dir)),
+    new Set([near, ...Object.values(files)]),
+  );
+  let pngBytes = 0;
+  let webpBytes = 0;
+  for (const [key, file] of Object.entries(files)) {
+    const png = await readFile(join('public', sources[key]));
+    const webp = await readFile(join(dir, file));
+    pngBytes += png.length;
+    webpBytes += webp.length;
+    const hash = createHash('sha256').update(webp).digest('hex').slice(0, 16);
+    assert.equal(file, `full-${key}-${hash}.webp`);
+    assert.equal(webp.toString('ascii', 12, 16), 'VP8L');
+    const original = await sharp(png).metadata();
+    const full = await sharp(webp).metadata();
+    for (const field of ['width', 'height', 'channels', 'depth', 'hasAlpha'])
+      assert.equal(full[field], original[field], `${key} ${field}`);
+    const before = await sharp(png).raw().toBuffer();
+    const after = await sharp(webp).raw().toBuffer();
+    // Includes each normal axis, ORM component and every RGB value used
+    // to derive the leaf's alpha in both the colour and shadow passes.
+    assert(after.equals(before), `${key} must be byte-exact after decoding`);
+  }
+  assert(
+    webpBytes < pngBytes * 0.75,
+    'save at least a quarter of the full payload',
+  );
+});
+
+function browser(t, withFull = false) {
   const loads = [];
   class Image {
     set src(url) {
@@ -93,6 +141,9 @@ function browser(t) {
       nearTextures: Object.fromEntries(
         names.map((key) => [key, key + '.webp']),
       ),
+      fullTextures: withFull
+        ? Object.fromEntries(names.map((key) => [key, 'full-' + key + '.webp']))
+        : undefined,
     },
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
@@ -168,7 +219,7 @@ await test('all PBR channels become usable before the original PNGs and upgrade 
 });
 
 await test('Ultra near trees use both first-level textures and retain their pools through original upgrades', async (t) => {
-  const { host, loads } = browser(t);
+  const { host, loads } = browser(t, true);
   Object.assign(host, {
     settings: { quality: 'ultra', trees: true },
     camera: new THREE.PerspectiveCamera(),
@@ -199,6 +250,10 @@ await test('Ultra near trees use both first-level textures and retain their pool
   assert.equal(pool.trunk.material.map, bark);
   assert.equal(bark.wrapT, THREE.RepeatWrapping);
   assert.equal(leaf.colorSpace, THREE.SRGBColorSpace);
+  assert.deepEqual(
+    loads.slice(2).map((image) => image.url),
+    ['/data/startup/full-leaf.webp', '/data/startup/full-bark.webp'],
+  );
   await decode(loads[3]);
   detail.update();
   assert.equal(detail.detailReady, false);
@@ -210,6 +265,59 @@ await test('Ultra near trees use both first-level textures and retain their pool
   assert.equal(bark.image, loads[3]);
   assert.equal(loads.length, 4);
   detail.dispose();
+});
+
+await test('a failed lossless map alone falls back to PNG and does not advance readiness early', async (t) => {
+  const { host, loads } = browser(t, true);
+  const maps = getCityMaterialLibrary(host);
+  await decode(...loads);
+  const [color, normal, orm] = loads.slice(3);
+  assert.deepEqual(
+    loads.slice(3).map((image) => image.url),
+    ['color', 'normal', 'orm'].map(
+      (key) => '/data/startup/full-' + key + '.webp',
+    ),
+  );
+  assert(loads.slice(3).every((image) => image.fetchPriority === 'low'));
+  normal.corrupt = true;
+  await decode(color, normal, orm);
+  assert.equal(maps.ready.value, 1);
+  assert.equal(maps.fullReady, false);
+  assert.equal(maps.color.image, color);
+  assert.equal(maps.orm.image, orm);
+  assert.equal(maps.normal.image, loads[1]);
+  assert.equal(loads.length, 7);
+  assert.match(loads[6].url, /normal\.png\?v=[0-9a-f]{12}$/);
+  assert.equal(loads[6].fetchPriority, 'low');
+  loads[6].onerror();
+  t.mock.timers.tick(200);
+  assert.equal(loads[7].url, loads[6].url + '&retry=1');
+  await decode(loads[7]);
+  assert.equal(maps.fullReady, true);
+  assert.equal(maps.normal.image, loads[7]);
+  assert.equal(maps.normal.colorSpace, THREE.NoColorSpace);
+  assert.equal(host.extraTextures.size, 3);
+});
+
+await test('unsupported WebP skips the full WebP and a stalled upgrade cannot overwrite PNG recovery', async (t) => {
+  const { host, loads } = browser(t, true);
+  const trees = preloadTreeTextures(host);
+  loads[0].onerror();
+  assert.equal(loads[2].url, '/textures/trees/leaf-atlas.png');
+  assert.equal(loads[2].fetchPriority, 'high');
+  await decode(loads[1], loads[2]);
+  assert.equal(loads[3].url, '/data/startup/full-bark.webp');
+  const late = loads[3].onload;
+  t.mock.timers.tick(45000);
+  assert.equal(loads[3].aborted, true);
+  assert.equal(loads[4].url, '/textures/trees/bark-albedo.png');
+  assert.equal(trees.full, false);
+  await decode(loads[4]);
+  late();
+  await Promise.resolve();
+  assert.equal(trees.full, true);
+  assert.equal(trees.textures.bark.image, loads[4]);
+  assert.equal(loads.length, 5);
 });
 
 await test('a corrupt preview bypasses to high priority PNG and lost upgrades keep the preview through backoff and reconnect', async (t) => {

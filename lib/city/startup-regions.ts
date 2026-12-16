@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
+import type { RoadMaterialKind } from './road-surfaces';
 import { RegionMeshes } from './startup-region-mesh';
 import { StartupForest, type ForestCell } from './startup-forest';
 import { cityPack, readPack, type District } from './startup-cache';
@@ -8,7 +9,7 @@ import { DistrictFocus } from './startup-focus';
 import { DistrictLayer } from './startup-residency';
 import { DistrictMask, districtShader } from './startup-mask';
 import { DistrictRenderer, type DistrictView } from './startup-district-render';
-import { getCityMaterialLibrary } from './material-library';
+import { getCityMaterialLibrary, retryCityMaterials } from './material-library';
 import {
   preloadTreeTextures,
   reservePrimaryTextures,
@@ -42,6 +43,26 @@ export class StartupRegions {
   private land: DistrictLayer<Region>;
   private streets: DistrictLayer<DistrictView>;
   private wanted: District[] = [];
+  private planned = false;
+  // Presets can share a tile and still have different frusta.
+  replan() {
+    this.next = 0;
+    this.planned = false;
+    this.focus.reset();
+  }
+  get completeView() {
+    if (
+      !this.planned ||
+      !this.wanted.length ||
+      !this.harbour.ready ||
+      !this.meshes.allLandmarksReady ||
+      !this.land.covers(this.wanted) ||
+      !this.streets.covers(this.wanted, (v) => v.texturesReady)
+    )
+      return 0;
+    this.report();
+    return this.wanted.length;
+  }
   private get visible() {
     return this.land.visible;
   }
@@ -50,6 +71,9 @@ export class StartupRegions {
   }
   get view() {
     return this.selected && this.streets.get(this.selected);
+  }
+  roadMaterial(kind: RoadMaterialKind) {
+    return this.renderer.roadMaterial(kind);
   }
   pavements(focus: Point) {
     const distance = (d: District) => Math.hypot(focus.x - d.x, focus.z - d.z);
@@ -120,6 +144,15 @@ export class StartupRegions {
     );
     this.mask = new DistrictMask(districts);
     this.focus = new DistrictFocus(districts);
+    globalThis.addEventListener?.(
+      'online',
+      () => {
+        this.land.reconnect();
+        this.streets.reconnect();
+        this.next = 0;
+      },
+      { signal: this.controller.signal },
+    );
     const attach = (v: { group: T.Group }, show: boolean) => {
       if (show) scene.add(v.group);
       else v.group.removeFromParent();
@@ -254,6 +287,7 @@ export class StartupRegions {
     camera: T.PerspectiveCamera,
   ) {
     this.selected = d;
+    this.planned = false;
     const resume = reservePrimaryTextures(this.city, signal);
     try {
       if (d.atlas) {
@@ -318,23 +352,22 @@ export class StartupRegions {
   }
   prepare(camera: T.PerspectiveCamera) {
     this.renderer.update(camera);
-    this.meshes.update(camera);
-    // Keep resident piers over a district boundary. New requests wait
-    // until the primary land draw has been submitted.
-    this.harbour.update(
-      camera,
-      !!this.selected,
+    // Keep existing secondary detail while the first land and street
+    // draw has priority over new neighbour and harbour requests.
+    const allowNeighbours =
       !!this.selected &&
-        !!this.view &&
-        !this.frame &&
-        this.ready(this.selected),
-    );
+      !!this.view &&
+      !this.frame &&
+      this.ready(this.selected);
+    this.meshes.update(camera, allowNeighbours);
+    this.harbour.update(camera, !!this.selected, allowNeighbours);
     if (!this.active) return;
     this.forests.update(camera);
   }
   update(now: number, camera: T.PerspectiveCamera, focus: Point) {
     const primary = this.selected;
     if (!primary || this.frame || now < this.next || this.closed) return;
+    retryCityMaterials(this.city);
     const network = (
       navigator as Navigator & {
         connection?: { saveData?: boolean; effectiveType?: string };
@@ -374,6 +407,7 @@ export class StartupRegions {
       this.visible,
       limit,
     );
+    this.planned = true;
     this.wanted = wanted;
     this.land.show(wanted);
     this.streets.show(wanted);
@@ -383,10 +417,13 @@ export class StartupRegions {
       (d) => this.publish(d, true),
     );
     this.streets.fill(wanted, now, (d) => this.publish(d, false));
+    this.report();
+  }
+  private report() {
     const canvas = this.city.renderer.domElement;
     const { geometries, textures } = this.city.renderer.info.memory;
     const state = [
-      wanted.length,
+      this.wanted.length,
       this.visible.length,
       this.streets.visible.length,
       this.land.size,

@@ -178,7 +178,11 @@ export class LandmarkDetail {
   get detailReady() {
     return !this.wanted || this.loadState.status === 'ready';
   }
-  update(camera: THREE.Camera = this.e.camera, inView = true) {
+  update(
+    camera: THREE.Camera = this.e.camera,
+    inView = true,
+    allowStart = true,
+  ) {
     const range = Math.min(
       QUALITY[this.e.settings.quality].landmarkDistance,
       this.maxDetailDistance,
@@ -192,7 +196,7 @@ export class LandmarkDetail {
       distance < range * (this.wanted ? 1.12 : 1);
     this.wanted = active;
     const admitted = this.e.sceneryMotion?.allowNewDetails ?? true;
-    if (active && admitted) this.loadState.start();
+    if (active && admitted && allowStart) this.loadState.start();
     else if (
       !active &&
       ['loading', 'preparing', 'prepared'].includes(this.loadState.status)

@@ -376,6 +376,19 @@ export class NightStreetLighting {
     if (target === this || this.disposed) return;
     const wrappers = [...this.wrappers.values()];
     this.dispose();
+    // With an unchanged program key, Three can reuse a draw's existing
+    // uniform objects even after needsUpdate. Those objects must follow
+    // the live fields, including time changes, until the last preview draw.
+    const live = target.receiverFields;
+    this.receiverFields.forEach(({ uniforms }, i) => {
+      if (!live[i]) return;
+      for (const key of Object.keys(uniforms) as (keyof typeof uniforms)[]) {
+        const next = live[i].uniforms[key];
+        Object.defineProperty(uniforms[key], 'value', {
+          get: () => next.value,
+        });
+      }
+    });
     for (const { material, facade, parkOnly } of wrappers)
       target.wrapMaterial(material, { facade, parkOnly });
   }
@@ -383,6 +396,7 @@ export class NightStreetLighting {
   /** Pure uniform changes: street lighting remains active at midnight and no
    * new shader, texture, light or geometry is allocated during time scrubbing. */
   update(hour: number, nightAmount: number) {
+    if (this.disposed) return;
     if (this.disposed) return;
     this.uniforms.uAtlasNightAmount.value = Number.isFinite(nightAmount)
       ? clamp(nightAmount)
@@ -504,6 +518,20 @@ export class NightStreetLighting {
         coverage: 0,
       }
     );
+  }
+
+  /** Share maps and the night field while keeping city-only shader changes
+   * off the visible preview. Three's clone omits custom shader hooks and
+   * deep-copies clipping planes. Restore the registered surface and plane. */
+  previewReceiver(source: Material) {
+    const wrapper = this.wrappers.get(source);
+    if (!wrapper) return;
+    const copy = source.clone();
+    copy.clippingPlanes = source.clippingPlanes;
+    copy.onBeforeCompile = wrapper.originalCompile;
+    copy.customProgramCacheKey = wrapper.originalKey;
+    this.wrapMaterial(copy, wrapper);
+    return copy;
   }
 
   /** Preserve each source's surface/wheel/facade shader and program identity.

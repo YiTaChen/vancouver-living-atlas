@@ -3,10 +3,13 @@ import type { CityEngine } from './engine';
 import { SiwashRockDetail } from './siwash-rock-detail';
 import { readPositions } from './startup-vertices';
 import { wetlandMap, mapWetlandUV } from './beaver-lake-wetland';
-import { StartupLandmarks } from './startup-landmarks';
+import { StartupLandmarks, type LandmarkInterior } from './startup-landmarks';
 import { districtLighting } from './startup-street-lighting';
 
 type Surface = {
+  track?: boolean;
+  interior?: LandmarkInterior['id'];
+  interiorFloor?: boolean;
   emissive?: number;
   intensity?: number;
   night?: number;
@@ -27,6 +30,7 @@ type Packet = {
   z: number;
   layers: Batch[][];
   siwash: boolean;
+  interior?: LandmarkInterior;
 };
 
 // The same half-open cut applies to colour and directional-shadow draws.
@@ -56,6 +60,7 @@ export class RegionMeshes {
     T.MeshStandardMaterial | T.MeshBasicMaterial
   >();
   private night = new Map<T.MeshStandardMaterial, number>();
+  private tracks = new Set<T.Material>();
   private depth = new T.MeshDepthMaterial();
   private rock?: SiwashRockDetail;
   private camera: T.Camera;
@@ -80,6 +85,10 @@ export class RegionMeshes {
 
   get landmarksReady() {
     return this.landmarks.ready;
+  }
+
+  get allLandmarksReady() {
+    return this.landmarks.allReady;
   }
 
   submitted() {
@@ -132,8 +141,21 @@ export class RegionMeshes {
           });
       if (surface.night && m instanceof T.MeshStandardMaterial)
         this.night.set(m, surface.night);
-      clipCell(m);
-      if (m instanceof T.MeshStandardMaterial)
+      if (!surface.interior) clipCell(m);
+      else if (m instanceof T.MeshStandardMaterial) {
+        // Same coloured ambient term as the public hall's merged surfaces.
+        m.onBeforeCompile = (s) => {
+          s.fragmentShader = s.fragmentShader.replace(
+            '#include <emissivemap_fragment>',
+            '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n totalEmissiveRadiance *= vColor.rgb;\n#endif',
+          );
+        };
+        m.customProgramCacheKey = () => 'interior-coloured-ambient-v1';
+      }
+      if (surface.track) {
+        m.visible = this.city.settings.trains;
+        this.tracks.add(m);
+      } else if (m instanceof T.MeshStandardMaterial)
         districtLighting(this.city)?.wrapMaterial(m, { parkOnly });
       this.materials.set(key, m);
     }
@@ -150,6 +172,8 @@ export class RegionMeshes {
       offset > buffer.byteLength
     )
       throw Error('Invalid region packet');
+    const hall = meta.interior && new T.Group();
+    let floor = false;
     const layer = (batches: Batch[], parkOnly: boolean) => {
       if (!Array.isArray(batches)) throw Error('Invalid local mesh layer');
       const group = new T.Group();
@@ -205,8 +229,15 @@ export class RegionMeshes {
         const mesh = new T.Mesh(g, this.material(surface, parkOnly));
         mesh.castShadow = surface.cast;
         mesh.receiveShadow = surface.receive;
-        if (surface.cast) mesh.customDepthMaterial = this.depth;
-        group.add(mesh);
+        if (surface.interior) {
+          if (!hall || meta.interior?.id !== surface.interior || parkOnly)
+            throw Error('Invalid regional interior');
+          if (surface.interiorFloor && count > 0) floor = true;
+          hall.add(mesh);
+        } else {
+          if (surface.cast) mesh.customDepthMaterial = this.depth;
+          group.add(mesh);
+        }
       }
       return group;
     };
@@ -214,6 +245,12 @@ export class RegionMeshes {
       models = layer(meta.layers[1], false);
     if (offset !== buffer.byteLength)
       throw Error('Unexpected local map length');
+    if (hall && meta.interior) {
+      if (!floor) throw Error('Missing public interior floor');
+      hall.name = 'Public interior / ' + meta.interior.id;
+      hall.position.set(meta.x, 0, meta.z);
+      this.landmarks.installInterior(meta.interior, hall, models);
+    }
     if (meta.siwash) {
       const landmarks = new T.Group();
       const city = this.city;
@@ -235,15 +272,17 @@ export class RegionMeshes {
     return { terrain, models };
   }
 
-  update(camera: T.Camera = this.city.camera) {
+  update(camera: T.Camera = this.city.camera, allowNeighbours = true) {
     this.camera = camera;
     this.rock?.update();
-    this.landmarks.update(camera);
+    this.landmarks.update(camera, allowNeighbours);
+    for (const m of this.tracks) m.visible = this.city.settings.trains;
     for (const [m, intensity] of this.night)
       m.emissiveIntensity = this.city.uniforms.night.value * intensity;
   }
 
   release(terrain: T.Group, models: T.Group) {
+    this.landmarks.releaseInterior(models);
     if (this.rock?.holder.parent?.parent === models) {
       this.rock.dispose();
       this.rock = undefined;
@@ -263,6 +302,7 @@ export class RegionMeshes {
       material.dispose();
     }
     this.night.clear();
+    this.tracks.clear();
     this.materials.clear();
   }
 }

@@ -43,13 +43,28 @@ export class DistrictLayer<View> {
     for (const d of this.failures.keys())
       if (!wanted.includes(d)) this.failures.delete(d);
   }
+  // Retained cells may fill every slot while a new target is downloading.
+  // Test cell identity and attachment, not just cache or visible counts.
+  covers(wanted: District[], ready?: (view: View) => boolean) {
+    return wanted.every((cell) => {
+      const view = this.cache.get(cell);
+      return (
+        view !== undefined &&
+        this.visible.includes(cell) &&
+        (!ready || ready(view))
+      );
+    });
+  }
+  reconnect() {
+    for (const failure of this.failures.values()) failure.after = 0;
+  }
   show(wanted: District[]) {
     const next = wanted.filter((d) => this.cache.has(d));
     // While panning, keep drawing the previous edge until its replacement
     // is present. Reserve spare slots so a late decode never evicts a draw.
-    if (wanted.length)
+    if (next.length < wanted.length)
       for (const d of this.visible) {
-        if (next.length >= Math.max(wanted.length, 3)) break;
+        if (next.length >= Math.max(wanted.length, this.visible.length)) break;
         if (!next.includes(d)) next.push(d);
       }
     if (
@@ -98,7 +113,11 @@ export class DistrictLayer<View> {
             const attempts = 1 + (this.failures.get(d)?.attempts ?? 0);
             this.failures.set(d, {
               attempts,
-              after: performance.now() + 650 * 2 ** (attempts - 1),
+              // Back off on a persistent outage but keep a stationary camera
+              // eligible for recovery. Leaving the view forgets the failure.
+              after:
+                performance.now() +
+                Math.min(30000, 650 * 2 ** Math.min(attempts - 1, 6)),
             });
           }
           throw error;
@@ -136,10 +155,7 @@ export class DistrictLayer<View> {
     if (this.pending.size) return;
     const d = wanted.find((cell) => {
       const failed = this.failures.get(cell);
-      return (
-        !this.cache.has(cell) &&
-        (!failed || (failed.attempts < 4 && failed.after <= now))
-      );
+      return !this.cache.has(cell) && (!failed || failed.after <= now);
     });
     if (!d) return;
     const job = this.request(d, d === wanted[0]);

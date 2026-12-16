@@ -427,3 +427,66 @@ await test('opening samples need steady rendered frames, respect caps and can ba
   assert.equal(policy.snapshot().highPromotions, 1);
   assert.equal(play(65, 55, false).resolutionScale, 0.8);
 });
+
+await test('continuous high-refresh previews can accumulate the opening evaluation time', () => {
+  for (const hz of [100, 120, 144, 240, 360]) {
+    const policy = new AutoQualityController();
+    const frameMs = 1000 / hz;
+    for (let frame = 1; frame <= hz * 2; frame++) {
+      policy.observeOpening(frame * frameMs, frameMs, true);
+      if (frame * frameMs < 950)
+        assert.equal(policy.snapshot().quality, 'balanced');
+    }
+    assert.equal(policy.snapshot().quality, 'high', String(hz));
+    assert.equal(policy.snapshot().changes, 1);
+  }
+});
+
+await test('flight and graphics caps apply on the first preview draw and survive the city handoff', () => {
+  for (const [mode, cap, reason] of [
+    ['flight', 'high', 'flight-cap'],
+    ['orbit', 'balanced', 'quality-cap'],
+  ]) {
+    const policy = new AutoQualityController();
+    for (let i = 1; i <= 25; i++) policy.observeOpening(i * 55, 16, true);
+    assert.equal(policy.snapshot().quality, 'high');
+    // An input gesture alone should not undo a stable promotion.
+    assert.equal(policy.observeOpening(1420, 16, false), false);
+    assert.equal(policy.snapshot().quality, 'high');
+    assert.equal(
+      policy.observeOpening(1430, undefined, false, mode, cap),
+      true,
+    );
+    const opening = policy.snapshot();
+    assert.equal(opening.quality, 'balanced');
+    assert.equal(opening.reason, reason);
+    assert.equal(opening.failedHighUpgrades, 0);
+    for (let i = 1; i <= 90; i++)
+      policy.observeOpening(1430 + i * 16, 16, true, mode, cap);
+    const full = policy.observe({
+      nowMs: 3000,
+      frameMs: 0,
+      mode,
+      speedMps: 40,
+      altitudeM: 120,
+      moving: true,
+      visible: true,
+      transitioning: false,
+      maxQuality: cap,
+    });
+    assert.equal(full.changes, opening.changes);
+    assert.equal(full.quality, opening.quality);
+    assert.equal(full.resolutionScale, opening.resolutionScale);
+  }
+});
+
+await test('a new preview camera does not inherit slow draws from the previous mode', () => {
+  const policy = new AutoQualityController();
+  for (let i = 1; i <= 21; i++)
+    policy.observeOpening(i * 55, 48, false, 'orbit');
+  assert.equal(policy.observeOpening(1210, 48, false, 'drive'), false);
+  for (let i = 1; i <= 100; i++)
+    policy.observeOpening(1210 + i * 16, undefined, false, 'drive');
+  assert.equal(policy.snapshot().mode, 'drive');
+  assert.equal(policy.snapshot().changes, 0);
+});

@@ -17,6 +17,7 @@ const fakeMatureTrees = url(`
   import {Group} from '${threeURL}';
   export class MatureTrees {
     status='idle'; count=0; group=new Group(); pending=null;
+    get canRetry(){return this.status==='failed' && this.cooledDown;}
     constructor(host){host.vegetation.add(this.group);this.group.visible=false;}
     load(){
       globalThis.__matureLoads.push(this);
@@ -24,6 +25,7 @@ const fakeMatureTrees = url(`
       this.status='loading';
       this.pending=new Promise(resolve=>{this.complete=(success=true)=>{
         if(this.status==='disposed'){resolve(false);return;}
+        if(!success)this.pending=null;
         this.status=success?'ready':'failed';resolve(success);
       };});
       return this.pending;
@@ -242,6 +244,56 @@ test('High never loads or admits mature trees; Ultra loads once and restores the
   disposePoolScene(f);
 });
 
+await test('only a nearby Ultra broadleaf waits for mature assets and requests a retry after cooldown', async () => {
+  const f = populated();
+  f.e.settings.quality = 'ultra';
+  for (let i = 0; i < 6; i++) f.d.update();
+  assert.equal(f.d.detailUsable, true);
+  assert.equal(f.d.detailReady, false);
+  f.d.matureTrees.complete(false);
+  await new Promise(setImmediate);
+  for (let i = 0; i < 30; i++) f.d.update();
+  assert.equal(globalThis.__matureLoads.length, 1);
+  assert.equal(f.d.detailUsable, true);
+  assert.equal(f.d.detailReady, false);
+  assert.equal(
+    f.d.pools.reduce((sum, p) => sum + p.count, 0),
+    30,
+  );
+  f.e.camera.position.z = 100;
+  f.d.matureTrees.cooledDown = true;
+  f.d.update();
+  assert.equal(f.d.detailReady, true);
+  assert.equal(f.d.hidden.size, 30);
+  f.e.camera.position.z = 0;
+  f.e.settings.quality = 'high';
+  f.d.update();
+  assert.equal(f.d.detailReady, true);
+  assert.equal(globalThis.__matureLoads.length, 1);
+  f.e.settings.quality = 'ultra';
+  f.e.detailWorkBudget = { run: () => false };
+  f.d.update();
+  assert.equal(globalThis.__matureLoads.length, 1);
+  delete f.e.detailWorkBudget;
+  f.d.update();
+  assert.equal(globalThis.__matureLoads.length, 2);
+  assert.equal(f.d.detailReady, false);
+  f.e.camera.position.z = 100;
+  f.d.update();
+  assert.equal(f.d.detailReady, true, 'old pending close-up is irrelevant');
+  f.e.camera.position.z = 0;
+  f.d.update();
+  f.d.matureTrees.complete();
+  await new Promise(setImmediate);
+  assert.equal(f.d.detailReady, false, 'wait for the placement update');
+  f.d.update();
+  assert.equal(f.d.detailReady, true);
+  assert.equal(f.d.matureTrees.count, 8);
+  assert.equal(globalThis.__matureLoads.length, 2);
+  f.d.dispose();
+  disposePoolScene(f);
+});
+
 test('Ultra lazy load requires a close broadleaf, and explicit QA loading in High still cannot admit one', async () => {
   for (const condition of [
     'conifers-only',
@@ -359,17 +411,23 @@ test('moving away cancels further pool growth and returns every replacement to i
 });
 
 test('session-broken trees hide every far slot before assets load and never restore through quality changes', () => {
-  const f = setup(), broken = new Set(['tree:3']);
+  const f = setup(),
+    broken = new Set(['tree:3']);
   f.e.settings.quality = 'balanced';
   f.e.vehicleImpacts = { revision: 1, isBroken: (id) => broken.has(id) };
-  const extra = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 1),
+  const extra = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(),
+      new THREE.MeshBasicMaterial(),
+      1,
+    ),
     original = new THREE.Matrix4().makeTranslation(1, 17, 2);
   extra.setMatrixAt(0, original);
   f.trees[3].slots.push({ mesh: extra, index: 0, matrix: original.clone() });
   assert.equal(f.d.syncBroken(), true);
   assert.equal(f.d.syncBroken(), false);
   assert.equal(globalThis.__treeLoads.length, 0);
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0), matrix = new THREE.Matrix4();
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0),
+    matrix = new THREE.Matrix4();
   for (const slot of f.trees[3].slots) {
     slot.mesh.getMatrixAt(slot.index, matrix);
     assert.deepEqual(matrix.elements, zero.elements);
@@ -385,16 +443,22 @@ test('session-broken trees hide every far slot before assets load and never rest
   }
   f.d.dispose();
   disposePoolScene(f);
-  extra.geometry.dispose(); extra.material.dispose(); extra.dispose();
+  extra.geometry.dispose();
+  extra.material.dispose();
+  extra.dispose();
 });
 
 test('breaking a selected tree removes its near instance immediately even when the scenery budget is exhausted', () => {
-  const f = populated(), broken = new Set(['tree:1']);
+  const f = populated(),
+    broken = new Set(['tree:1']);
   assert.equal(f.d.hidden.size, 30);
   f.e.vehicleImpacts = { revision: 1, isBroken: (id) => broken.has(id) };
   f.e.detailWorkBudget = { run: () => false };
   assert.equal(f.d.syncBroken(), true);
-  assert.equal(f.d.pools.reduce((sum, p) => sum + p.count, 0), 29);
+  assert.equal(
+    f.d.pools.reduce((sum, p) => sum + p.count, 0),
+    29,
+  );
   assert.equal(f.d.hidden.size, 29);
   assert(!f.d.hidden.has(f.trees[1]));
   f.e.camera.position.set(0, 10000, 0);
@@ -404,19 +468,25 @@ test('breaking a selected tree removes its near instance immediately even when t
   f.d.update();
   const matrix = new THREE.Matrix4();
   f.base.getMatrixAt(1, matrix);
-  assert.deepEqual(matrix.elements, new THREE.Matrix4().makeScale(0, 0, 0).elements);
+  assert.deepEqual(
+    matrix.elements,
+    new THREE.Matrix4().makeScale(0, 0, 0).elements,
+  );
   f.base.getMatrixAt(2, matrix);
   assert.deepEqual(matrix.elements, f.trees[2].slots[0].matrix.elements);
-  f.d.dispose(); disposePoolScene(f);
+  f.d.dispose();
+  disposePoolScene(f);
 });
 
 test('broken mature-tree candidates cannot revive after their asynchronous asset load completes', async () => {
-  const f = populated(), broken = new Set();
+  const f = populated(),
+    broken = new Set();
   f.e.settings.quality = 'ultra';
   f.e.vehicleImpacts = { revision: 0, isBroken: (id) => broken.has(id) };
   f.d.update();
   assert.equal(f.d.matureTrees.status, 'loading');
-  broken.add('tree:1'); f.e.vehicleImpacts.revision++;
+  broken.add('tree:1');
+  f.e.vehicleImpacts.revision++;
   f.d.update();
   f.d.matureTrees.complete();
   await new Promise(setImmediate);
@@ -427,8 +497,12 @@ test('broken mature-tree candidates cannot revive after their asynchronous asset
   assert(!f.d.hidden.has(f.trees[1]));
   const matrix = new THREE.Matrix4();
   f.base.getMatrixAt(1, matrix);
-  assert.deepEqual(matrix.elements, new THREE.Matrix4().makeScale(0, 0, 0).elements);
-  f.d.dispose(); disposePoolScene(f);
+  assert.deepEqual(
+    matrix.elements,
+    new THREE.Matrix4().makeScale(0, 0, 0).elements,
+  );
+  f.d.dispose();
+  disposePoolScene(f);
 });
 
 test('failed or pending atlases release all three no-pool materials once; late loads never allocate and Engine owns textures', () => {

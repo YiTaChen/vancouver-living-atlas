@@ -182,6 +182,9 @@ export class MatureTrees {
   status: 'idle' | 'loading' | 'ready' | 'failed' | 'disposed' = 'idle';
   count = 0;
   private pending: Promise<boolean> | null = null;
+  private retryAt = 0;
+  private retryDelay = 1000;
+  private failures = new Map<string, number>();
   private textures = new Set<THREE.Texture>();
   private materials = new Set<THREE.Material>();
   private pools: THREE.InstancedMesh[][] = [];
@@ -190,48 +193,69 @@ export class MatureTrees {
     this.group.name = 'Blender mature trees: source-preserving near pool';
     host.vegetation.add(this.group);
   }
+  // The active near selection drives retries. No timer can start a package
+  // after the camera leaves or while the detail-work budget is exhausted.
+  get canRetry() {
+    return this.status === 'failed' && Date.now() >= this.retryAt;
+  }
   load(): Promise<boolean> {
     if (this.status === 'disposed' || this.host.disposed)
       return Promise.resolve(false);
     if (this.pending) return this.pending;
+    if (this.status === 'failed' && !this.canRetry)
+      return Promise.resolve(false);
     this.status = 'loading';
     this.pending = this.loadAssets();
     return this.pending;
   }
   private async loadAssets() {
     const parts: Parts[] = [];
+    // Bypass negative caches only for failed files. Keep the successful
+    // siblings' URLs stable so their bytes can be reused on the next visit.
+    const request = async <T>(
+      file: string,
+      load: (url: string) => Promise<T>,
+    ) => {
+      const attempt = this.failures.get(file) ?? 0;
+      try {
+        return await load(ROOT + file + (attempt ? '?retry=' + attempt : ''));
+      } catch (error) {
+        if (this.status !== 'disposed') this.failures.set(file, attempt + 1);
+        throw error;
+      }
+    };
     const texture = async (file: string, color: boolean) => {
-      const map = await new THREE.TextureLoader().loadAsync(
-        ROOT + 'textures/' + file,
+      const map = await request('textures/' + file, (url) =>
+        new THREE.TextureLoader().loadAsync(url),
       );
       if (this.status === 'disposed' || this.host.disposed) {
         map.dispose();
         throw new Error('Disposed tree load');
       }
+      this.textures.add(map);
       map.flipY = false;
       map.colorSpace = color ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       map.anisotropy = Math.min(
         4,
         this.host.renderer.capabilities.getMaxAnisotropy(),
       );
-      this.textures.add(map);
       return map;
     };
     try {
       const jobs = [
-        ...MATURE_TREE_SPECIES.map(async (species) => {
-          const response = await fetch(`${ROOT}mature-${species}.lod0.glb`, {
-            signal: this.abort.signal,
-          });
-          if (!response.ok) throw new Error('Tree GLB unavailable');
-          const gltf = await new GLTFLoader().parseAsync(
-            withoutTreeTextureReferences(await response.arrayBuffer()),
-            '',
-          );
-          const result = extractMatureTree(gltf.scene);
-          parts.push(result);
-          return result;
-        }),
+        ...MATURE_TREE_SPECIES.map((species) =>
+          request(`mature-${species}.lod0.glb`, async (url) => {
+            const response = await fetch(url, { signal: this.abort.signal });
+            if (!response.ok) throw new Error('Tree GLB unavailable');
+            const gltf = await new GLTFLoader().parseAsync(
+              withoutTreeTextureReferences(await response.arrayBuffer()),
+              '',
+            );
+            const result = extractMatureTree(gltf.scene);
+            parts.push(result);
+            return result;
+          }),
+        ),
         texture('bark_basecolor.png', true),
         texture('bark_normal.png', false),
         texture('bark_orm.png', false),
@@ -279,36 +303,39 @@ export class MatureTrees {
         depthPacking: THREE.RGBADepthPacking,
       });
       [bark, leaf, depth].forEach((m) => this.materials.add(m));
-      this.pools = (values.slice(0, MATURE_TREE_SPECIES.length) as Parts[]).map(
-        (p) => {
-          const pool = [
-            new THREE.InstancedMesh(p.bark, bark, 48),
-            new THREE.InstancedMesh(p.leaves, leaf, 48),
-          ];
-          pool.forEach((mesh, index) => {
-            mesh.count = 0;
-            mesh.castShadow = mesh.receiveShadow = true;
-            mesh.frustumCulled = false;
-            mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-            if (index === 1) {
-              mesh.customDepthMaterial = depth;
-              mesh.userData.alphaFoliage = true;
-            }
-            // Async asset admission happens after the initial street-lighting
-            // pass; prepare each shared visible material before its first draw.
-            this.host.prepareNightReceivers?.(mesh);
-            this.group.add(mesh);
-          });
-          return pool;
-        },
-      );
+      for (const p of values.slice(0, MATURE_TREE_SPECIES.length) as Parts[]) {
+        const pool = [
+          new THREE.InstancedMesh(p.bark, bark, 48),
+          new THREE.InstancedMesh(p.leaves, leaf, 48),
+        ];
+        this.pools.push(pool);
+        pool.forEach((mesh, index) => {
+          mesh.count = 0;
+          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.frustumCulled = false;
+          mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+          if (index === 1) {
+            mesh.customDepthMaterial = depth;
+            mesh.userData.alphaFoliage = true;
+          }
+          // Async asset admission happens after the initial street-lighting
+          // pass; prepare each shared visible material before its first draw.
+          this.host.prepareNightReceivers?.(mesh);
+          this.group.add(mesh);
+        });
+      }
+      this.failures.clear();
       this.status = 'ready';
       return true;
     } catch {
       parts.forEach((p) => Object.values(p).forEach((g) => g?.dispose()));
-      this.textures.forEach((t) => t.dispose());
-      this.textures.clear();
-      if (this.status !== 'disposed') this.status = 'failed';
+      this.releasePools();
+      this.pending = null;
+      if (this.status !== 'disposed') {
+        this.status = 'failed';
+        this.retryAt = Date.now() + this.retryDelay;
+        this.retryDelay = Math.min(30000, this.retryDelay * 2);
+      }
       return false;
     }
   }
@@ -370,10 +397,13 @@ export class MatureTrees {
     this.status = 'disposed';
     this.abort.abort();
     this.group.removeFromParent();
-    this.pools.flat().forEach((m) => {
-      m.geometry.dispose();
-      m.dispose();
-    });
+    this.failures.clear();
+    this.pools.flat().forEach((m) => m.geometry.dispose());
+    this.releasePools();
+  }
+  private releasePools() {
+    this.group.clear();
+    this.pools.flat().forEach((m) => m.dispose());
     this.pools = [];
     this.materials.forEach((m) => m.dispose());
     this.materials.clear();

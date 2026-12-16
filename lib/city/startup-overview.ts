@@ -6,7 +6,7 @@ import { readPack, type District } from './startup-cache';
 import type { StartupQueue } from './startup-queue';
 import { readPositions } from './startup-vertices';
 
-import { roadMaterialsForCity } from './road-surfaces';
+import type { RoadMaterialKind } from './road-surfaces';
 import { districtShader } from './startup-mask';
 import { StartupLighting } from './startup-lighting';
 import { StartupRegions } from './startup-regions';
@@ -72,7 +72,7 @@ export class StartupOverview {
   private lighting: StartupLighting;
   private decks: {
     mesh: T.Mesh;
-    kind: 'asphalt-fine' | 'sidewalk-concrete';
+    kind: RoadMaterialKind;
     base: T.Material;
   }[] = [];
   private decksLit = false;
@@ -90,9 +90,7 @@ export class StartupOverview {
         mesh.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
         mesh.geometry.computeVertexNormals();
       }
-      mesh.material = lit
-        ? roadMaterialsForCity(this.city).material(kind)
-        : base;
+      mesh.material = lit ? this.regions.roadMaterial(kind) : base;
       mesh.receiveShadow = lit;
       mesh.castShadow = lit;
     }
@@ -100,6 +98,7 @@ export class StartupOverview {
   private usableMarked = false;
   private drawn?: string;
   private readyMarked = false;
+  private completedQuality?: string;
   private reason?: string;
   private departure?: { x: number; z: number };
   get priorityTarget() {
@@ -450,18 +449,26 @@ export class StartupOverview {
       return;
     }
     const frameStart = performance.now();
+    if (!this.travel.active) controls.update();
+    this.travel.update();
     const { autoQuality, settings } = this.city;
+    // Choosing a departure still shows the map. Cap an actual flight on its
+    // first regional draw, before shadows and ambient occlusion are selected.
+    const trip = this.travel.active ? this.travel.mode : null;
+    const mode =
+      trip === 'seaplane' || trip === 'helicopter'
+        ? 'flight'
+        : (trip ?? 'orbit');
     if (
-      this.sampleDrawAt &&
       settings.qualityMode === 'auto' &&
-      this.tile &&
       autoQuality.observeOpening(
         frameStart,
-        frameStart - this.sampleDrawAt,
-        !this.city.compatibleGraphics &&
-          !this.travel.mode &&
-          !this.held.size &&
-          frameStart - this.inputAt > 500,
+        this.sampleDrawAt && this.tile
+          ? frameStart - this.sampleDrawAt
+          : undefined,
+        !this.travel.mode && !this.held.size && frameStart - this.inputAt > 500,
+        mode,
+        this.city.compatibleGraphics ? 'balanced' : 'high',
       )
     ) {
       settings.quality = autoQuality.snapshot().quality;
@@ -470,8 +477,6 @@ export class StartupOverview {
       performance.mark('atlas.auto-opening.' + autoQuality.snapshot().reason);
     }
     this.sampleDrawAt = 0;
-    if (!this.travel.active) controls.update();
-    this.travel.update();
     const time = performance.now();
     const distance = camera.position.distanceTo(controls.target);
     if (this.focusChanged && !this.travel.mode) {
@@ -597,6 +602,17 @@ export class StartupOverview {
         });
         this.readyMarked = true;
       }
+      // Only report this after a real render of every requested layer.
+      // Unlike region-ready, this also waits for cells outside the primary.
+      if (this.completedQuality !== detail.quality && trees.detailReady) {
+        const cells = this.regions.completeView;
+        if (cells) {
+          performance.mark('atlas.view-ready.' + this.reason, {
+            detail: { ...detail, cells, primary: this.tile.region.file },
+          });
+          this.completedQuality = detail.quality;
+        }
+      }
     }
     this.travel.submitted();
     this.city.updateLabels();
@@ -622,6 +638,8 @@ export class StartupOverview {
     this.focusChanged = false;
     this.changed = true;
     this.viewFrame = id;
+    this.regions.replan();
+    this.completedQuality = undefined;
     this.resumeAt = performance.now() + 850;
     this.departure = undefined;
     this.focus(id === 'overview' ? null : id, this.city.controls.target);
@@ -715,6 +733,7 @@ export class StartupOverview {
     this.reason = reason ?? undefined;
     this.tile = selected;
     this.readyMarked = this.usableMarked = false;
+    this.completedQuality = undefined;
     this.lastHud = -Infinity;
     this.drawn = undefined;
     this.changed = true;
