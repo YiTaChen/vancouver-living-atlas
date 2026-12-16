@@ -7,7 +7,9 @@ import {
 } from './startup-pack.mjs';
 import { saveLaunches } from './startup-launch.mjs';
 import { saveRegions } from './startup-regions.mjs';
+import { bakeNearTextures } from './bake-near-textures.mjs';
 import { prepareDistricts } from './startup-districts.mjs';
+import { saveHarbour } from './startup-harbour.mjs';
 import { saveOverview } from './startup-overview.mjs';
 const folder = '.cache/city-bake';
 fs.mkdirSync(folder, { recursive: true });
@@ -231,14 +233,44 @@ try {
   const station = new PublicInteriors(e).sites.find(
     (s) => s.id === 'waterfront',
   );
+  const { WaterWorld } = await source('water-world');
+  e.waterWorld = new WaterWorld(
+    e.landPolys,
+    e.data['context-land'],
+    e.data.waterSurfaces,
+    e.data.buildings,
+    JSON.parse(fs.readFileSync('lib/city/landmark-footprints.json', 'utf8')),
+    e.beachGround,
+  );
+  for (const ring of [
+    ...e.data.beachCoast.groundObstacleFootprints,
+    ...(e.data.solidWaterFootprints ?? []),
+  ])
+    e.waterWorld.addObstacle(ring);
+  const { staticStreetSteps } = await source('environment');
+  const { finishSteps } = await source('startup-steps');
+  const { streetLighting } = finishSteps(staticStreetSteps(e));
   const scenery = prepareDistricts(
     folder,
     e,
     roads,
     station.envelope,
     saveGeometry,
+    streetLighting,
+    station,
   );
+  // Interior batches now share the shell's owner. Keep a single copy and a
+  // closed exterior in the fallback skyline, including the overwater SkyWalk.
+  station.group.removeFromParent();
+  streetLighting.dispose();
   manifest.details = scenery.details;
+  manifest.harbour = saveHarbour(
+    folder,
+    e.data,
+    (await source('harbour')).createHarbour,
+    project,
+    saveGeometry,
+  );
   manifest.overview = saveOverview(
     folder,
     e,
@@ -353,10 +385,12 @@ try {
     manifest.corrections,
     ...manifest.roads,
     ...manifest.details,
+    ...manifest.harbour,
     ...manifest.details.map((district) => district.region),
     ...Object.values(manifest.launches),
   ])
     fs.copyFileSync(folder + '/' + file, 'public/data/startup/' + file);
+  manifest.nearTextures = await bakeNearTextures('public/data/startup');
   fs.writeFileSync('.cache/city-startup.json', JSON.stringify(manifest));
 } finally {
   await vite.close();

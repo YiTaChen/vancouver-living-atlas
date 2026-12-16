@@ -320,3 +320,23 @@ test('initial compile errors and already empty/disposed program snapshots settle
   empty.material.dispose();
   deleted.material.dispose();
 });
+
+await test('station warmup polls just the newly introduced variants', async () => {
+  const f = fixture({ ready: false });
+  const added = { alive: true, ready: true, linked: true };
+  f.renderer.compile = () => {
+    f.renderer.info.programs.push({
+      id: 43,
+      name: 'new-station',
+      program: added,
+    });
+  };
+  await prepare(f, { onlyNew: true, timeoutMs: 50 });
+  assert.deepEqual(f.calls, [
+    [added, COMPLETION],
+    [added, LINK],
+  ]);
+  f.calls.length = 0;
+  await prepare(f, { onlyNew: true, timeoutMs: 50 });
+  assert.deepEqual(f.calls, []);
+});

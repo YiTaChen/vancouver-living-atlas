@@ -51,3 +51,58 @@ export function nearbyCells<T extends Point>(
     .sort((a, b) => score(a) - score(b))
     .slice(0, 2);
 }
+
+// Use the whole frustum, including cells beyond the immediate 3x3 ring. Keep
+// slots for the centre, the visible foreground and one short motion forecast.
+export class DistrictFocus<T extends Point> {
+  private last?: Point & { time: number };
+  private ahead?: T;
+  private until = 0;
+  constructor(private readonly cells: readonly T[]) {}
+  reset() {
+    this.last = this.ahead = undefined;
+  }
+  plan(
+    primary: T,
+    now: number,
+    focus: Point,
+    camera: Point,
+    visible: (cell: T) => boolean,
+    resident: readonly T[],
+    limit: number,
+  ) {
+    const prev = this.last;
+    const dt = prev && now - prev.time;
+    if (prev && dt && dt > 0 && dt < 600) {
+      const dx = focus.x - prev.x,
+        dz = focus.z - prev.z;
+      const step = Math.hypot(dx, dz);
+      // Ignore jumps to presets and sub-pixel orbit damping.
+      if (step > 600) this.ahead = undefined;
+      else if (step > 0.35) {
+        const scale = Math.min(1800 / dt, 540 / step);
+        this.ahead = nearestCell(this.cells, {
+          x: focus.x + dx * scale,
+          z: focus.z + dz * scale,
+        });
+        this.until = now + 600;
+      }
+    }
+    this.last = { x: focus.x, z: focus.z, time: now };
+    const cx = camera.x - focus.x,
+      cz = camera.z - focus.z;
+    const ratio = Math.min(0.55, 460 / Math.max(1, Math.hypot(cx, cz)));
+    const score = (c: T) =>
+      Math.hypot(c.x - focus.x - cx * ratio, c.z - focus.z - cz * ratio) -
+      (resident.includes(c) ? 115 : 0);
+    const nearest = this.cells
+      .filter((c) => c !== primary && visible(c))
+      .sort((a, b) => score(a) - score(b));
+    if (this.ahead && this.ahead !== primary && this.until > now) {
+      const i = nearest.indexOf(this.ahead);
+      if (i >= 0) nearest.splice(i, 1);
+      nearest.splice(1, 0, this.ahead);
+    }
+    return [primary, ...nearest.slice(0, limit - 1)];
+  }
+}

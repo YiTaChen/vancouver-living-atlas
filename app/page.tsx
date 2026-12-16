@@ -2855,6 +2855,7 @@ function Home() {
               checked={interiorCutaway}
               onCheckedChange={(v) => {
                 setInteriorCutaway(v);
+                if (engine.current) engine.current.data.interiorCutaway = v;
                 if (engine.current?.interiors)
                   engine.current.interiors.cutawayEnabled = v;
               }}

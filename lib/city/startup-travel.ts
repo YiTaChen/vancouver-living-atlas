@@ -4,6 +4,7 @@ import { GroundSurfaceIndex } from './ground-surface';
 import { StreetNavigation } from './navigation';
 import { MapPlacement } from './placement';
 import { FlightController } from './flight-controller';
+import { runSteps } from './startup-steps';
 import { WaterWorld } from './water-world';
 import { project, rings, unproject } from './geo';
 import landmarkFootprints from './landmark-footprints.json';
@@ -127,7 +128,7 @@ export class StartupTravel {
     if (this.mode || !this.inputs || this.local || this.closed) return;
     void this.inputs
       .prepare(false, false, false)
-      .then((data) => {
+      .then(async (data) => {
         if (
           !quiet() ||
           this.closed ||
@@ -136,7 +137,10 @@ export class StartupTravel {
           !this.city.data.elevation
         )
           return;
-        const local = this.world(data);
+        const waterWorld = await this.prepareWater(data);
+        if (!quiet() || this.closed || this.mode || this.local || !waterWorld)
+          return;
+        const local = this.world(data, waterWorld);
         this.compileActor(local, 'drive');
         performance.mark('atlas.travel-warm');
       })
@@ -188,9 +192,20 @@ export class StartupTravel {
         try {
           const data = await this.inputs!.prepare(flying, mode === 'boat');
           if (this.closed || signal.aborted || seq !== this.sequence) return;
-          if (!this.city.data.elevation || !this.city.data.buildings)
+          if (
+            !data.collision &&
+            (!this.city.data.elevation || !this.city.data.buildings)
+          )
             throw Error('No travel terrain');
-          const local = this.world(data);
+          const waterWorld = await this.prepareWater(data);
+          if (
+            this.closed ||
+            signal.aborted ||
+            seq !== this.sequence ||
+            !waterWorld
+          )
+            return;
+          const local = this.world(data, waterWorld);
           this.syncCamera();
           if (flying) {
             if (!local.flight) {
@@ -229,7 +244,27 @@ export class StartupTravel {
         }
       });
   }
-  private world({ water, roads, air }: Inputs) {
+  private waterTask?: Promise<WaterWorld | undefined>;
+  private prepareWater({ water, collision }: Inputs) {
+    return (this.waterTask ??= runSteps(
+      WaterWorld.createSteps(
+        water.land,
+        water.regional,
+        water.lakes,
+        collision?.buildings ?? this.city.data.buildings,
+        landmarkFootprints,
+        water.extra,
+      ),
+      async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return !this.closed;
+      },
+    ));
+  }
+  private world(
+    { water, roads, air, collision }: Inputs,
+    waterWorld: WaterWorld,
+  ) {
     if (!this.local) {
       const { city, meshes } = this;
       const local: CityEngine = Object.assign(
@@ -248,8 +283,8 @@ export class StartupTravel {
           water: meshes.sea,
           uniforms: city.uniforms,
           data: {
-            buildings: city.data.buildings,
-            elevation: city.data.elevation,
+            buildings: collision?.buildings ?? city.data.buildings,
+            elevation: collision?.elevation ?? city.data.elevation,
             waterPolys: water.lakes.map((s: { polygon: unknown }) => s.polygon),
             roads: { features: [] },
             roadGraph: { nodes: [], edges: [] },
@@ -263,15 +298,8 @@ export class StartupTravel {
           leaveTravelAtLocation: () => this.city.prioritizeTrip(null),
         },
       );
-      local.waterWorld = new WaterWorld(
-        water.land,
-        water.regional,
-        water.lakes,
-        local.data.buildings,
-        landmarkFootprints,
-      );
-      for (const obstacle of water.extra)
-        local.waterWorld.addObstacle(obstacle);
+      if (collision) performance.mark('atlas.travel-collision');
+      local.waterWorld = waterWorld;
       // Lake hits use horizontal proxies solely for ray picking.
       local.data.waterMeshes = local.waterWorld.surfaces.flatMap((surface) => {
         if (!surface.polygon) return [];
@@ -332,16 +360,53 @@ export class StartupTravel {
     }
     return local;
   }
-  surface(mesh?: T.Mesh) {
+  private groundVersion = 0;
+  private ground: T.Mesh[] = [];
+  // Include the forward and side cells at boundaries. Build into private
+  // buffers in slices and swap only a complete index into the controller.
+  surface(meshes: T.Mesh[] = []) {
     const local = this.local;
-    if (!local?.navigation) return;
-    const index = mesh ? new GroundSurfaceIndex([mesh]) : null;
-    local.navigation.groundSurface = index;
-    local.data.roadSurface = index;
-    if (local.placement)
-      local.placement.groundMeshes = mesh
-        ? [this.meshes.land, mesh]
-        : [this.meshes.land];
+    const navigation = local?.navigation;
+    if (
+      !local ||
+      !navigation ||
+      (this.ground.length === meshes.length &&
+        meshes.every((m, i) => m === this.ground[i]))
+    )
+      return;
+    const version = ++this.groundVersion;
+    this.ground = meshes;
+    const publish = (index: GroundSurfaceIndex | null) => {
+      navigation.groundSurface = index;
+      local.data.roadSurface = index;
+      if (local.placement)
+        local.placement.groundMeshes = [this.meshes.land, ...meshes];
+      if (index)
+        performance.mark('atlas.travel-ground', {
+          detail: { cells: meshes.length },
+        });
+    };
+    if (!meshes.length) {
+      publish(null);
+      return;
+    }
+    const steps = GroundSurfaceIndex.createSteps(meshes);
+    const advance = () => {
+      if (this.closed || version !== this.groundVersion) {
+        steps.return(undefined as never);
+        return;
+      }
+      const start = performance.now();
+      do {
+        const next = steps.next();
+        if (next.done) {
+          publish(next.value);
+          return;
+        }
+      } while (performance.now() - start < 4);
+      setTimeout(advance, 0);
+    };
+    advance();
   }
   private preview(valid: boolean, point?: Point) {
     this.status(valid ? 'valid' : 'invalid');

@@ -1,5 +1,6 @@
 /** The primary zebra and connected cycleway approach are at grade. Correct
  * only their intersection with actual exit paving before path merging/indexing. */
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import type { Feature } from './types';
@@ -8,7 +9,10 @@ import {
   type GeometryResult,
   type Identity,
 } from './causeway-geometry';
-import { conformMergePaving } from './stanley-south-ramp';
+import {
+  conformMergePaving,
+  conformMergePavingSteps,
+} from './stanley-south-ramp';
 import source from './stanley-northbound-crossing-source.json';
 
 /** Returns the original object for every other source. The caller disposes its
@@ -204,6 +208,11 @@ export function northboundWalkShoulderOpenings(
 }
 
 export function conformStanleyNorthboundWalk(
+  ...args: Parameters<typeof conformStanleyNorthboundWalkSteps>
+) {
+  return finishSteps(conformStanleyNorthboundWalkSteps(...args));
+}
+export function* conformStanleyNorthboundWalkSteps(
   e: CityEngine,
   paths: GeometryResult,
 ) {
@@ -238,7 +247,7 @@ export function conformStanleyNorthboundWalk(
   const model = e.data.stanleyNorthboundExit;
   if (!model?.geometry)
     throw new Error('Protected walk conform requires prepared NB asphalt');
-  conformMergePaving(
+  yield* conformMergePavingSteps(
     paths,
     model.geometry,
     () => {

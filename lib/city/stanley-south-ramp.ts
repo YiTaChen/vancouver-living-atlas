@@ -1,11 +1,12 @@
 /** One source-owned North Lagoon -> southbound Causeway motor ramp. The City
  * ROW proxy misses much of its asphalt and the mainline rail crosses its merge.
  * Existing South profile heights and every unrelated railing stay unchanged. */
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { addStreetMeshes } from './street-meshes';
 import {
-  buildCausewayGeometry,
+  causewayGeometrySteps,
   createCausewayTriangleLookup,
   type GeometryResult,
   type GroundPolygon,
@@ -58,6 +59,11 @@ function nearest(x: number, z: number, segments: readonly SurfaceSegment[]) {
  * Retopping the corners of a wide ramp triangle alone leaves a slanted sheet
  * up to several centimetres below the main asphalt inside their overlap. */
 export function conformMergePaving(
+  ...args: Parameters<typeof conformMergePavingSteps>
+) {
+  return finishSteps(conformMergePavingSteps(...args));
+}
+export function* conformMergePavingSteps(
   geometry: GeometryResult,
   main: GeometryResult,
   height: (x: number, z: number) => number,
@@ -165,7 +171,9 @@ export function conformMergePaving(
       });
     }
   };
+  let work = 0;
   for (const t of geometry.topTriangles) {
+    if (++work % 64 === 0) yield;
     if (t.buffer !== 'asphalt') {
       tops.push(t);
       continue;
@@ -240,6 +248,7 @@ export function conformMergePaving(
     p.topTriangleIndices = [];
   }
   for (const [i, t] of tops.entries()) {
+    if (i % 2048 === 0) yield;
     const p = geometry.perSegment[t.inputIndex];
     if (!p) continue;
     p[t.buffer].push(
@@ -257,7 +266,12 @@ export function conformMergePaving(
     0,
   );
 }
-export function prepareStanleySouthRamp(options: {
+export function prepareStanleySouthRamp(
+  ...args: Parameters<typeof prepareStanleySouthRampSteps>
+) {
+  return finishSteps(prepareStanleySouthRampSteps(...args));
+}
+export function* prepareStanleySouthRampSteps(options: {
   project: (coordinate: readonly number[]) => XZ;
   segments: readonly SurfaceSegment[];
   groundRoadTop: (x: number, z: number) => number;
@@ -307,7 +321,7 @@ export function prepareStanleySouthRamp(options: {
   // Use the unchanged West road's actual mitered triangles, including its
   // existing ground taper. A centre-only Y blend leaves the ramp's inner edge
   // below the road while the car's outside wheels are still on the approach.
-  const mainGeometry = buildCausewayGeometry(
+  const mainGeometry = yield* causewayGeometrySteps(
     options.segments.filter((s) => s.routeId === 'causeway-south-west'),
     {
       groundRoadTop: options.groundRoadTop,
@@ -365,6 +379,7 @@ export function prepareStanleySouthRamp(options: {
     return ground + (top - ground) * (actual ? 1 : blend);
   };
   for (let i = 1; i < points.length; i++) {
+    yield;
     const a = points[i - 1],
       b = points[i],
       length = distance(a, b),
@@ -461,7 +476,7 @@ export function prepareStanleySouthRamp(options: {
       geometry: forwardGate(gate.point, gate.direction, width),
     },
   ];
-  const geometry = buildCausewayGeometry(segments, {
+  const geometry = yield* causewayGeometrySteps(segments, {
     shoulderWidthM: 0.01,
     shoulderRiseM: 0,
     slabDepthM: 0,
@@ -473,7 +488,7 @@ export function prepareStanleySouthRamp(options: {
     tapers: [{ routeId: ROUTE, startM: 8 }],
     allowedModes: () => ['drive'],
   });
-  conformMergePaving(geometry, mainGeometry, height);
+  yield* conformMergePavingSteps(geometry, mainGeometry, height);
   const sections = new Map(geometry.sections.map((s) => [s.s, s]));
   const terminalShoulderOpenings: GroundPolygon[] = segments
     .filter((s) => s.sourceId === ways.at(-1)!.id)

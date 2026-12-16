@@ -2,6 +2,7 @@
  * retained in local street metres; the current terrain resolves world height.
  * Floors belong only to a station walker and never grant vehicle permissions. */
 import * as THREE from 'three';
+import { finishSteps, runSteps } from './startup-steps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OBB } from 'three/addons/math/OBB.js';
 import { project } from './geo';
@@ -198,9 +199,13 @@ export interface SkyTrainStationOptions {
   streetHeightAt?: (x: number, z: number) => number;
   scene?: THREE.Scene;
   fetchStation?: (id: StationId, signal: AbortSignal) => Promise<unknown>;
-  /** Prepare a completed owner immediately before construction; release on
-   * failure or disposal. Metadata-only describe() never invokes this hook. */
+  /** Waterfront may temporarily borrow its final floors to sample the street
+   * apron. Restore the legacy hall before yielding and reacquire only at
+   * publication. Metadata-only describe() never invokes this hook. */
   prepareOwner?: (data: RuntimeStationData) => (() => void) | undefined;
+  /** Keep geometry private until its shader variants are ready for drawing. */
+  warmOwner?: (group: THREE.Group) => Promise<void> | undefined;
+  nextFrame?: () => Promise<void>;
 }
 const ids = new Set(SKYTRAIN_STATIONS.map((s) => s.id));
 const finiteVector = (value: unknown, n = 3): value is StationVector =>
@@ -659,7 +664,7 @@ function markStationFinish(mesh: THREE.Mesh) {
  * can project above the actual foot plane or leave a wedge unsupported visually.
  * Top triangles are the unchanged walking mesh; extrusion is strictly vertical.
  */
-function authoredFloorGeometry(
+function* authoredFloorGeometrySteps(
   parts: readonly StationPart[],
   floors: readonly StationFloor[],
   cube: THREE.BufferGeometry,
@@ -686,7 +691,9 @@ function authoredFloorGeometry(
     positions.push(...a.toArray(), ...b.toArray(), ...c.toArray());
     trianglePartIds.push(id);
   };
+  let batch = 0;
   for (const part of parts) {
+    if (++batch % 128 === 0) yield;
     const vertexStart = positions.length / 3,
       floor =
         part.renderFloorSurfaceId && floorMap.get(part.renderFloorSurfaceId);
@@ -775,6 +782,9 @@ function authoredFloorGeometry(
   return { geometry, trianglePartIds, partRanges };
 }
 
+const deferGeometry = Symbol('defer station geometry');
+type StationQuality = 'balanced' | 'high' | 'ultra';
+
 /** An owner exposes only foot origins on exact station-owned pedestrian floors.
  * Direction changes select the actual platform level and side independently. */
 export class SkyTrainStationOwner {
@@ -815,7 +825,7 @@ export class SkyTrainStationOwner {
   constructor(
     data: RuntimeStationData,
     heightAt: (x: number, z: number) => number,
-    quality: 'balanced' | 'high' | 'ultra' = 'balanced',
+    quality: StationQuality | typeof deferGeometry = 'balanced',
     readonly openWorld = false,
     streetHeightAt: (x: number, z: number) => number = heightAt,
   ) {
@@ -901,11 +911,37 @@ export class SkyTrainStationOwner {
       this.layerMap.set(f.id, i + 1);
     });
     this.floors = floors;
-    this.build(quality);
-    this.bridge.visible = false;
-    this.bridge.name = 'conditional-passenger-threshold';
     this.resources.add(this.bridge.geometry);
     this.resources.add(this.bridge.material);
+    if (quality !== deferGeometry) finishSteps(this.geometrySteps(quality));
+  }
+  static *createSteps(
+    data: RuntimeStationData,
+    heightAt: (x: number, z: number) => number,
+    quality: StationQuality,
+    streetHeightAt?: (x: number, z: number) => number,
+  ): Generator<void, SkyTrainStationOwner> {
+    const owner = new SkyTrainStationOwner(
+      data,
+      heightAt,
+      deferGeometry,
+      true,
+      streetHeightAt,
+    );
+    let complete = false;
+    try {
+      yield;
+      yield* owner.geometrySteps(quality);
+      complete = true;
+      return owner;
+    } finally {
+      if (!complete) owner.dispose();
+    }
+  }
+  private *geometrySteps(quality: StationQuality) {
+    yield* this.buildSteps(quality);
+    this.bridge.visible = false;
+    this.bridge.name = 'conditional-passenger-threshold';
     this.group.add(this.bridge);
     this.buildBoardingMarker();
     this.group.updateMatrixWorld(true);
@@ -1798,7 +1834,7 @@ export class SkyTrainStationOwner {
     this.resources.add(material);
     this.resources.add(geometry);
   }
-  private buildAuthoredInterior() {
+  private *authoredInteriorSteps() {
     // These parts are the station-specific architectural model. Do not invent
     // corridors, extra escalator lanes, ticket readers or platform enclosures
     // around a graph which already describes those spaces explicitly.
@@ -1823,6 +1859,7 @@ export class SkyTrainStationOwner {
     this.resources.add(geometry);
     let discGeometry: THREE.BufferGeometry | undefined;
     for (const [key, items] of groups) {
+      yield;
       const name = items[0].material,
         color = palette[name] ?? palette.concrete,
         metal = ['steel', 'stainless', 'escalator'].includes(name),
@@ -1871,7 +1908,7 @@ export class SkyTrainStationOwner {
         finish ||
         items.some((part) => part.renderFloorSurfaceId !== undefined)
       ) {
-        const baked = authoredFloorGeometry(
+        const baked = yield* authoredFloorGeometrySteps(
             items,
             this.geometryData.floors,
             geometry,
@@ -1923,7 +1960,8 @@ export class SkyTrainStationOwner {
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       let minimumY = Infinity;
-      items.forEach((part, index) => {
+      for (const [index, part] of items.entries()) {
+        if (index && index % 512 === 0) yield;
         if (part.quaternion) rotation.fromArray(part.quaternion);
         else
           rotation.setFromAxisAngle(
@@ -1941,7 +1979,7 @@ export class SkyTrainStationOwner {
             minimumY,
             baseGeometry.boundingBox!.clone().applyMatrix4(matrix).min.y,
           );
-      });
+      }
       mesh.computeBoundingSphere();
       if (mesh.userData.stationOverhead)
         this.overheadMeshes.push({ mesh, minimumY });
@@ -1988,7 +2026,8 @@ export class SkyTrainStationOwner {
       this.resources.add(material);
       this.group.add(mesh);
     }
-    for (const sign of this.geometryData.signs ?? [])
+    for (const sign of this.geometryData.signs ?? []) {
+      yield;
       this.sign(
         sign.text,
         sign.position,
@@ -2000,6 +2039,7 @@ export class SkyTrainStationOwner {
         false,
         sign.layout,
       );
+    }
     // Emissive luminaires make the authored fixture pattern visible; bounded
     // local fill lights illuminate the occupied platform without changing city
     // exposure or creating a light for every individual fluorescent strip.
@@ -2016,9 +2056,9 @@ export class SkyTrainStationOwner {
       this.group.add(light);
     }
   }
-  private build(quality: 'balanced' | 'high' | 'ultra') {
+  private *buildSteps(quality: StationQuality) {
     if (this.geometryData.authoredInterior) {
-      this.buildAuthoredInterior();
+      yield* this.authoredInteriorSteps();
       return;
     }
     const parts: StationPart[] = this.geometryData.parts
@@ -2554,6 +2594,7 @@ export class SkyTrainStationOwner {
       ...new Set(this.geometryData.platforms.map((p) => p.surfaceId)),
     ].map((id) => this.floorMap.get(id)!);
     for (const [index, f] of platformFloors.entries()) {
+      yield;
       const bounds = new THREE.Box3().setFromPoints(
           f.vertices.map((v) => new THREE.Vector3(...v)),
         ),
@@ -2701,6 +2742,7 @@ export class SkyTrainStationOwner {
       }
     }
     for (const e of this.geometryData.entrances) {
+      yield;
       if (this.openWorld) {
         const direction = this.streetAccess?.entrances.find(
           (entry) => entry.id === e.id,
@@ -2768,6 +2810,7 @@ export class SkyTrainStationOwner {
     const geometry = new THREE.BoxGeometry(1, 1, 1);
     this.resources.add(geometry);
     for (const [name, items] of groups) {
+      yield;
       const glazing = name === 'lobbyGlazing';
       const color = (glazing ? palette.glass : palette[name]) ?? palette.concrete;
       const material =
@@ -2918,22 +2961,58 @@ export class SkyTrainStations {
     const pending = this.ownerRequests.get(id);
     if (pending) return pending;
     const request = this.describe(id)
-      .then((data) => {
+      .then(async (data) => {
         if (this.disposed) throw new Error('Station load superseded');
-        const release = this.options.prepareOwner?.(data);
-        try {
-          const owner = new SkyTrainStationOwner(
+        let release = this.options.prepareOwner?.(data);
+        let restoreOnPublish = false;
+        // The synchronous constructor samples the new entrance against the
+        // real street. After that, retain the visible hall's floor and collision
+        // policy until both the new geometry and its programs are complete.
+        const keepVisibleHall = () => {
+          if (id !== 'waterfront' || !release) return;
+          const restore = release;
+          release = undefined;
+          restore();
+          restoreOnPublish = true;
+        };
+        const build: Generator<void, SkyTrainStationOwner | undefined> =
+          SkyTrainStationOwner.createSteps(
             data,
             this.options.heightAt,
             quality,
-            true,
             this.options.streetHeightAt,
           );
+        let owner: SkyTrainStationOwner | undefined;
+        try {
+          const nextFrame = this.options.nextFrame;
+          owner = nextFrame
+            ? await runSteps(build, async () => {
+                keepVisibleHall();
+                await nextFrame();
+                return !this.disposed;
+              })
+            : finishSteps(build);
+          if (!owner || this.disposed) throw new Error('Station load superseded');
+          if (this.options.warmOwner) {
+            keepVisibleHall();
+            const warming = this.options.warmOwner(owner.group);
+            if (warming) await warming;
+            if (this.disposed) throw new Error('Station load superseded');
+          }
+          if (restoreOnPublish) release = this.options.prepareOwner?.(data);
           this.ownersById.set(id, owner);
           if (release) this.ownerReleases.set(id, release);
           this.options.scene?.add(owner.group);
           return owner;
         } catch (error) {
+          // A rejecting frame callback can interrupt the generator while it
+          // still owns a private group. Closing it runs its disposal handler.
+          build.return(undefined);
+          if (owner) {
+            this.ownersById.delete(id);
+            this.ownerReleases.delete(id);
+            owner.dispose();
+          }
           release?.();
           throw error;
         }

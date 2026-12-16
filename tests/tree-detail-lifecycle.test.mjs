@@ -70,6 +70,7 @@ const selection = compile('../lib/city/tree-selection.ts'),
   { DetailedTrees } = await import(
     compile('../lib/city/detailed-trees.ts', {
       three: fakeThree,
+      './progressive-textures': cityModule('progressive-textures'),
       './tree-selection': selection,
       './assets/tree-geometry': fakeFactory,
       './assets/mature-trees': fakeMatureTrees,

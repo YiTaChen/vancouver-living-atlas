@@ -3,6 +3,8 @@ import type { CityEngine } from './engine';
 import { SiwashRockDetail } from './siwash-rock-detail';
 import { readPositions } from './startup-vertices';
 import { wetlandMap, mapWetlandUV } from './beaver-lake-wetland';
+import { StartupLandmarks } from './startup-landmarks';
+import { districtLighting } from './startup-street-lighting';
 
 type Surface = {
   emissive?: number;
@@ -57,14 +59,58 @@ export class RegionMeshes {
   private depth = new T.MeshDepthMaterial();
   private rock?: SiwashRockDetail;
   private camera: T.Camera;
+  private landmarks: StartupLandmarks;
 
-  constructor(private city: CityEngine) {
+  constructor(
+    private city: CityEngine,
+    invalidate: () => void = () => {},
+  ) {
     clipCell(this.depth);
     this.camera = city.camera;
+    this.landmarks = new StartupLandmarks(city, invalidate);
   }
 
-  private material(surface: Surface) {
-    const key = JSON.stringify(surface);
+  setLandmarks(entries: unknown) {
+    this.landmarks.configure(entries);
+  }
+
+  showLandmarks(scene: T.Scene, cells: readonly { x: number; z: number }[]) {
+    this.landmarks.show(scene, cells);
+  }
+
+  get landmarksReady() {
+    return this.landmarks.ready;
+  }
+
+  submitted() {
+    this.landmarks.submitted();
+  }
+
+  maskBase(s: Parameters<T.Material['onBeforeCompile']>[0], inside: string) {
+    // Only land and landmark layers use this shader. The eight reserved IDs
+    // never participate in the ordinary building owner's district mask.
+    s.uniforms.atlasNative = { value: this.landmarks.mask };
+    s.vertexShader =
+      'uniform float atlasNative[8]; varying float atlasSite;\n' +
+      s.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        atlasSite = floor(wall * .5);
+        if (atlasSite > .5 && atlasNative[int(atlasSite) - 1] > .5)
+          gl_Position = vec4(2.,2.,2.,1.);`,
+      );
+    s.fragmentShader =
+      inside +
+      'varying float atlasSite;\n' +
+      s.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if(atlasSite < .5 && hasRegion(atlasPos.xz)) discard;`,
+      );
+  }
+
+  private material(surface: Surface, parkOnly: boolean) {
+    const key = JSON.stringify([surface, parkOnly]);
     let m = this.materials.get(key);
     if (!m) {
       const common = {
@@ -87,6 +133,8 @@ export class RegionMeshes {
       if (surface.night && m instanceof T.MeshStandardMaterial)
         this.night.set(m, surface.night);
       clipCell(m);
+      if (m instanceof T.MeshStandardMaterial)
+        districtLighting(this.city)?.wrapMaterial(m, { parkOnly });
       this.materials.set(key, m);
     }
     return m;
@@ -102,7 +150,7 @@ export class RegionMeshes {
       offset > buffer.byteLength
     )
       throw Error('Invalid region packet');
-    const layer = (batches: Batch[]) => {
+    const layer = (batches: Batch[], parkOnly: boolean) => {
       if (!Array.isArray(batches)) throw Error('Invalid local mesh layer');
       const group = new T.Group();
       for (const { count, unique, scale, surface } of batches) {
@@ -154,7 +202,7 @@ export class RegionMeshes {
         );
         offset = next + 6 * count;
         if (surface.wetland) mapWetlandUV(g, surface.wetland, meta.x, meta.z);
-        const mesh = new T.Mesh(g, this.material(surface));
+        const mesh = new T.Mesh(g, this.material(surface, parkOnly));
         mesh.castShadow = surface.cast;
         mesh.receiveShadow = surface.receive;
         if (surface.cast) mesh.customDepthMaterial = this.depth;
@@ -162,8 +210,8 @@ export class RegionMeshes {
       }
       return group;
     };
-    const terrain = layer(meta.layers[0]),
-      models = layer(meta.layers[1]);
+    const terrain = layer(meta.layers[0], true),
+      models = layer(meta.layers[1], false);
     if (offset !== buffer.byteLength)
       throw Error('Unexpected local map length');
     if (meta.siwash) {
@@ -190,6 +238,7 @@ export class RegionMeshes {
   update(camera: T.Camera = this.city.camera) {
     this.camera = camera;
     this.rock?.update();
+    this.landmarks.update(camera);
     for (const [m, intensity] of this.night)
       m.emissiveIntensity = this.city.uniforms.night.value * intensity;
   }
@@ -205,6 +254,7 @@ export class RegionMeshes {
   }
 
   dispose() {
+    this.landmarks.dispose();
     this.rock?.dispose();
     this.rock = undefined;
     this.depth.dispose();

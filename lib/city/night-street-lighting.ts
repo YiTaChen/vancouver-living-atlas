@@ -65,6 +65,8 @@ type Material = THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
 type Shader = Parameters<Material['onBeforeCompile']>[0];
 type Wrapper = {
   material: Material;
+  facade: boolean;
+  parkOnly: boolean;
   originalCompile: Material['onBeforeCompile'];
   originalKey: Material['customProgramCacheKey'];
   compile: Material['onBeforeCompile'];
@@ -286,7 +288,8 @@ export class NightStreetLighting {
     }
     this.bytes = new Uint8Array(count * 4);
     let activeTexels = 0;
-    for (let index = 0; index < count; index++) {
+    const texels = roads.length || options.lamps.length ? count : 0;
+    for (let index = 0; index < texels; index++) {
       // Mask only supported receivers, after baking. Adjacent border probes
       // reuse cached geographic points instead of re-testing every lamp overlap.
       if (
@@ -359,6 +362,22 @@ export class NightStreetLighting {
         throw error;
       }
     }
+  }
+
+  // A district can populate a subrectangle of either receiver field. The
+  // runtime lamp indices and damage accumulators stay in the full city.
+  get receiverFields(): readonly NightStreetLighting[] {
+    return this.park ? [this, this.park] : [this];
+  }
+
+  /** Swap the temporary, sparse fields for the live damage-aware owner once.
+   * Restore the original shader first, including on shared road materials. */
+  handoff(target: NightStreetLighting) {
+    if (target === this || this.disposed) return;
+    const wrappers = [...this.wrappers.values()];
+    this.dispose();
+    for (const { material, facade, parkOnly } of wrappers)
+      target.wrapMaterial(material, { facade, parkOnly });
   }
 
   /** Pure uniform changes: street lighting remains active at midnight and no
@@ -517,6 +536,8 @@ export class NightStreetLighting {
     material.needsUpdate = true;
     this.wrappers.set(material, {
       material,
+      facade,
+      parkOnly,
       originalCompile,
       originalKey,
       compile,

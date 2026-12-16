@@ -1,6 +1,7 @@
 /** Original LicenseRef-Vancouver-Living-Atlas-NC-1.0 (see LICENSE; prior MIT grants remain valid) pure prototype. Call only with a verified, contiguous attachment
  * profile. Physical walk/drive permission stays on each path, NOT this sampler.
  * It never changes source XY, invents a connector or falls back to terrain. */
+import { orderedBounds } from './ordered-bounds';
 export interface AttachmentSegment {
   a: readonly [number, number];
   b: readonly [number, number];
@@ -55,11 +56,12 @@ export function createWalkwayAttachment(
   }
   // Preserve route order for ties. Reject distant spans before the
   // projection and both square roots, with a conservative numerical pad.
-  const span = ordered.map((s) => {
+  const span = ordered.map((s, i) => {
     const dx = s.b[0] - s.a[0],
       dz = s.b[1] - s.a[1],
       r = options.maxDistanceM + 1e-6;
     return {
+      i,
       dx,
       dz,
       length: Math.hypot(dx, dz),
@@ -69,21 +71,13 @@ export function createWalkwayAttachment(
       z1: Math.max(s.a[1], s.b[1]) + r,
     };
   });
+  const nearby = orderedBounds(span, (s) => [s.x0, s.z0, s.x1, s.z1], 24, 0);
   return (x: number, z: number): AttachmentHit | undefined => {
     if (![x, z].every(Number.isFinite)) return undefined;
     let result: AttachmentHit | undefined;
-    for (let i = 0; i < ordered.length; i++) {
-      const range = span[i];
-      if (
-        x < range.x0 ||
-        x > range.x1 ||
-        z < range.z0 ||
-        z > range.z1 ||
-        range.length < 1e-8
-      )
-        continue;
-      const s = ordered[i],
-        { dx, dz, length } = range;
+    for (const { i, dx, dz, length } of nearby.query([x, z, x, z])) {
+      if (length < 1e-8) continue;
+      const s = ordered[i];
       const raw = ((x - s.a[0]) * dx + (z - s.a[1]) * dz) / (length * length),
         t = Math.min(1, Math.max(0, raw));
       const distance = Math.hypot(x - s.a[0] - dx * t, z - s.a[1] - dz * t);

@@ -1,9 +1,13 @@
 /** Visible asphalt after the existing northbound exit gate. The original
  * protected floor, permissions, rail openings and endpoint datum stay intact. */
+import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { project } from './geo';
-import { buildCausewayGeometry } from './causeway-geometry';
+import {
+  causewayGeometrySteps,
+  type GeometryResult,
+} from './causeway-geometry';
 import type { SurfaceSegment, XZ } from './causeway-profile';
 import { addStreetMeshes } from './street-meshes';
 import source from './stanley-northbound-exit-source.json';
@@ -49,7 +53,12 @@ function nearestTriangle(x: number, z: number, triangles: readonly number[][]) {
   return best;
 }
 
-export function prepareStanleyNorthboundExit(e: CityEngine) {
+export function prepareStanleyNorthboundExit(
+  ...args: Parameters<typeof prepareStanleyNorthboundExitSteps>
+) {
+  return finishSteps(prepareStanleyNorthboundExitSteps(...args));
+}
+export function* prepareStanleyNorthboundExitSteps(e: CityEngine) {
   const groundTop = (x: number, z: number) => e.data.roadRelief(x, z) + 1.05;
   const canonical = (e.data.causeway.segments as SurfaceSegment[]).filter(
     (s) => s.routeId === source.route.canonicalRouteId,
@@ -57,7 +66,7 @@ export function prepareStanleyNorthboundExit(e: CityEngine) {
   if (!canonical.length)
     throw new Error('Northbound exit requires its original protected approach');
   const last = Math.max(...canonical.map((s) => s.s1));
-  const original = buildCausewayGeometry(canonical, {
+  const original = yield* causewayGeometrySteps(canonical, {
     groundRoadTop: groundTop,
     rails: false,
     paint: false,
@@ -129,7 +138,7 @@ export function prepareStanleyNorthboundExit(e: CityEngine) {
       station += length;
     }
   }
-  const geometry = buildCausewayGeometry(segments, {
+  const geometry = yield* causewayGeometrySteps(segments, {
     groundRoadTop: groundTop,
     sourceTop: (_id, x, z) => height(x, z),
     tapers: [],
@@ -170,7 +179,7 @@ export function prepareStanleyNorthboundExit(e: CityEngine) {
  * Early source-owned path openings consume these exact same road triangles. */
 export function addStanleyNorthboundExit(e: CityEngine) {
   const data = e.data.stanleyNorthboundExit ?? prepareStanleyNorthboundExit(e);
-  const geometry = data.geometry as ReturnType<typeof buildCausewayGeometry>;
+  const geometry = data.geometry as GeometryResult;
   const asphalt = geometry.buffers.asphalt;
   addStreetMeshes(
     e,

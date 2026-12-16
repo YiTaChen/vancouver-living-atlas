@@ -69,6 +69,7 @@ export function lakeSurfaces(
       }),
     );
 }
+const deferred = Symbol();
 export class WaterWorld {
   sea: WaterSurface = {
     id: 'sea',
@@ -88,13 +89,53 @@ export class WaterWorld {
     buildings: FeatureCollection,
     landmarks: FeatureCollection,
     private beachGround?: Pick<BeachGround, 'allowsHull'>,
+    mode?: typeof deferred,
   ) {
     this.surfaces = surfaces;
     this.regional = regionalData.features.flatMap((f) =>
       rings(f).map((p) => p.map((r) => r.map(project))),
     );
-    for (const p of core) this.index(p, 'core');
-    for (const p of this.regional) this.index(p, 'regional');
+    if (mode !== deferred) {
+      const steps = this.populate(buildings, landmarks);
+      while (!steps.next().done) {
+        /* Synchronous controller and offline bake. */
+      }
+    }
+  }
+  static *createSteps(
+    core: number[][][][],
+    regional: FeatureCollection,
+    surfaces: WaterSurface[],
+    buildings: FeatureCollection,
+    landmarks: FeatureCollection,
+    extras: number[][][][],
+    beachGround?: Pick<BeachGround, 'allowsHull'>,
+  ) {
+    const world = new WaterWorld(
+      core,
+      regional,
+      surfaces,
+      buildings,
+      landmarks,
+      beachGround,
+      deferred,
+    );
+    yield* world.populate(buildings, landmarks);
+    let n = 0;
+    for (const p of extras) {
+      world.addObstacle(p);
+      if (++n % 100 === 0) yield;
+    }
+    return world;
+  }
+  private *populate(
+    buildings: FeatureCollection,
+    landmarks: FeatureCollection,
+  ) {
+    let n = 0;
+    for (const p of this.core) yield* this.indexSteps(p, 'core');
+    for (const p of this.regional) yield* this.indexSteps(p, 'regional');
+    yield;
     this.indexSeams();
     const lo = project([-123.23, 49.337]),
       hi = project([-123.087, 49.258]);
@@ -107,8 +148,10 @@ export class WaterWorld {
         [lo[0], lo[1]],
       ],
     ]);
-    for (const s of surfaces) if (s.polygon) this.index(s.polygon);
+    for (const s of this.surfaces) if (s.polygon) this.index(s.polygon);
+    yield;
     for (const f of [...buildings.features, ...landmarks.features]) {
+      if (++n % 100 === 0) yield;
       // Grounded footprint obstacles include over-water terminal/pier massings.
       if (Number(f.properties.minHeight || 0) > 3) continue;
       for (const p of rings(f)) this.addObstacle(p.map((r) => r.map(project)));
@@ -152,10 +195,17 @@ export class WaterWorld {
       }
   }
   index(poly: number[][][], mask?: 'core' | 'regional') {
+    const steps = this.indexSteps(poly, mask);
+    while (!steps.next().done) {
+      /* A queried obstacle must be complete. */
+    }
+  }
+  private *indexSteps(poly: number[][][], mask?: 'core' | 'regional') {
     const low = project([-123.165, 49.315]),
       high = project([-123.095, 49.267]);
     for (const ring of poly)
       for (let i = 0; i < ring.length; i++) {
+        if (i && i % 1024 === 0) yield;
         const a = ring[i],
           b = ring[(i + 1) % ring.length],
           cuts = [0, 1];

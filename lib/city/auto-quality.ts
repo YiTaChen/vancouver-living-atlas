@@ -103,6 +103,54 @@ export class AutoQualityController {
   private maxFrame: number | null = null;
   private lastFrame: number | null = null;
 
+  private opening: FrameSample[] = [];
+  private openingUpgrade = false;
+
+  /** Only the RAF immediately following a submitted local draw qualifies.
+   * On-demand maps may deliberately skip multiple frames between draws. */
+  observeOpening(nowMs: number, frameMs: number, allowHigh: boolean) {
+    if (
+      !Number.isFinite(frameMs) ||
+      frameMs <= 0 ||
+      frameMs >= PAUSE_GAP_MS ||
+      !Number.isFinite(nowMs)
+    ) {
+      this.opening.length = 0;
+      return false;
+    }
+    this.opening.push({ nowMs, frameMs });
+    while (this.opening.length > 90 || this.opening[0].nowMs < nowMs - 2600)
+      this.opening.shift();
+    if (this.opening.length < 22 || nowMs - this.opening[0].nowMs < 950)
+      return false;
+    const sorted = this.opening.map((s) => s.frameMs).sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const tail = sorted[Math.ceil(sorted.length * 0.95) - 1];
+    if (median > 38 && this.scale === 1) {
+      if (this.quality === 'high') {
+        this.failedPromotions++;
+        this.retryAt = this.foregroundMs + 60000;
+        this.change('balanced', 1, 'opening-lower-quality');
+      } else this.change('balanced', 0.8, 'opening-lower-resolution');
+    } else if (
+      allowHigh &&
+      !this.openingUpgrade &&
+      this.quality === 'balanced' &&
+      this.scale === 1 &&
+      this.foregroundMs >= this.retryAt &&
+      this.cap() === 'high' &&
+      median <= 18 &&
+      tail <= 22 &&
+      sorted.at(-1)! < 70
+    ) {
+      this.promotions++;
+      this.openingUpgrade = true;
+      this.change('high', 1, 'opening-raise-quality');
+    } else return false;
+    this.decisions++;
+    return true;
+  }
+
   observe(input: AutoQualityObservation): AutoQualitySnapshot {
     if (!this.validContext(input)) {
       this.excluded++;
@@ -231,6 +279,7 @@ export class AutoQualityController {
   }
 
   private clearTiming(reason: string): void {
+    this.opening.length = 0;
     this.resets++;
     this.lastNow = null;
     this.warmupMs = 0;

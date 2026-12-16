@@ -149,8 +149,11 @@ export function saveRegions(
   // The authored sea stack lies wholly inside one cell. Use its actual
   // three-level factory at runtime instead of flattening it into a batch.
   const rock = e.siwashRock.holder;
+  // Named landmarks use the worker's original materials and complete geometry.
+  // The panorama retains each whole silhouette until its replacement commits.
+  const native = new Set((e.landmarkDetails ?? []).map((site) => site.holder));
   for (const child of e.landmarks.children)
-    if (child !== rock && child !== stationEnvelope)
+    if (child !== rock && child !== stationEnvelope && !native.has(child))
       child.traverseVisible((m) => append(m, 1));
   for (const lod of gardens) {
     lod.updateMatrixWorld(true);
@@ -176,6 +179,7 @@ export function saveRegions(
     const siwash =
       x === 600 * Math.round(rock.position.x / 600) &&
       z === 600 * Math.round(rock.position.z / 600);
+    if (trees.length) district.forest = true;
     district.region = writePack(
       folder,
       'region-' + id++,

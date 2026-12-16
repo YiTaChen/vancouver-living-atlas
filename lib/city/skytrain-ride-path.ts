@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { finishSteps } from './startup-steps';
 import { project } from './geo';
 import { SKYTRAIN_STREET_ENTRANCES } from './skytrain-street-access';
 import {
@@ -333,14 +334,7 @@ class UndergroundCurve extends THREE.Curve<THREE.Vector3> {
   }
 }
 
-/** Every trip retains the GTFS bends and exact authored platform stops. The
- * runtime depth is representative geometry, constrained by the real city
- * heightfield when supplied; it does not claim surveyed tunnel elevations. */
-export class SkyTrainRidePath {
-  private readonly sampleForward = new THREE.Vector3();
-  private readonly sampleRotation = new THREE.Matrix4();
-  private readonly sampleOrigin = new THREE.Vector3();
-  private readonly sampleUp = new THREE.Vector3(0, 1, 0);
+interface RideAlignment {
   readonly curve: THREE.Curve<THREE.Vector3>;
   readonly length: number;
   readonly terrainProfile: {
@@ -350,8 +344,29 @@ export class SkyTrainRidePath {
     stationStructureSamples: number;
     minimumStationRoofClearanceM: number;
   } | null;
+}
+const deferredAlignment = Symbol('deferred alignment');
+
+/** Every trip retains the GTFS bends and exact authored platform stops. The
+ * runtime depth is representative geometry, constrained by the real city
+ * heightfield when supplied; it does not claim surveyed tunnel elevations. */
+export class SkyTrainRidePath {
+  private readonly sampleForward = new THREE.Vector3();
+  private readonly sampleRotation = new THREE.Matrix4();
+  private readonly sampleOrigin = new THREE.Vector3();
+  private readonly sampleUp = new THREE.Vector3(0, 1, 0);
+  private result!: RideAlignment;
+  get curve() {
+    return this.result.curve;
+  }
+  get length() {
+    return this.result.length;
+  }
+  get terrainProfile() {
+    return this.result.terrainProfile;
+  }
   constructor(
-    data: SkyTrainRouteData,
+    data: SkyTrainRouteData | typeof deferredAlignment,
     private readonly line: LineId,
     from: StationId,
     to: StationId,
@@ -360,6 +375,42 @@ export class SkyTrainRidePath {
     heightAt?: HeightAt,
     private readonly stationEnvelopes: readonly StationRailEnvelope[] = [],
   ) {
+    if (data !== deferredAlignment)
+      this.result = finishSteps(this.alignmentSteps(data, from, to, heightAt));
+  }
+
+  /** The same exact clearance sweep runs for audits and live rides. The
+   * scheduler can pause within a long segment without publishing a trial fit. */
+  static *createSteps(
+    data: SkyTrainRouteData,
+    line: LineId,
+    from: StationId,
+    to: StationId,
+    start: SkyTrainStopPose,
+    end: SkyTrainStopPose,
+    heightAt?: HeightAt,
+    stationEnvelopes?: readonly StationRailEnvelope[],
+  ): Generator<void, SkyTrainRidePath> {
+    const path = new SkyTrainRidePath(
+      deferredAlignment,
+      line,
+      from,
+      to,
+      start,
+      end,
+      heightAt,
+      stationEnvelopes,
+    );
+    path.result = yield* path.alignmentSteps(data, from, to, heightAt);
+    return path;
+  }
+  private *alignmentSteps(
+    data: SkyTrainRouteData,
+    from: StationId,
+    to: StationId,
+    heightAt?: HeightAt,
+  ): Generator<void, RideAlignment> {
+    const { line, start, end } = this;
     validateSkyTrainRoutes(data);
     for (const pose of [start, end])
       if (
@@ -395,8 +446,9 @@ export class SkyTrainRidePath {
     // Source vertices can be densely clustered around a bend. A fine source
     // lookup prevents their uneven parameter spacing from changing ride speed.
     sourceCurve.arcLengthDivisions = 12000;
-    const sourceLength = sourceCurve.getLength(),
-      join = Math.min(340, sourceLength * 0.42),
+    const sourceLength = sourceCurve.getLength();
+    yield;
+    const join = Math.min(340, sourceLength * 0.42),
       fraction = join / sourceLength,
       startXZ = new THREE.Vector3(start.position.x, 0, start.position.z),
       endXZ = new THREE.Vector3(end.position.x, 0, end.position.z),
@@ -453,14 +505,20 @@ export class SkyTrainRidePath {
     }
     base.add(new THREE.LineCurve3(last, endXZ));
     base.arcLengthDivisions = 6000;
-    this.curve = new UndergroundCurve(
+    // Warm the component lengths separately from the assembled parameter
+    // lookup consumed by getPointAt. Each remains cached by Three.
+    base.getLength();
+    yield;
+    base.getLengths();
+    yield;
+    let curve = new UndergroundCurve(
       base,
       start.position.y,
       end.position.y,
       lead,
       0,
     );
-    this.terrainProfile = null;
+    let terrainProfile: RideAlignment['terrainProfile'] = null;
     if (heightAt && ![from, to].includes('main-street-science-world')) {
       const sampleCount = Math.ceil(base.getLength()),
         stock = SKYTRAIN_SERVICE_STOCK[line],
@@ -513,18 +571,20 @@ export class SkyTrainRidePath {
           minimumStationRoof = Infinity,
           stationSamples = 0,
           maximumPitch = 0;
-        const candidateLength = candidate.getLength(),
-          // Across a complete trip each real car traverses this union of arc
-          // distances, including the exact tangent extensions beyond stops.
-          // Sampling the union once also avoids rechecking four overlapping
-          // car-centre ranges. It matches the renderer's sampleDistance poses.
-          firstCar = Math.min(...stock.carOffsetsM),
+        const candidateLength = candidate.getLength();
+        yield;
+        // Across a complete trip each real car traverses this union of arc
+        // distances, including the exact tangent extensions beyond stops.
+        // Sampling the union once also avoids rechecking four overlapping
+        // car-centre ranges. It matches the renderer's sampleDistance poses.
+        const firstCar = Math.min(...stock.carOffsetsM),
           lastCar = Math.max(...stock.carOffsetsM),
           arcStart = firstCar,
           arcSpan = candidateLength + lastCar - firstCar,
           carSamples = Math.max(sampleCount, Math.ceil(arcSpan)),
           carLongitudinalCount = Math.ceil(2 * stock.carHalfLengthM);
         for (let i = 0; i <= carSamples; i++) {
+          if (i && i % 24 === 0) yield;
           this.sampleCurveDistance(
             candidate,
             candidateLength,
@@ -577,8 +637,8 @@ export class SkyTrainRidePath {
           if (minimum < 0.25) break;
         }
         if (minimum >= 0.25) {
-          this.curve = candidate;
-          this.terrainProfile = {
+          curve = candidate;
+          terrainProfile = {
             depressionM: depression,
             minimumTubeClearanceM: minimum,
             maximumPitchDegrees: maximumPitch,
@@ -594,7 +654,7 @@ export class SkyTrainRidePath {
           'SkyTrain terrain clearance cannot preserve station stops',
         );
     }
-    this.length = this.curve.getLength();
+    return { curve, length: curve.getLength(), terrainProfile };
   }
   private trainRoofHeight(line: LineId) {
     // Conservative top of the current authored GLB stock above its rail datum;

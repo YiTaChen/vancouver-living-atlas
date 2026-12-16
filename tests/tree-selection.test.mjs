@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cityModule } from './helpers/city-modules.mjs';
-const { TreeSelection, TreeAssetBarrier } = await import(
-  cityModule('tree-selection')
-);
+const { TreeSelection } = await import(cityModule('tree-selection'));
 const baseline = (trees, x, y, z, r, k) =>
   trees
     .map((t, ordinal) => ({
@@ -71,7 +69,7 @@ test('height uses the same canopy-centre distance and results retain original ob
   assert.equal(JSON.stringify(t), before);
   assert.equal(g.nearest(0, 500, 0, 170, 2).length, 0);
 });
-test('invalid and huge-radius queries terminate safely; no texture barrier reveals a partial load', () => {
+await test('invalid and huge-radius queries terminate safely', () => {
   const g = new TreeSelection(trees);
   for (const args of [
     [NaN, 0, 0, 100, 10],
@@ -81,16 +79,4 @@ test('invalid and huge-radius queries terminate safely; no texture barrier revea
     assert.deepEqual(g.nearest(...args), []);
   assert.equal(g.nearest(0, 0, 0, 1e10, 2).length, 2);
   assert.throws(() => new TreeSelection([], 0));
-  const a = new TreeAssetBarrier();
-  assert.equal(a.ready, false);
-  a.settle('leaf', true);
-  assert.equal(a.ready, false);
-  a.settle('bark', true);
-  assert.equal(a.ready, true);
-  const b = new TreeAssetBarrier();
-  b.settle('bark', false);
-  b.settle('leaf', true);
-  assert.equal(b.ready, false);
-  b.settle('bark', true);
-  assert.equal(b.ready, false);
 });

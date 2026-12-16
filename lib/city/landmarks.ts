@@ -2,7 +2,7 @@ import { finishSteps } from './startup-steps';
 import * as THREE from 'three';
 import { SECONDARY_LANDMARK_PLACEMENTS } from './assets/secondary-landmarks';
 import { VANCOUVER_HOUSE_CONTRACT } from './assets/vancouver-house';
-import { LandmarkDetail } from './landmark-detail';
+import { cityLandmark } from './landmark-detail';
 import { SiwashRockDetail } from './siwash-rock-detail';
 import {
   createLandmarkGroundSampler,
@@ -18,7 +18,7 @@ import { createConventionPlatformSampler } from './convention-platform';
 import { MARINE_ENTRY_CONTRACT } from './assets/marine-entry';
 import { SCIENCE_ENTRY_CONTRACT } from './assets/science-entry';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { project, hash } from './geo';
+import { project } from './geo';
 import type { CityEngine } from './engine';
 import { CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
 
@@ -59,7 +59,9 @@ class Builder {
     if (this.collisionScope) {
       g.computeBoundingBox();
       (this.engine.data.flightBridgeVolumes ||= []).push({
-        matrix: world.toArray(), min: g.boundingBox!.min.toArray(), max: g.boundingBox!.max.toArray(),
+        matrix: world.toArray(),
+        min: g.boundingBox!.min.toArray(),
+        max: g.boundingBox!.max.toArray(),
       });
     }
     g.applyMatrix4(world);
@@ -243,11 +245,7 @@ export function* landmarkSteps(engine: CityEngine) {
     yield;
     const plan = plans.find((plan) => plan.kind === kind)!;
     engine.landmarkDetails.push(
-      new LandmarkDetail(
-        engine,
-        (detail) => createWorkerLandmark(detail, plan),
-        plan,
-      ),
+      cityLandmark(engine, plan, () => createWorkerLandmark(false, plan)),
     );
   }
   const site = CIVIC_LANDMARK_SITES['central-library'];
@@ -260,11 +258,8 @@ export function* landmarkSteps(engine: CityEngine) {
   plans.push(libraryPlan);
   engine.data.landmarkGroundPlans = plans;
   yield;
-  const libraryExterior = new LandmarkDetail(
-    engine,
-    (detail) => createWorkerLandmark(detail, libraryPlan),
-    libraryPlan,
-    site.detailDistance,
+  const libraryExterior = cityLandmark(engine, libraryPlan, () =>
+    createWorkerLandmark(false, libraryPlan),
   );
   yield;
   engine.landmarkDetails.push(libraryExterior);
@@ -333,7 +328,7 @@ function bridge(
         for (let i = 0; i <= 40; i++) {
           const z = start + ((end - start) * i) / 40,
             t = (z - south) / 472;
-          let y =
+          const y =
             section === 1
               ? deck + 10 + 52 * Math.pow((t - 0.5) * 2, 2)
               : section === 0

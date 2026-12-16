@@ -4,7 +4,10 @@ export interface SceneProgramPreparationOptions {
   signal?: AbortSignal;
   unavailable?: () => boolean;
   targetScene?: THREE.Scene;
+  /** For streamed additions, leave existing programs to their current owners. */
+  onlyNew?: boolean;
   pollMs?: number;
+  pollBudgetMs?: number;
   timeoutMs?: number;
 }
 
@@ -27,6 +30,9 @@ export async function prepareScenePrograms(
   const unavailable = () =>
     options.signal?.aborted || options.unavailable?.() || gl.isContextLost();
   if (unavailable()) throw aborted();
+  const previous = options.onlyNew
+    ? new Set(renderer.info.programs?.map((entry) => entry.program))
+    : undefined;
   renderer.compile(scene, camera, options.targetScene);
   if (unavailable()) throw aborted();
   const pending = new Map<WebGLProgram, string>();
@@ -34,8 +40,10 @@ export async function prepareScenePrograms(
   // The renderer.info array itself also changes as streaming releases resources.
   for (const entry of renderer.info.programs ?? []) {
     const program = entry.program as WebGLProgram | undefined;
-    if (program) pending.set(program, entry.name || `program ${entry.id}`);
+    if (program && !previous?.has(program))
+      pending.set(program, entry.name || `program ${entry.id}`);
   }
+  if (!pending.size) return;
   const extension = gl.getExtension('KHR_parallel_shader_compile');
   const pollMs = bounded(options.pollMs, 10, 1, 1000);
   const timeoutMs = bounded(options.timeoutMs, 120000, 1, 600000);
@@ -61,7 +69,18 @@ export async function prepareScenePrograms(
           finish(aborted());
           return;
         }
+        // Native program queries may synchronize with a busy driver. Give
+        // the camera another frame between slices, and rotate incomplete
+        // handles so they cannot starve later links.
+        const until = performance.now() + (options.pollBudgetMs ?? Infinity);
+        let count = pending.size;
+        let sliced = false;
         for (const [program, label] of pending) {
+          if (count-- === 0) break;
+          if (performance.now() >= until) {
+            sliced = true;
+            break;
+          }
           if (!gl.isProgram(program)) {
             pending.delete(program);
             continue;
@@ -69,8 +88,11 @@ export async function prepareScenePrograms(
           if (
             extension &&
             !gl.getProgramParameter(program, extension.COMPLETION_STATUS_KHR)
-          )
+          ) {
+            pending.delete(program);
+            pending.set(program, label);
             continue;
+          }
           if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
             const log = gl.getProgramInfoLog(program)?.trim().slice(0, 2000);
             throw new Error(
@@ -92,13 +114,14 @@ export async function prepareScenePrograms(
           );
           return;
         }
-        timer = setTimeout(poll, Math.min(pollMs, remaining));
+        timer = setTimeout(poll, sliced ? 0 : Math.min(pollMs, remaining));
       } catch (error) {
         finish(error);
       }
     };
     options.signal?.addEventListener('abort', onAbort, { once: true });
-    poll();
+    if (options.pollBudgetMs) timer = setTimeout(poll, 0);
+    else poll();
   });
 }
 

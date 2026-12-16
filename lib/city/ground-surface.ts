@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { finishSteps } from './startup-steps';
 
 /** Same explicit floor set for walking and map placement. Elevated routes are
  * picked through their source-owned proxies, never through this ground list. */
@@ -20,6 +21,9 @@ export interface GroundSurfaceIndexOptions {
    * Disabled by default so local/interior/navigation indices retain their
    * original allocation and arithmetic path. */
   cacheEdgeTolerances?: boolean;
+  /** Small road-only cells avoid probing a whole city block for each corner
+   * of a paint stripe. Preserve the coarser grid for large terrain triangles. */
+  cellMetres?: 16 | 64;
 }
 
 /** Static, explicitly selected ground meshes; world metres, Y up.
@@ -34,18 +38,51 @@ function cellKey(x: number, z: number) {
     : `${x},${z}`;
 }
 export class GroundSurfaceIndex {
-  private static readonly CELL = 64;
-  private readonly vertices: Float64Array;
-  private readonly triangles: Uint32Array;
-  private readonly inverseAreas: Float64Array;
-  private readonly edgeTolerances: Float64Array | null;
-  readonly edgeCacheBytes: number;
+  private readonly cellMetres: number;
   private readonly cells = new Map<string, number[]>();
+  private vertices!: Float64Array;
+  private triangles!: Uint32Array;
+  private inverseAreas!: Float64Array;
+  private edgeTolerances!: Float64Array | null;
+  private base?: GroundSurfaceIndex;
+  get edgeCacheBytes(): number {
+    return (
+      (this.edgeTolerances?.byteLength ?? 0) + (this.base?.edgeCacheBytes ?? 0)
+    );
+  }
+
+  /** Local floors can change while a bus queries ground on every frame.
+   * Keep one immutable base and replace only its small local layer. */
+  withLocalFloors(meshes: THREE.Mesh[]) {
+    const layer = new GroundSurfaceIndex(meshes);
+    layer.base = this.base ?? this;
+    return layer;
+  }
 
   constructor(
     meshes: THREE.Mesh[],
     obstructionMeshes: THREE.Mesh[] = [],
     options: GroundSurfaceIndexOptions = {},
+  ) {
+    this.cellMetres = options.cellMetres === 16 ? 16 : 64;
+    finishSteps(this.indexSteps(meshes, obstructionMeshes, options));
+  }
+
+  /** Keep the partial buffers private until all world-space bins are ready. */
+  static *createSteps(
+    meshes: THREE.Mesh[],
+    obstructionMeshes: THREE.Mesh[] = [],
+    options: GroundSurfaceIndexOptions = {},
+  ): Generator<void, GroundSurfaceIndex> {
+    const index = new GroundSurfaceIndex([], [], options);
+    yield* index.indexSteps(meshes, obstructionMeshes, options);
+    return index;
+  }
+
+  private *indexSteps(
+    meshes: THREE.Mesh[],
+    obstructionMeshes: THREE.Mesh[],
+    options: GroundSurfaceIndexOptions,
   ) {
     // De-duplicate references so shared scene traversal results do not double
     // every road. Separate meshes sharing a geometry still have own transforms.
@@ -77,12 +114,17 @@ export class GroundSurfaceIndex {
     let used = 0;
     const bins = new Map<string | number, number[]>();
     const p = new THREE.Vector3();
-    let vertexOffset = 0;
+    let vertexOffset = 0,
+      work = 0;
     for (const mesh of usable) {
       mesh.updateWorldMatrix(true, false);
       const geometry = mesh.geometry,
         position = geometry.getAttribute('position');
       for (let i = 0; i < position.count; i++) {
+        if (++work >= 8192) {
+          work = 0;
+          yield;
+        }
         p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
         const offset = (vertexOffset + i) * 3;
         this.vertices[offset] = p.x;
@@ -98,6 +140,10 @@ export class GroundSurfaceIndex {
         count === Infinity ? available : first + Math.max(0, Math.trunc(count)),
       );
       for (let i = first; i + 2 < end; i += 3) {
+        if ((work += 4) >= 8192) {
+          work = 0;
+          yield;
+        }
         const ia = index ? index.getX(i) : i,
           ib = index ? index.getX(i + 1) : i + 1,
           ic = index ? index.getX(i + 2) : i + 2;
@@ -155,18 +201,29 @@ export class GroundSurfaceIndex {
           Number.isFinite(1 / area)
             ? 1 / area
             : 0;
-        const x0 = Math.floor(
-          (Math.min(ax, bx, cx) - 0.0005) / GroundSurfaceIndex.CELL,
-        );
-        const x1 = Math.floor(
-          (Math.max(ax, bx, cx) + 0.0005) / GroundSurfaceIndex.CELL,
-        );
-        const z0 = Math.floor(
-          (Math.min(az, bz, cz) - 0.0005) / GroundSurfaceIndex.CELL,
-        );
-        const z1 = Math.floor(
-          (Math.max(az, bz, cz) + 0.0005) / GroundSurfaceIndex.CELL,
-        );
+        const minX = Math.min(ax, bx, cx),
+          maxX = Math.max(ax, bx, cx),
+          minZ = Math.min(az, bz, cz),
+          maxZ = Math.max(az, bz, cz);
+        let x0 = Math.floor((minX - 0.0005) / 64),
+          x1 = Math.floor((maxX + 0.0005) / 64),
+          z0 = Math.floor((minZ - 0.0005) / 64),
+          z1 = Math.floor((maxZ + 0.0005) / 64);
+        if (this.cellMetres === 16) {
+          // Half-millimetre barycentric edge tolerances can extend well past
+          // a very sharp tip. Bound the sum of the three tolerances using
+          // perimeter <= 2 * (width + depth), then clamp to original 64 m
+          // bins. A naive 0.5 mm AABB here loses valid asphalt samples.
+          const width = maxX - minX,
+            depth = maxZ - minZ;
+          const expansion = 0.001 * Math.abs(inverseArea) * (width + depth);
+          const dx = Math.max(0.0005, width * expansion),
+            dz = Math.max(0.0005, depth * expansion);
+          x0 = Math.max(4 * x0, Math.floor((minX - dx) / 16));
+          x1 = Math.min(4 * x1 + 3, Math.floor((maxX + dx) / 16));
+          z0 = Math.max(4 * z0, Math.floor((minZ - dz) / 16));
+          z1 = Math.min(4 * z1 + 3, Math.floor((maxZ + dz) / 16));
+        }
         // Unsafe integer cell coordinates cannot be advanced reliably by x++.
         if (
           !Number.isSafeInteger(x0) ||
@@ -206,20 +263,19 @@ export class GroundSurfaceIndex {
     this.triangles = triangleIndices.subarray(0, used * 3);
     this.inverseAreas = inverseAreas.subarray(0, used);
     this.edgeTolerances = edgeTolerances?.subarray(0, used * 3) ?? null;
-    this.edgeCacheBytes = this.edgeTolerances?.byteLength ?? 0;
   }
 
   /** Highest triangle height at XZ within anchorY ±4m, or undefined.
-   * Only candidates in the queried 64m cell are examined; no raycast/all-city scan.
+   * Only candidates in the queried cell are examined; no raycast/all-city scan.
    */
   sample(x: number, z: number, anchorY: number): number | undefined {
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(anchorY))
       return undefined;
     const cell = this.cells.get(
-      `${Math.floor(x / GroundSurfaceIndex.CELL)},${Math.floor(z / GroundSurfaceIndex.CELL)}`,
+      `${Math.floor(x / this.cellMetres)},${Math.floor(z / this.cellMetres)}`,
     );
-    if (!cell) return undefined;
-    let highest: number | undefined;
+    let highest = this.base?.sample(x, z, anchorY);
+    if (!cell) return highest;
     const vertices = this.vertices,
       edgeTolerances = this.edgeTolerances;
     for (const id of cell) {
@@ -286,12 +342,12 @@ export class GroundSurfaceIndex {
       ![lo.x, lo.y, lo.z, hi.x, hi.y, hi.z].every(Number.isFinite)
     )
       return [];
-    const x0 = Math.floor(lo.x / GroundSurfaceIndex.CELL),
-      x1 = Math.floor(hi.x / GroundSurfaceIndex.CELL),
-      z0 = Math.floor(lo.z / GroundSurfaceIndex.CELL),
-      z1 = Math.floor(hi.z / GroundSurfaceIndex.CELL);
+    const x0 = Math.floor(lo.x / this.cellMetres),
+      x1 = Math.floor(hi.x / this.cellMetres),
+      z0 = Math.floor(lo.z / this.cellMetres),
+      z1 = Math.floor(hi.z / this.cellMetres);
     if (![x0, x1, z0, z1].every(Number.isSafeInteger)) return [];
-    const result: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [],
+    const result = this.base?.trianglesInBounds(bounds) ?? [],
       seen = new Set<number>(),
       vertices = this.vertices;
     for (let x = x0; x <= x1; x++)
@@ -345,32 +401,69 @@ export class GroundSurfaceIndex {
       Math.hypot(to[0] - from[0], to[1] - from[1]) > 16
     )
       return false;
-    const x0 = Math.floor(
-        (Math.min(from[0], to[0]) - 0.0005) / GroundSurfaceIndex.CELL,
-      ),
-      x1 = Math.floor(
-        (Math.max(from[0], to[0]) + 0.0005) / GroundSurfaceIndex.CELL,
-      ),
-      z0 = Math.floor(
-        (Math.min(from[1], to[1]) - 0.0005) / GroundSurfaceIndex.CELL,
-      ),
-      z1 = Math.floor(
-        (Math.max(from[1], to[1]) + 0.0005) / GroundSurfaceIndex.CELL,
-      );
+    const intervals: [number, number][] = [];
+    const budget =
+      this.base?.coverageIntervals(
+        from,
+        to,
+        anchorY,
+        maxHeightDeltaM,
+        intervals,
+        16_384,
+      ) ?? 16_384;
     if (
-      ![x0, x1, z0, z1].every(Number.isSafeInteger) ||
-      (x1 - x0 + 1) * (z1 - z0 + 1) > 16
+      budget < 0 ||
+      this.coverageIntervals(
+        from,
+        to,
+        anchorY,
+        maxHeightDeltaM,
+        intervals,
+        budget,
+      ) < 0
     )
       return false;
+    intervals.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    let covered = 0;
+    for (const [low, high] of intervals) {
+      if (low > covered + 1e-8) return false;
+      covered = Math.max(covered, high);
+      if (covered >= 1 - 1e-8) return true;
+    }
+    return false;
+  }
+
+  /** Append intervals before testing coverage so a walk can cross the seam.
+   * Both sources share one candidate limit, including obstruction triangles. */
+  private coverageIntervals(
+    from: readonly [number, number],
+    to: readonly [number, number],
+    anchorY: number,
+    maxHeightDeltaM: number,
+    intervals: [number, number][],
+    budget: number,
+  ) {
+    // The rejection limit is part of the collision contract. Enumerate the
+    // same 64 m candidate tiles even when sample() uses finer paint bins.
+    const tile = 64,
+      bins = tile / this.cellMetres;
+    const x0 = Math.floor((Math.min(from[0], to[0]) - 0.0005) / tile),
+      x1 = Math.floor((Math.max(from[0], to[0]) + 0.0005) / tile),
+      z0 = Math.floor((Math.min(from[1], to[1]) - 0.0005) / tile),
+      z1 = Math.floor((Math.max(from[1], to[1]) + 0.0005) / tile);
+    if (
+      ![x0, x1, z0, z1].every((n) => Number.isSafeInteger(n * bins)) ||
+      (x1 - x0 + 1) * (z1 - z0 + 1) > 16
+    )
+      return -1;
     const ids = new Set<number>();
-    for (let x = x0; x <= x1; x++)
-      for (let z = z0; z <= z1; z++)
+    for (let x = x0 * bins; x < (x1 + 1) * bins; x++)
+      for (let z = z0 * bins; z < (z1 + 1) * bins; z++)
         for (const id of this.cells.get(`${x},${z}`) || []) {
           ids.add(id);
-          if (ids.size > 16_384) return false;
+          if (ids.size > budget) return -1;
         }
-    const intervals: [number, number][] = [],
-      vertices = this.vertices,
+    const vertices = this.vertices,
       edgeTolerances = this.edgeTolerances;
     const dx = to[0] - from[0],
       dz = to[1] - from[1];
@@ -424,13 +517,6 @@ export class GroundSurfaceIndex {
       )
         intervals.push([Math.max(0, low), Math.min(1, high)]);
     }
-    intervals.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-    let covered = 0;
-    for (const [low, high] of intervals) {
-      if (low > covered + 1e-8) return false;
-      covered = Math.max(covered, high);
-      if (covered >= 1 - 1e-8) return true;
-    }
-    return false;
+    return budget - ids.size;
   }
 }

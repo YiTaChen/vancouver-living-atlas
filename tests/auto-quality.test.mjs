@@ -409,3 +409,21 @@ test('resetting the clock origin preserves quality and permits later bounded cha
   assert.equal(h.policy.snapshot().changes, changes + 1);
   assert.equal(h.policy.snapshot().resolutionScale, 0.8);
 });
+
+await test('opening samples need steady rendered frames, respect caps and can back off', () => {
+  const policy = new AutoQualityController();
+  let now = 0;
+  const play = (count, frameMs, allowed) => {
+    for (let i = 0; i < count; i++)
+      policy.observeOpening((now += 55), frameMs, allowed);
+    return policy.snapshot();
+  };
+  assert.equal(play(50, 16, false).quality, 'balanced');
+  policy.resetTiming();
+  assert.equal(play(21, 16, true).quality, 'balanced');
+  assert.equal(play(5, 16, true).quality, 'high');
+  assert.equal(play(25, 49, true).quality, 'balanced');
+  assert.equal(play(65, 16, true).quality, 'balanced');
+  assert.equal(policy.snapshot().highPromotions, 1);
+  assert.equal(play(65, 55, false).resolutionScale, 0.8);
+});

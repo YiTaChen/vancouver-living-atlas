@@ -150,7 +150,7 @@ try {
         requests.includes('buildings.geojson'),
     );
     assert.deepEqual(
-      requests.filter((f) => f.startsWith('detail-')),
+      requests.filter((f) => f.startsWith('detail-')).slice(0, 2),
       [a.file, b.file],
     );
   }
@@ -197,13 +197,11 @@ try {
     1,
     'revisited B should be cached',
   );
-  // Reject a mismatched tile without delaying the road layer. An explicit
+  // Reject a mismatched tile without delaying the road layer. An automatic
   // retry must reuse the road and fetch just the one missing region.
   await click('downtown');
   await mark('atlas.region-fallback.' + downtown.region.file);
   await mark('atlas.detail-rendered.downtown');
-  await page.waitForTimeout(150);
-  await click('downtown');
   await mark('atlas.region-rendered.' + downtown.region.file);
   assert.equal(requests.filter((f) => f === downtown.region.file).length, 2);
   assert.equal(requests.filter((f) => f === downtown.file).length, 1);

@@ -1,7 +1,8 @@
 /** Exact primary Park Drive -> northbound Causeway ramp. It owns one finite
  * ground entry, a physical green cycle crossing and the unchanged main join. */
+import { finishSteps } from './startup-steps';
 import {
-  buildCausewayGeometry,
+  causewayGeometrySteps,
   createCausewayTriangleLookup,
   type GroundPolygon,
   type GeometryResult,
@@ -9,7 +10,7 @@ import {
   type TopTriangle,
 } from './causeway-geometry';
 import type { SurfaceSegment, XZ } from './causeway-profile';
-import { conformMergePaving } from './stanley-south-ramp';
+import { conformMergePavingSteps } from './stanley-south-ramp';
 import { forwardGate, type SurfaceConnection } from './surface-reachability';
 import source from './stanley-northbound-ramp-source.json';
 const ROUTE = 'stanley:northbound-motor-ramp',
@@ -125,7 +126,12 @@ function trace(spans: readonly SurfaceSegment[], from: number, to: number) {
     ].sort((a, b) => (a - b) * sign);
   return stations.map((s) => at(s, spans));
 }
-export function prepareStanleyNorthboundRamp(options: {
+export function prepareStanleyNorthboundRamp(
+  ...args: Parameters<typeof prepareStanleyNorthboundRampSteps>
+) {
+  return finishSteps(prepareStanleyNorthboundRampSteps(...args));
+}
+export function* prepareStanleyNorthboundRampSteps(options: {
   project: (coordinate: readonly number[]) => XZ;
   lowerSegments: readonly SurfaceSegment[];
   groundRoadTop: (x: number, z: number) => number;
@@ -157,7 +163,7 @@ export function prepareStanleyNorthboundRamp(options: {
         s.routeId === 'causeway-north' &&
         source.route.lowerWayIds.includes(s.sourceId),
     ),
-    mainGeometry = buildCausewayGeometry(
+    mainGeometry = yield* causewayGeometrySteps(
       options.lowerSegments.filter((s) => s.routeId === 'causeway-north'),
       { groundRoadTop: options.groundRoadTop, rails: false, paint: false },
     ),
@@ -302,7 +308,7 @@ export function prepareStanleyNorthboundRamp(options: {
       });
     }
   }
-  const geometry = buildCausewayGeometry(segments, {
+  const geometry = yield* causewayGeometrySteps(segments, {
     shoulderWidthM: 0.01,
     shoulderRiseM: 0,
     slabDepthM: 0,
@@ -313,7 +319,7 @@ export function prepareStanleyNorthboundRamp(options: {
     paint: true,
     allowedModes: () => ['drive'],
   });
-  conformMergePaving(geometry, mainGeometry, height);
+  yield* conformMergePavingSteps(geometry, mainGeometry, height);
   const lookup = createCausewayTriangleLookup(geometry),
     sections = new Map(geometry.sections.map((s) => [s.s, s])),
     terminal = segments.filter((s) => s.s1 > length - 40),
@@ -409,8 +415,8 @@ export function prepareStanleyNorthboundRamp(options: {
       identity: GROUND,
       reverseIdentity: ID,
     };
-  const conformPathGeometry = (paths: GeometryResult) =>
-    conformMergePaving(
+  const conformPathSteps = (paths: GeometryResult) =>
+    conformMergePavingSteps(
       paths,
       geometry,
       height,
@@ -431,7 +437,9 @@ export function prepareStanleyNorthboundRamp(options: {
     railAllowed,
     shoulderOpenings,
     pathTop,
-    conformPathGeometry,
+    conformPathSteps,
+    conformPathGeometry: (paths: GeometryResult) =>
+      finishSteps(conformPathSteps(paths)),
     shoulderSourceIds: source.route.mergeShoulderWayIds,
     verticalProfile: {
       kind: 'source-chainage Hermite to one unchanged actual join plane',

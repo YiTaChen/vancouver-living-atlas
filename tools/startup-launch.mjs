@@ -49,5 +49,18 @@ export async function saveLaunches(folder, e, source) {
     }),
     bridges: e.data.flightBridgeVolumes ?? [],
   });
-  return { water, roads, air };
+  // Cold-start fallback only. Preserve feature order, inner rings, exact
+  // coordinates and minHeight. The flight volume dictionary uses this order.
+  const collision = pack('collision', {
+    elevation: e.data.elevation,
+    buildings: {
+      type: 'FeatureCollection',
+      features: e.data.buildings.features.map(({ geometry, properties }) => ({
+        type: 'Feature',
+        geometry,
+        properties: { minHeight: properties.minHeight },
+      })),
+    },
+  });
+  return { water, roads, air, collision };
 }

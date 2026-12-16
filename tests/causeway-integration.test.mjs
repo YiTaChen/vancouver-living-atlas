@@ -4,10 +4,14 @@ import fs from 'node:fs';
 import { cityModule } from './helpers/city-modules.mjs';
 import { trimRoad } from '../lib/city/road-trim.ts';
 const { TravelSurfaceIndex } = await import(cityModule('travel-surfaces'));
-const { prepareCauseway } = await import(cityModule('causeway'));
+const { prepareCauseway, prepareCausewaySteps } = await import(
+  cityModule('causeway')
+);
 const { cityRoadGraph } = await import(cityModule('street-layout'));
 const { buildPavement } = await import(cityModule('pavement'));
-const { buildCausewayGeometry } = await import(cityModule('causeway-geometry'));
+const { buildCausewayGeometry, causewayGeometrySteps } = await import(
+  cityModule('causeway-geometry')
+);
 const load = (name) =>
   JSON.parse(
     fs.readFileSync(new URL('../public/data/' + name, import.meta.url), 'utf8'),
@@ -239,4 +243,65 @@ test('pavement replacement mask cuts both asphalt and sidewalks without phantom 
   assert.equal(inside(pavement.asphalt), false);
   assert.equal(inside(pavement.sidewalks), false);
   assert.ok(pavement.curbs.every((c) => Math.abs(c.a[0] - c.b[0]) > 0.001));
+});
+
+await test('live preparation and lazy overpass rebuilds yield without publishing partial geometry', () => {
+  const live = {
+    data: { bridges: load('bridges.json'), roads: load('roads.geojson') },
+    elevation,
+  };
+  const preparation = prepareCausewaySteps(live);
+  let result = preparation.next(),
+    pauses = 0;
+  while (!result.done) {
+    pauses++;
+    assert.equal(live.data.causeway, undefined);
+    result = preparation.next();
+  }
+  assert(pauses > 1);
+  assert.equal(result.value, true);
+  assert.deepEqual(live.data.causeway.main.buffers, data.main.buffers);
+  assert.deepEqual(live.data.causeway.segments, data.segments);
+
+  const prospect = live.data.prospectOverpass;
+  const interrupted = prospect.geometrySteps();
+  assert.equal(interrupted.next().done, false);
+  interrupted.return();
+  const restart = prospect.geometrySteps();
+  assert.equal(
+    restart.next().done,
+    false,
+    'an interrupted rebuild left no cached result',
+  );
+  let next = restart.next();
+  while (!next.done) next = restart.next();
+  assert.equal(next.value, prospect.geometry);
+  assert.equal(prospect.geometrySteps().next().done, true);
+  assert.deepEqual(
+    next.value.buffers,
+    engine.data.prospectOverpass.geometry.buffers,
+  );
+});
+
+await test('rail and paint probes are divided across steps and produce the synchronous collision and draw buffers', () => {
+  const segments = data.segments.filter((s) => s.routeId === 'causeway-north');
+  let probes = 0,
+    workSlices = 0;
+  const steps = causewayGeometrySteps(segments, {
+    railAllowed() {
+      probes++;
+      return true;
+    },
+  });
+  for (;;) {
+    const before = probes;
+    const result = steps.next();
+    if (probes !== before) workSlices++;
+    if (!result.done) continue;
+    assert(workSlices > 1);
+    const expected = buildCausewayGeometry(segments);
+    assert.deepEqual(result.value.buffers, expected.buffers);
+    assert.deepEqual(result.value.surfaces, expected.surfaces);
+    break;
+  }
 });

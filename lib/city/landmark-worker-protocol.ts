@@ -23,6 +23,8 @@ export interface LandmarkJob<
   job: number;
   landmark: LandmarkId;
   plan: P;
+  /** Existing requests build Ultra. Regional first draws can request medium. */
+  detail?: boolean;
 }
 export type LandmarkWorkerResult<Packet = unknown> = {
   version: typeof LANDMARK_WORKER_VERSION;

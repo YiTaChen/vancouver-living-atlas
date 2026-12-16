@@ -71,6 +71,7 @@ export class LandmarkWorkerClient<T> {
     landmark: LandmarkId,
     plan: P,
     priority: number,
+    detail = true,
   ): LandmarkTicket<T> {
     let job: Job<T> | undefined;
     const promise = new Promise<T>((resolve, reject) => {
@@ -87,6 +88,7 @@ export class LandmarkWorkerClient<T> {
             job: ++this.sequence,
             landmark,
             plan: snapshot,
+            detail,
           },
           priority: Number.isFinite(priority) ? priority : Infinity,
           cancelled: false,

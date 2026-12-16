@@ -3,11 +3,42 @@ import {
   createLandmarkWorkerService,
   disposeDetachedLandmark,
 } from './landmark-worker-service';
-import type { ResolvedGroundPlanBase } from './landmark-worker-protocol';
+import type {
+  LandmarkId,
+  ResolvedGroundPlanBase,
+} from './landmark-worker-protocol';
+import { CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
+import { districtLighting } from './startup-street-lighting';
 import * as THREE from 'three';
 import { project } from './geo';
 import { QUALITY } from './quality';
 import type { CityEngine } from './engine';
+
+// The worker may finish before, during or after landmarkSteps. Only the first
+// owner registers materials, night points and water obstacles in the city.
+const owners = new WeakMap<CityEngine, Map<LandmarkId, LandmarkDetail>>();
+export function findLandmark(city: CityEngine, kind: LandmarkId) {
+  return owners.get(city)?.get(kind);
+}
+export function cityLandmark(
+  city: CityEngine,
+  plan: ResolvedGroundPlanBase,
+  create: () => THREE.Group,
+) {
+  const cached = findLandmark(city, plan.kind);
+  if (cached) return cached;
+  const detail = new LandmarkDetail(
+    city,
+    create,
+    plan,
+    plan.kind === 'central-library'
+      ? CIVIC_LANDMARK_SITES['central-library'].detailDistance
+      : Infinity,
+  );
+  if (!owners.has(city)) owners.set(city, new Map());
+  owners.get(city)!.set(plan.kind, detail);
+  return detail;
+}
 
 export class LandmarkDetail {
   medium: THREE.Group;
@@ -16,10 +47,11 @@ export class LandmarkDetail {
   bounds: THREE.Box3;
   loadState: LandmarkLoadState<THREE.Group>;
   private wanted = false;
+  private priority = Infinity;
   constructor(
     private e: CityEngine,
-    private create: (detail: boolean) => THREE.Group,
-    private groundPlan?: ResolvedGroundPlanBase,
+    create: (detail: boolean) => THREE.Group,
+    readonly groundPlan?: ResolvedGroundPlanBase,
     private maxDetailDistance = Infinity,
   ) {
     this.medium = create(false);
@@ -53,7 +85,7 @@ export class LandmarkDetail {
         return client.request(
           this.groundPlan.kind,
           this.groundPlan,
-          this.bounds.distanceToPoint(this.e.camera.position),
+          this.priority,
         );
       },
       prepare: (group, signal) => {
@@ -61,7 +93,9 @@ export class LandmarkDetail {
         // The warmup must compile the final night receiver shader. Cancelled
         // groups release their materials and the lighting owner drops them.
         this.e.prepareNightReceivers?.(group);
-        return this.e.prepareLandmark?.(group, signal, this.holder);
+        if (this.e.prepareLandmark)
+          return this.e.prepareLandmark(group, signal, this.holder);
+        return this.e.landmarkWarmup?.prepare(group, signal, this.holder);
       },
       attach: (group) => {
         // Also covers groups prepared before the traffic/lighting owner existed.
@@ -79,8 +113,20 @@ export class LandmarkDetail {
   }
   // Detached geometry only; cancellation can release it without stale engine registries.
   prepareNightGeometry(group: THREE.Group) {
+    LandmarkDetail.prepareNightGeometry(this.e, group);
+  }
+  static prepareNightGeometry(city: CityEngine, group: THREE.Group) {
     if (group.userData.nightGeometryPrepared) return;
     group.userData.nightGeometryPrepared = true;
+    const lighting = districtLighting(city);
+    if (lighting && !city.traffic)
+      group.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        const m = object.material;
+        for (const material of Array.isArray(m) ? m : [m])
+          if (material instanceof THREE.MeshStandardMaterial)
+            lighting.wrapMaterial(material);
+      });
     const points = group.userData.nightPoints as number[][] | undefined;
     if (points?.length) {
       const size = 32,
@@ -111,7 +157,7 @@ export class LandmarkDetail {
         }),
       );
       lights.name = 'Science World night light glow';
-      lights.visible = this.e.uniforms.night.value > 0.15;
+      lights.visible = city.uniforms.night.value > 0.15;
       group.add(lights);
       (group.userData.preparedNightObjects ||= []).push(lights);
     }
@@ -129,13 +175,18 @@ export class LandmarkDetail {
       n.material.emissiveIntensity = this.e.uniforms.night.value * n.intensity;
     (this.e.data.nightMaterials ||= []).push(...list);
   }
-  update() {
+  get detailReady() {
+    return !this.wanted || this.loadState.status === 'ready';
+  }
+  update(camera: THREE.Camera = this.e.camera, inView = true) {
     const range = Math.min(
       QUALITY[this.e.settings.quality].landmarkDistance,
       this.maxDetailDistance,
     );
-    const distance = this.bounds.distanceToPoint(this.e.camera.position);
+    const distance = this.bounds.distanceToPoint(camera.position);
+    this.priority = distance;
     const active =
+      inView &&
       this.e.settings.buildings &&
       range > 0 &&
       distance < range * (this.wanted ? 1.12 : 1);

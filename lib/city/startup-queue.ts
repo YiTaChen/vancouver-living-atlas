@@ -5,6 +5,7 @@ export class StartupQueue {
   private active = 0;
   private pending: (() => void)[] = [];
   private foreground: AbortController | null = null;
+  private released?: AbortController;
   private sleepers = new Set<() => void>();
   constructor(
     private signal: AbortSignal,
@@ -21,11 +22,11 @@ export class StartupQueue {
     );
   }
   private resume() {
-    if (this.foreground) return;
+    if (this.paused) return;
     for (const wake of this.sleepers) wake();
     this.sleepers.clear();
     while (
-      !this.foreground &&
+      !this.paused &&
       this.pending.length &&
       (this.active < this.slots || this.signal.aborted)
     )
@@ -49,10 +50,13 @@ export class StartupQueue {
     }
   }
   async unblocked() {
-    while (this.foreground && !this.signal.aborted)
+    while (this.paused && !this.signal.aborted)
       await new Promise<void>((resolve) => this.sleepers.add(resolve));
   }
   get paused() {
+    return !!this.foreground && this.foreground !== this.released;
+  }
+  get selecting() {
     return !!this.foreground;
   }
   cancel() {
@@ -60,13 +64,30 @@ export class StartupQueue {
     this.foreground = null;
     this.resume();
   }
-  async prioritize(run: (signal: AbortSignal) => Promise<void>) {
+  async prioritize(
+    run: (signal: AbortSignal) => Promise<void>,
+    reserveMs?: number,
+  ) {
     if (this.signal.aborted) return;
     this.foreground?.abort();
     const current = (this.foreground = new AbortController());
+    // A healthy slow request keeps its progress and priority, even after the
+    // background receives permission to proceed. A newer selection can still
+    // cancel it. Never extend a slow transfer into a full-map stall.
+    const timer =
+      reserveMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            if (this.foreground === current) {
+              this.released = current;
+              this.resume();
+            }
+          }, reserveMs);
     try {
       await run(current.signal);
     } finally {
+      clearTimeout(timer);
+      if (current === this.released) this.released = undefined;
       if (current === this.foreground) {
         this.foreground = null;
         this.resume();
