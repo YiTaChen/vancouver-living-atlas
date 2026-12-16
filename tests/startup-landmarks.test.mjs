@@ -438,3 +438,27 @@ await test('live landmark occlusion cannot change the shader of a district alrea
   assert.equal(released, previews.size);
   assert.equal(live.stats().wrappedMaterials, count - previews.size);
 });
+
+await test('a broad visible facade takes priority over a closer sliver inside the same district', async (t) => {
+  const { city, frame, requests } = fixture(
+    t,
+    'convention',
+    [-1, 0, -1],
+    [1, 2, 1],
+    [{ x: 0, z: 0 }],
+    [
+      {
+        plan: plans.find((p) => p.kind === 'canada'),
+        min: [-140, -5, -100],
+        max: [140, 90, -50],
+      },
+    ],
+  );
+  city.settings.quality = 'balanced';
+  await frame();
+  assert.deepEqual(
+    requests.map((r) => r.id),
+    ['canada', 'convention'],
+  );
+  assert(requests[0].priority < requests[1].priority);
+});

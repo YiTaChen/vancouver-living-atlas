@@ -2,8 +2,15 @@
 // signed zero), original triangle order and duplicated flat-shaded vertices.
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 export const digest = (data) => createHash('sha256').update(data).digest('hex');
+function writeBytes(folder, name, bytes) {
+  const sha = digest(bytes);
+  const file = name + '-' + sha.slice(0, 16) + '.bin';
+  writeFileSync(folder + '/' + file, bytes);
+  console.log(file, bytes.length);
+  return { file, sha };
+}
 export function writePack(folder, name, meta, sections) {
   const json = Buffer.from(JSON.stringify(meta));
   const size = Buffer.alloc(4);
@@ -11,11 +18,24 @@ export function writePack(folder, name, meta, sections) {
   const bytes = gzipSync(Buffer.concat([size, json, ...sections]), {
     level: 6,
   });
-  const sha = digest(bytes);
-  const file = name + '-' + sha.slice(0, 16) + '.bin';
-  writeFileSync(folder + '/' + file, bytes);
-  console.log(file, bytes.length);
-  return { file, sha };
+  return writeBytes(folder, name, bytes);
+}
+
+// Split the verified gzip stream, preserving the exact geometry, compression
+// ratio and decoder. Only the fragments of a large packet are published.
+export function splitDistrict(folder, name, packet) {
+  const bytes = readFileSync(folder + '/' + packet.file);
+  if (bytes.length <= 480 * 1024) return packet;
+  const count = Math.ceil(bytes.length / (192 * 1024));
+  const size = Math.ceil(bytes.length / count);
+  const [first, ...tail] = Array.from({ length: count }, (_, i) =>
+    writeBytes(
+      folder,
+      i ? 'chunk-' + name + '-' + i : name,
+      bytes.subarray(i * size, (i + 1) * size),
+    ),
+  );
+  return { ...first, split: { tail, packetSha: packet.sha } };
 }
 function values({ array, itemSize }) {
   if (!(array instanceof Float32Array)) throw Error('Unexpected attribute');

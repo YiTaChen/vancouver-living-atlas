@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
 import { project } from './geo';
+import { screenShare } from './startup-focus';
 import {
   interiorVisibility,
   type InteriorFootprint,
@@ -25,7 +26,6 @@ export type LandmarkInterior = InteriorFootprint & {
 type Site = {
   plan: ResolvedGroundPlanBase;
   bounds: T.Box3;
-  span: number;
   index: number;
   score: number;
   primary: boolean;
@@ -143,7 +143,6 @@ export class StartupLandmarks {
       const site: Site = {
         plan,
         bounds,
-        span: Math.max(1, ...bounds.getSize(new T.Vector3()).toArray()),
         index,
         lights: [],
         receivers: new Map(),
@@ -293,8 +292,11 @@ export class StartupLandmarks {
       }
       const distance = site.bounds.distanceToPoint(camera.position);
       site.primary = intersects(site.bounds, this.cells[0]) || distance < 150;
-      // Approximate angular size after the selected district's own models.
-      site.score = site.primary ? distance : 10000 + distance / site.span;
+      // A large facade across the cell boundary can dominate the view.
+      // Measure the clipped projection, including only the visible portion.
+      const share = screenShare(site.bounds, this.projection);
+      site.score =
+        (site.primary ? 0 : 10000) + distance / (1 + 8 * Math.sqrt(share));
       visible.push(site);
     }
     if (!visible.length) return;

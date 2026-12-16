@@ -16,9 +16,12 @@ export interface District extends Part {
   x: number;
   z: number;
 }
-interface Part {
+interface Chunk {
   file: string;
   sha: string;
+}
+interface Part extends Chunk {
+  split?: { tail: Chunk[]; packetSha: string };
 }
 export interface TravelParts {
   water: Part;
@@ -63,27 +66,77 @@ export function canStream() {
 
 // A failed HTTP 200 can persist in the browser cache. Keep the normal
 // backoff but bypass that entry on the next request for the same manifest part.
-const stale = new WeakSet<Part>();
+const stale = new WeakSet<Chunk>();
+// Interrupted districts only. Verified fragments survive a retry or a camera
+// reversal even with the HTTP cache disabled. At most 12 × 192 KiB remain.
+const partial = new Map<Chunk, ArrayBuffer>();
+type Urgency = boolean | (() => boolean);
+async function readBytes(
+  part: Part,
+  signal: AbortSignal,
+  urgent: Urgency,
+  timeoutMs?: number,
+) {
+  const foreground = () => (typeof urgent === 'function' ? urgent() : urgent);
+  const download = async (
+    chunk: Chunk,
+    retry = !!part.split,
+  ): Promise<ArrayBuffer> => {
+    const high = foreground();
+    const bytes = await transfer(
+      '/data/startup/' + chunk.file,
+      signal,
+      high || part === cityPack?.overview,
+      timeoutMs ?? (high ? 4000 : part === cityPack?.overview ? 30000 : 15000),
+      fetch,
+      stale.has(chunk),
+    );
+    signal.throwIfAborted();
+    if (!(await matchesDigest(bytes, chunk.sha))) {
+      stale.add(chunk);
+      // Repair a single damaged foreground fragment before releasing the
+      // primary draw to the much larger queue of neighbouring districts.
+      // A second failure goes through normal district-level backoff.
+      if (retry && foreground()) return download(chunk, false);
+      throw Error('Stale startup section');
+    }
+    stale.delete(chunk);
+    return bytes;
+  };
+  if (!part.split) return download(part);
+  const chunks = [part, ...part.split.tail];
+  const buffers: ArrayBuffer[] = [];
+  const fragment = async (chunk: Chunk) => {
+    const bytes = partial.get(chunk) ?? (await download(chunk));
+    partial.set(chunk, bytes);
+    if (partial.size > 12) partial.delete(partial.keys().next().value!);
+    return bytes;
+  };
+  // Recheck priority between batches so an adopted prediction can use both
+  // foreground lanes. Settle both before the district retry queue takes over.
+  while (buffers.length < chunks.length) {
+    signal.throwIfAborted();
+    const start = buffers.length;
+    const batch = chunks.slice(start, start + (foreground() ? 2 : 1));
+    for (const result of await Promise.allSettled(batch.map(fragment))) {
+      if (result.status === 'rejected') throw result.reason;
+      buffers.push(result.value);
+    }
+  }
+  signal.throwIfAborted();
+  const bytes = await new Blob(buffers).arrayBuffer();
+  for (const chunk of chunks) partial.delete(chunk);
+  if (!(await matchesDigest(bytes, part.split.packetSha)))
+    throw Error('Invalid startup fragment order');
+  return bytes;
+}
 export async function readPack(
   part: Part,
   signal: AbortSignal,
-  urgent = false,
+  urgent: Urgency = false,
   timeoutMs?: number,
 ) {
-  const bytes = await transfer(
-    '/data/startup/' + part.file,
-    signal,
-    urgent || part === cityPack?.overview,
-    timeoutMs ?? (urgent ? 4000 : part === cityPack?.overview ? 30000 : 15000),
-    fetch,
-    stale.has(part),
-  );
-  signal.throwIfAborted();
-  if (!(await matchesDigest(bytes, part.sha))) {
-    stale.add(part);
-    throw Error('Stale startup section');
-  }
-  stale.delete(part);
+  const bytes = await readBytes(part, signal, urgent, timeoutMs);
   signal.throwIfAborted();
   const data = await new Response(
     new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),

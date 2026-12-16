@@ -5,8 +5,13 @@ import { RegionMeshes } from './startup-region-mesh';
 import { StartupForest, type ForestCell } from './startup-forest';
 import { cityPack, readPack, type District } from './startup-cache';
 import { StartupHarbour } from './startup-harbour';
-import { DistrictFocus } from './startup-focus';
-import { DistrictLayer } from './startup-residency';
+import { DistrictFocus, screenShare } from './startup-focus';
+import type { AutoQualityMode } from './auto-quality';
+import {
+  DistrictLayer,
+  visibleStreetSlots,
+  type StartupConnection,
+} from './startup-residency';
 import { DistrictMask, districtShader } from './startup-mask';
 import { DistrictRenderer, type DistrictView } from './startup-district-render';
 import { getCityMaterialLibrary, retryCityMaterials } from './material-library';
@@ -344,6 +349,17 @@ export class StartupRegions {
   }
   submitted() {
     this.meshes.submitted();
+    // Advance the two fallbacks together. A quick terrain response should
+    // not discard the old streets while the new ones still lack a material.
+    if (
+      this.selected &&
+      this.ready(this.selected) &&
+      this.streets.visible.includes(this.selected) &&
+      this.view?.texturesUsable
+    ) {
+      this.land.submitted();
+      this.streets.submitted();
+    }
     if (this.frame) {
       performance.mark('atlas.region-lit.' + this.frame.region!.file);
       performance.mark('atlas.region-rendered.' + this.frame.region!.file);
@@ -359,18 +375,23 @@ export class StartupRegions {
       !!this.view &&
       !this.frame &&
       this.ready(this.selected);
-    this.meshes.update(camera, allowNeighbours);
+    this.meshes.update(camera, allowNeighbours, this.streets.visible);
     this.harbour.update(camera, !!this.selected, allowNeighbours);
     if (!this.active) return;
     this.forests.update(camera);
   }
-  update(now: number, camera: T.PerspectiveCamera, focus: Point) {
+  update(
+    now: number,
+    camera: T.PerspectiveCamera,
+    focus: Point,
+    mode: AutoQualityMode,
+  ) {
     const primary = this.selected;
     if (!primary || this.frame || now < this.next || this.closed) return;
     retryCityMaterials(this.city);
     const network = (
       navigator as Navigator & {
-        connection?: { saveData?: boolean; effectiveType?: string };
+        connection?: StartupConnection;
       }
     ).connection;
     const limited = network?.saveData || network?.effectiveType?.includes('2g');
@@ -394,6 +415,7 @@ export class StartupRegions {
         : this.city.compatibleGraphics
           ? 6
           : Math.min(16, 6 + Math.ceil(distance / 190));
+    const latency = Math.max(this.land.latencyMs, this.streets.latencyMs);
     const wanted = this.focus.plan(
       primary,
       now,
@@ -402,21 +424,53 @@ export class StartupRegions {
       (cell) => {
         this.box.min.set(cell.x - 300, -20, cell.z - 300);
         this.box.max.set(cell.x + 300, 260, cell.z + 300);
-        return this.frustum.intersectsBox(this.box);
+        return (
+          this.frustum.intersectsBox(this.box) &&
+          screenShare(this.box, this.projection)
+        );
       },
       this.visible,
       limit,
+      mode,
+      latency,
     );
     this.planned = true;
     this.wanted = wanted;
     this.land.show(wanted);
     this.streets.show(wanted);
+    const terrain = wanted.filter((d) => d.region);
+    // Consume only spare capacity after both visible layers are present.
+    // No background packets on constrained connections or during stalls.
+    const ahead =
+      limited ||
+      network?.effectiveType === '3g' ||
+      latency > 2000 ||
+      !this.land.covers(terrain) ||
+      !this.streets.covers(wanted)
+        ? []
+        : this.focus.prefetch.slice(0, this.city.compatibleGraphics ? 1 : 3);
     this.land.fill(
-      wanted.filter((d) => d.region),
+      terrain,
       now,
       (d) => this.publish(d, true),
+      ahead.filter((d) => d.region),
     );
-    this.streets.fill(wanted, now, (d) => this.publish(d, false));
+    const slots = visibleStreetSlots(
+      network,
+      this.city.compatibleGraphics,
+      latency,
+    );
+    this.streets.fill(
+      wanted,
+      now,
+      (d) => {
+        this.publish(d, false);
+        // Fill a vacant lane at the next render, never inside the decode task.
+        if (slots === 2) this.next = 0;
+      },
+      ahead,
+      slots,
+    );
     this.report();
   }
   private report() {

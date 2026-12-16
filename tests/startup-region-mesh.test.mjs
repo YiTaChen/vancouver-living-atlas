@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import * as T from 'three';
 import { saveRegions } from '../tools/startup-regions.mjs';
+import { saveArchitecture } from '../tools/startup-architecture.mjs';
 import { cityModule } from './helpers/city-modules.mjs';
 import { cityElevation } from './helpers/city-elevation.mjs';
 import { disposeGroup } from './helpers/landmark-test-utils.mjs';
@@ -44,9 +45,17 @@ function fixture(t) {
     local.dispose();
     rmSync(folder, { recursive: true });
   });
-  function bake(details, railway) {
+  function bake(details, railway, architecture) {
     const forests = new Map(details.map(({ x, z }) => [x + ',' + z, []]));
-    saveRegions(folder, city, [], { details, forests }, readPositions, railway);
+    saveRegions(
+      folder,
+      city,
+      [],
+      { details, forests },
+      readPositions,
+      railway,
+      architecture,
+    );
     return details.map(({ region }) => {
       const bytes = gunzipSync(readFileSync(join(folder, region.file)));
       const start = 4 + bytes.readUInt32LE(0);
@@ -56,8 +65,359 @@ function fixture(t) {
       return { meta, buffer, offset, ...local.read(meta, buffer, offset) };
     });
   }
-  return { city, local, bake };
+  return { city, local, bake, folder };
 }
+
+await test('native roofs and street relief wait for their own body, then follow the active camera without city GIS', async (t) => {
+  const { ArchitecturalDetails } = await import(
+    cityModule('architecture-details')
+  );
+  const { createProfile } = await import(cityModule('facade-profile'));
+  const { unproject } = await import(cityModule('geo'));
+  const { city, local, bake, folder } = fixture(t);
+  const districts = [
+    { x: 0, z: 0 },
+    { x: 600, z: 0 },
+    { x: 1200, z: 0 },
+  ];
+  const buildings = new T.Group();
+  city.camera.position.set(284, 22, 10);
+  const feature = (id, x, w, height, minHeight = 0) => ({
+    properties: { id, height, minHeight },
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [x, 0],
+          [x + w, 0],
+          [x + w, 20],
+          [x, 20],
+          [x, 0],
+        ].map(([x, z]) => unproject(x, z)),
+      ],
+    },
+  });
+  const data = {
+    buildings: {
+      features: [
+        feature('podium', 260, 30, 18),
+        feature('podium', 269, 10, 21, 18),
+        feature('east', 311, 30, 18),
+      ],
+    },
+    buildingProfiles: new Map(
+      ['podium', 'east'].map((key) => [
+        key,
+        createProfile({
+          key,
+          heightM: 21,
+          footprintAreaM2: 600,
+          center: [0, 0],
+        }),
+      ]),
+    ),
+    buildingFoundations: new Map([
+      ['podium', 10],
+      ['east', 11],
+    ]),
+  };
+  const full = new ArchitecturalDetails({ ...city, buildings, data });
+  t.after(() => full.dispose());
+  const groups = full.cells;
+  assert.equal(groups.length, 1, 'one native cell spans two district owners');
+  assert(groups[0].parts.some((p) => p.roofExclusions.length));
+  const packets = saveArchitecture(folder, groups, districts);
+  const [west, east, empty] = bake(districts, undefined, packets);
+  assert.equal(empty.meta.architecture, undefined);
+  assert(!city.data);
+  const scene = new T.Scene();
+  local.showLandmarks(scene, districts);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, options });
+    return new Response(readFileSync(join(folder, url.split('/').at(-1))));
+  });
+  const draw = (streets = districts, allow = true, camera = city.camera) =>
+    local.update(camera, allow, streets);
+  draw([]);
+  draw(districts, false);
+  city.settings.buildings = false;
+  draw();
+  city.settings.buildings = true;
+  const far = city.camera.clone();
+  far.position.set(9000, 10, 10);
+  draw(districts, true, far);
+  assert.equal(requests.length, 0);
+  const snapshot = (root) => {
+    const out = [];
+    root.traverseVisible((mesh) => {
+      if (!mesh.isInstancedMesh) return;
+      const tier = mesh.name.includes('/street/') ? 'street' : 'roof';
+      for (let i = 0; i < mesh.count; i++)
+        out.push(
+          [
+            tier,
+            mesh.material.roughness,
+            mesh.castShadow,
+            mesh.receiveShadow,
+            ...mesh.instanceMatrix.array.slice(16 * i, 16 * i + 16),
+            ...mesh.instanceColor.array.slice(3 * i, 3 * i + 3),
+          ].join(' '),
+        );
+    });
+    return out.sort((a, b) => a.localeCompare(b));
+  };
+  async function settle(streets, packet) {
+    draw(streets);
+    const mark = 'atlas.architecture-loaded.' + packet.meta.architecture.file;
+    await t.waitFor(() =>
+      assert(performance.getEntriesByName(mark).length > 0),
+    );
+    for (let i = 0; i < 220; i++) draw(streets);
+  }
+  const compiles = [];
+  let linked = false;
+  let target = null;
+  city.composer = { readBuffer: {} };
+  city.renderPass = {};
+  Object.assign(city.renderer, {
+    xr: { enabled: false },
+    info: { programs: [], render: {} },
+    getRenderTarget: () => target,
+    setRenderTarget(value) {
+      target = value;
+    },
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getClearColor: (color) => color,
+    getClearAlpha: () => 1,
+    setClearColor() {},
+    getContext: () => ({
+      isContextLost: () => false,
+      isProgram: () => true,
+      getExtension: () => ({ COMPLETION_STATUS_KHR: 1 }),
+      LINK_STATUS: 2,
+      getProgramParameter: () => linked,
+    }),
+    compile(mesh, camera, scene) {
+      compiles.push({ mesh, camera, scene, target });
+      if (this.shadowMap.enabled) throw Error('preparation failed');
+      this.info.programs.push({ program: {} });
+    },
+  });
+  await settle([districts[0]], west);
+  assert.equal(
+    compiles.length,
+    1,
+    'shared instancing shader is prepared only once',
+  );
+  assert(compiles[0].mesh.instanceColor);
+  assert.equal(compiles[0].scene, city.scene);
+  assert.equal(compiles[0].camera, city.camera);
+  assert.equal(compiles[0].target, city.composer.readBuffer);
+  assert.equal(
+    target,
+    null,
+    'composer target restored before the asynchronous poll',
+  );
+  assert.deepEqual(
+    snapshot(scene),
+    [],
+    'new draws cannot block on an unfinished program',
+  );
+  linked = true;
+  await t.waitFor(() => assert(snapshot(scene).length));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, '/data/startup/' + west.meta.architecture.file);
+  assert.equal(requests[0].options.priority, 'low');
+  const westOnly = snapshot(scene);
+  assert(westOnly.some((row) => row.startsWith('street')));
+  assert(westOnly.some((row) => row.startsWith('roof')));
+  const rendered = 'atlas.architecture-rendered.' + west.meta.architecture.file;
+  const markCount = () => performance.getEntriesByName(rendered).length;
+  const mesh = scene.getObjectByProperty('isInstancedMesh', true);
+  const submit = (camera, material) =>
+    mesh.onAfterRender(
+      city.renderer,
+      scene,
+      camera,
+      mesh.geometry,
+      material,
+      null,
+    );
+  submit(city.camera, new T.MeshNormalMaterial());
+  submit(far, mesh.material);
+  assert.equal(markCount(), 0);
+  submit(city.camera, mesh.material);
+  submit(city.camera, mesh.material);
+  assert.equal(markCount(), 1);
+  city.renderer.shadowMap.enabled = true;
+  delete city.renderPass;
+  await settle(districts, east);
+  await t.waitFor(() =>
+    assert(
+      performance.getEntriesByName('atlas.architecture-shader-fallback.relief1')
+        .length,
+    ),
+  );
+  assert.equal(compiles[1].target, null, 'direct rendering skips the composer');
+  assert.deepEqual(
+    snapshot(scene).filter((row) => westOnly.includes(row)),
+    westOnly,
+    'a failed neighbour preparation preserves the first district',
+  );
+  for (let i = 0; i < 220; i++) full.update();
+  const both = snapshot(scene);
+  assert(both.length > westOnly.length);
+  assert.deepEqual(
+    both,
+    snapshot(buildings),
+    'matrices, colours and shadow roles match native source',
+  );
+  city.settings.quality = 'balanced';
+  for (let i = 0; i < 220; i++) draw();
+  assert.deepEqual(
+    snapshot(scene),
+    both.filter((row) => row.startsWith('roof')),
+  );
+  city.settings.quality = 'high';
+  for (let i = 0; i < 220; i++) draw();
+  assert.deepEqual(snapshot(scene), both);
+  local.release(east.terrain, east.models);
+  for (let i = 0; i < 220; i++) draw();
+  assert.deepEqual(snapshot(scene), westOnly);
+  assert.equal(requests.length, 2);
+  assert.equal(compiles.length, 2);
+  local.release(west.terrain, west.models);
+  draw();
+  assert.deepEqual(snapshot(scene), []);
+  local.release(empty.terrain, empty.models);
+  local.dispose();
+  assert.equal(scene.children.length, 0);
+});
+
+await test('architecture retries while stationary, cancels evictions and bounds the native cache across travel', async (t) => {
+  const { StartupArchitecture } = await import(
+    cityModule('startup-architecture')
+  );
+  const { ARCHITECTURE_BUDGET } = await import(
+    cityModule('architecture-details')
+  );
+  const { createProfile } = await import(cityModule('facade-profile'));
+  const { city } = fixture(t);
+  city.settings.quality = 'ultra';
+  const profile = createProfile({
+    key: 'block',
+    heightM: 18,
+    footprintAreaM2: 600,
+    center: [0, 0],
+  });
+  const slots = Array.from({ length: 48 }, (_, i) => {
+    const x = i * 600;
+    const part = {
+      min: [x, 10, 0],
+      max: [x + 30, 35, 20],
+      file: 'architecture-test-' + i,
+      sha: '',
+    };
+    const shapes = [
+      [
+        [
+          [x, 0],
+          [x + 30, 0],
+          [x + 30, 20],
+          [x, 20],
+        ],
+      ],
+    ];
+    return {
+      x,
+      z: 0,
+      part,
+      models: new T.Group(),
+      meta: {
+        x,
+        z: 0,
+        shapes,
+        cells: [
+          {
+            ...part,
+            id: 'test-' + i,
+            parts: [
+              {
+                key: 'block',
+                polygon: 0,
+                profile,
+                height: 18,
+                minHeight: 0,
+                ground: 10,
+                roof: true,
+                roofExclusions: [],
+              },
+            ],
+          },
+        ],
+      },
+    };
+  });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  let reads = 0;
+  let pending;
+  const preview = new StartupArchitecture(
+    city,
+    () => {},
+    async (part, signal) => {
+      reads++;
+      if (reads === 1) throw Error('offline');
+      if (reads === 2) {
+        pending = signal;
+        await new Promise((resolve) =>
+          signal.addEventListener('abort', resolve, { once: true }),
+        );
+      }
+      return slots.find((slot) => slot.part === part);
+    },
+  );
+  t.after(() => preview.dispose());
+  const install = (s) => preview.install(s.models, s, s.part);
+  const draw = (slots) => preview.update(city.camera, true, slots);
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  install(slots[0]);
+  draw(slots);
+  await tick();
+  draw(slots);
+  assert.equal(reads, 1);
+  now += 4000;
+  draw(slots);
+  assert.equal(reads, 2);
+  preview.release(slots[0].models);
+  assert(pending.aborted);
+  await tick();
+  assert.equal(
+    preview.root.children.length,
+    0,
+    'a late response cannot attach its old owner',
+  );
+  let peak = 0;
+  for (const [i, slot] of slots.entries()) {
+    if (i >= 20) preview.release(slots[i - 20].models);
+    install(slot);
+    city.camera.position.set(slot.x, 15, 5);
+    const drawn = slots.slice(Math.max(0, i - 3), i + 1);
+    draw(drawn);
+    await tick();
+    for (let k = 0; k < 32; k++) draw(drawn);
+    const records = preview.root.children[0].children;
+    peak = Math.max(peak, records.length);
+    assert(records.some((g) => g.visible));
+    assert(records.length <= ARCHITECTURE_BUDGET.cachedCells);
+  }
+  assert.equal(reads, slots.length + 2);
+  assert.equal(peak, ARCHITECTURE_BUDGET.cachedCells);
+  for (const s of slots) preview.release(s.models);
+  assert.equal(preview.root.children[0].children.length, 0);
+});
 
 for (const id of ['canada', 'science']) {
   await test(

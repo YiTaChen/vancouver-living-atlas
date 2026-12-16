@@ -8,7 +8,7 @@ import {
   SkyTrainWorldExteriors,
   type WorldSkyTrainExterior,
 } from './skytrain-world-exterior';
-import { setMainSkyTrainGuideway } from './skytrain-guideway-clearance';
+import { setMainStreetStation } from './skytrain-guideway-clearance';
 import {
   SKYTRAIN_STATIONS,
   type StationId,
@@ -342,6 +342,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       }
       this.publish();
     } catch (error) {
+      this.city.startupStation?.dispose();
       if (!this.disposed) {
         this.error =
           error instanceof Error ? error.message : 'Transit unavailable';
@@ -352,15 +353,9 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   protected updateBuildingReplacement() {
     const main = this.stations.get('main-street-science-world'),
       seed = this.city.data.buildingProfiles?.get('osm-structure-303')?.seed;
-    if (main && Number.isFinite(seed))
-      this.city.uniforms.skyTrainReplacement.value.set(
-        seed!,
-        main.origin[0],
-        main.origin[2],
-        170,
-      );
-    else this.city.uniforms.skyTrainReplacement.value.set(-1, 0, 0, 0);
-    setMainSkyTrainGuideway(
+    if (!main && this.city.startupStation) return;
+    this.city.startupStation?.dispose();
+    setMainStreetStation(
       this.city.uniforms,
       main
         ? {
@@ -371,6 +366,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
             )[1],
           }
         : null,
+      seed,
       this.city.data.buildingProfiles?.get('133436')?.seed,
     );
   }

@@ -11,6 +11,9 @@ assert(path.relative('.', dir).startsWith('..' + path.sep));
 fs.mkdirSync(dir, { recursive: true });
 const tour = args.includes('--tour'),
   slow = args.includes('--slow'),
+  mbps = Number(
+    args.find((v) => v.startsWith('--mbps='))?.slice(7) ?? (slow ? 1 : 20),
+  ),
   handoff = args.includes('--handoff-frames'),
   frames = handoff || args.includes('--frames'),
   quality =
@@ -21,6 +24,7 @@ const tour = args.includes('--tour'),
         : args.includes('--high')
           ? 'high'
           : 'ultra';
+assert(Number.isFinite(mbps) && mbps > 0);
 const browser = await chromium.launch({
   channel: 'chrome',
   args:
@@ -69,6 +73,35 @@ async function open() {
       from: 0,
       to: 0,
     });
+    if (
+      PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')
+    ) {
+      trace.longest = null;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const opening = performance.getEntriesByName(
+            'atlas.overview-interactive',
+          )[0];
+          if (
+            !opening ||
+            entry.startTime < opening.startTime ||
+            entry.duration < 150 ||
+            entry.duration <= (trace.longest?.ms ?? 0)
+          )
+            continue;
+          trace.longest = {
+            ms: Math.round(entry.duration),
+            scripts: entry.scripts
+              .filter((s) => s.duration >= 25)
+              .map((s) => [
+                s.invoker,
+                s.sourceFunctionName,
+                Math.round(s.duration),
+              ]),
+          };
+        }
+      }).observe({ type: 'long-animation-frame' });
+    }
     let prior;
     const frame = () => {
       const now = performance.now();
@@ -133,7 +166,7 @@ async function open() {
     await cdp.send('Network.emulateNetworkConditions', {
       offline: false,
       latency: 35,
-      downloadThroughput: slow ? 125000 : 2500000,
+      downloadThroughput: mbps * 125000,
       uploadThroughput: 1000000,
     });
   }
@@ -154,7 +187,7 @@ async function open() {
         const mark = marks.find((m) => m.name.startsWith('atlas.' + prefix));
         return mark ? Math.round(mark.startTime - start) : null;
       };
-      const coverage = marks.find((m) =>
+      const coverage = marks.findLast((m) =>
         m.name.startsWith('atlas.view-ready.'),
       );
       // Resolve the phase after measurement so recording the maximum never
@@ -164,7 +197,17 @@ async function open() {
       return {
         progress:
           document.querySelector('progress.city-progress')?.value ?? null,
-        viewMs: delay('view-ready.'),
+        firstViewMs: delay('view-ready.'),
+        viewMs: coverage ? Math.round(coverage.startTime - start) : null,
+        firstCoverage:
+          marks.find((m) => m.name.startsWith('atlas.view-ready.'))?.detail ??
+          null,
+        architecture: marks.filter((m) =>
+          m.name.startsWith('atlas.architecture-rendered.'),
+        ).length,
+        stationMs: delay('startup-station-rendered'),
+        architectureMs: delay('architecture-rendered.'),
+        highMs: delay('auto-opening.opening-raise-quality'),
         coverage: coverage?.detail ?? null,
         landmarks: marks
           .filter((m) => /^atlas\.landmark-(medium|ultra)\./.test(m.name))
@@ -194,6 +237,8 @@ async function open() {
         stations: marks.filter((m) => m.name.startsWith('atlas.station.'))
           .length,
         handoff: delay('city-submitted'),
+        handoffArchitecture:
+          marks.find((m) => m.name === 'atlas.city-submitted')?.detail ?? null,
         releasedMs: delay('test-release'),
       };
     });
@@ -237,12 +282,45 @@ async function visit(id) {
       if (!slow) {
         await mark('region-ready.', 25000);
         await mark('view-ready.' + id, 40000);
+        if (quality === 'auto') {
+          // Keep the original result and also verify the promoted tier has
+          // actually rendered, even on devices whose first view was early.
+          await page.waitForTimeout(1700);
+          await page.waitForFunction(
+            (name) => {
+              const promotion = performance
+                .getEntriesByType('mark')
+                .findLast((m) =>
+                  /atlas\.auto-opening\.opening-(raise|lower)-quality/.test(
+                    m.name,
+                  ),
+                );
+              if (!promotion) return true;
+              const last = performance
+                .getEntriesByName('atlas.view-ready.' + name)
+                .at(-1);
+              return (
+                last?.startTime >= promotion.startTime &&
+                last.detail.quality ===
+                  (promotion.name.includes('raise') ? 'high' : 'balanced')
+              );
+            },
+            id,
+            { timeout: 20000 },
+          );
+        }
       }
       assert(
         held.has('/data/terrain.json') && held.has('/data/buildings.geojson'),
       );
     }
-    const row = { id, quality, ...(await read()), errors };
+    const row = {
+      id,
+      quality,
+      mbps: frames || args.includes('--local') ? null : mbps,
+      ...(await read()),
+      errors,
+    };
     console.log(JSON.stringify(row));
     fs.writeFileSync(
       path.join(dir, id + '.json'),
@@ -257,6 +335,11 @@ async function visit(id) {
         assert(row.coverage.cells > 0 && row.coverage.cells <= 16);
         if (quality !== 'auto') assert.equal(row.coverage.quality, quality);
         assert(row.cells[3] <= 20 && row.cells[4] <= 20);
+        // The SkyTrain preset faces the tracks north of the actual station.
+        if (id === 'science')
+          assert(row.stationMs !== null, 'missing Main Street exterior');
+        if (id === 'downtown' && quality === 'ultra')
+          assert(row.architecture > 0, 'no native architecture draw');
       }
     } else {
       if (gate)
@@ -328,6 +411,80 @@ async function repeat() {
   }
 }
 
+async function panTo(page, x, z) {
+  const canvas = page.locator('.mini-map-surface canvas');
+  const box = await canvas.boundingBox();
+  assert(box);
+  const scale = Math.min((box.width - 16) / 5100, (box.height - 16) / 5350);
+  await canvas.click({
+    position: {
+      x: box.width / 2 + (x + 140) * scale,
+      y: box.height / 2 + (z + 555) * scale,
+    },
+  });
+}
+
+// Verify the actual browser transfers as well as the submitted texture level.
+// A return to the coast after visiting the forest must reuse both originals.
+async function treeDemand() {
+  assert.equal(quality, 'ultra');
+  const { page, select, mark, read, held, errors } = await open();
+  const originals = async () =>
+    (await read()).maps
+      .map(([name]) => name)
+      .sort((a, b) => a.localeCompare(b));
+  try {
+    await select('science');
+    await mark('view-ready.science');
+    const city = await originals();
+    assert.deepEqual(city, ['color', 'normal', 'orm']);
+    await select('siwash-rock');
+    await mark('view-ready.siwash-rock');
+    const coast = await originals();
+    assert.deepEqual(coast, ['color', 'leaf', 'normal', 'orm']);
+    await select('beaver-lake');
+    await mark('view-ready.beaver-lake');
+    await panTo(page, -745, -1910);
+    await mark('view-rendered.camera');
+    await page.mouse.move(650, 420);
+    await page.mouse.wheel(0, -7500);
+    await page.waitForFunction(() =>
+      performance
+        .getEntriesByType('resource')
+        .some((r) => r.name.includes('/data/startup/full-bark-')),
+    );
+    await select('waterfront');
+    await mark('view-ready.waterfront');
+    await select('siwash-rock');
+    await page.waitForFunction(
+      () =>
+        performance.getEntriesByName('atlas.view-ready.siwash-rock').length >=
+        2,
+    );
+    const row = await read();
+    assert.deepEqual(await originals(), [
+      'bark',
+      'color',
+      'leaf',
+      'normal',
+      'orm',
+    ]);
+    assert.equal(row.coverage.treeMaps, 'original');
+    assert.equal(row.progress, 3);
+    assert(held.has('/data/terrain.json'));
+    assert.equal(row.handoff, null);
+    assert.deepEqual(errors, []);
+    const report = { city, coast, row };
+    fs.writeFileSync(
+      path.join(dir, 'textures.json'),
+      JSON.stringify(report, null, 2),
+    );
+    console.log(JSON.stringify(report));
+  } finally {
+    await page.close();
+  }
+}
+
 // Put a real camera on each building. Some landmarks (notably Vancouver
 // House) are beyond the Ultra range of all 19 default preset views.
 async function landmarks() {
@@ -338,16 +495,7 @@ async function landmarks() {
       await select(id);
       await mark('view-ready.' + id);
     }
-    const canvas = page.locator('.mini-map-surface canvas');
-    const box = await canvas.boundingBox();
-    assert(box);
-    const scale = Math.min((box.width - 16) / 5100, (box.height - 16) / 5350);
-    await canvas.click({
-      position: {
-        x: box.width / 2 + (-220 + 140) * scale,
-        y: box.height / 2 + (1232 + 555) * scale,
-      },
-    });
+    await panTo(page, -220, 1232);
     await mark('view-ready.camera');
     const row = await read();
     const names = new Set(row.landmarks.filter((m) => m.startsWith('ultra.')));
@@ -509,21 +657,103 @@ async function continuity() {
   }
 }
 
+// Start at the rail preset, then pan to the actual station in the same
+// district. Require a real colour draw while the entire GIS is still held.
+async function station() {
+  const { page, select, mark, read, held, errors } = await open();
+  try {
+    await select('skytrain');
+    await mark('view-ready.skytrain');
+    const before = await read();
+    await panTo(page, 2020, 1434);
+    await mark('startup-station-rendered');
+    await mark('view-ready.camera');
+    const row = await read();
+    assert.equal(row.progress, 3);
+    assert.equal(row.handoff, null);
+    assert(held.has('/data/terrain.json'));
+    assert.equal(row.coverage.primary, before.coverage.primary);
+    assert.notEqual(row.stationMs, null);
+    assert.deepEqual(errors, []);
+    await page
+      .locator('canvas[data-graphics]')
+      .screenshot({ path: path.join(dir, 'station.png') });
+    fs.writeFileSync(
+      path.join(dir, 'station.json'),
+      JSON.stringify({ before, row }, null, 2),
+    );
+    console.log(JSON.stringify({ before, row }));
+  } finally {
+    await page.close();
+  }
+}
+
+// Damage the final fragment of a busy district. The earlier verified bytes
+// must survive the automatic retry even with the browser HTTP cache disabled.
+async function splitOutage() {
+  const { page, select, mark, read, errors, held } = await open();
+  try {
+    const { details } = JSON.parse(
+      fs.readFileSync('.cache/city-startup.json', 'utf8'),
+    );
+    const tile = details.find((d) => d.x === 600 && d.z === 600);
+    assert(tile?.split);
+    const parts = [tile, ...tile.split.tail];
+    const hits = parts.map(() => 0);
+    for (const [index, part] of parts.entries()) {
+      await page.route('**/data/startup/' + part.file, (route) => {
+        hits[index]++;
+        if (index === parts.length - 1 && hits[index] === 1)
+          return route.fulfill({
+            body: 'damaged',
+            contentType: 'application/octet-stream',
+          });
+        return route.continue();
+      });
+    }
+    await select('downtown');
+    await mark('region-usable.', 55000);
+    await mark('architecture-rendered.', 55000);
+    const row = await read();
+    assert.deepEqual(
+      hits,
+      parts.map((_, i) => (i === parts.length - 1 ? 2 : 1)),
+    );
+    assert(held.has('/data/terrain.json'));
+    assert.equal(row.progress, 3);
+    assert.equal(row.handoff, null);
+    assert.deepEqual(errors, []);
+    const report = { hits, mbps, row };
+    fs.writeFileSync(
+      path.join(dir, 'split-outage.json'),
+      JSON.stringify(report, null, 2),
+    );
+    console.log(JSON.stringify(report));
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   if (args.includes('--continuity')) await continuity();
+  else if (args.includes('--tree-demand')) await treeDemand();
+  else if (args.includes('--station')) await station();
   else if (args.includes('--landmarks')) await landmarks();
+  else if (args.includes('--split-outage')) await splitOutage();
   else if (args.includes('--outage')) await outage();
   else if (tour) await repeat();
   else
-    for (const id of args.includes('--all')
-      ? views
-      : slow
-        ? ['downtown']
-        : handoff
-          ? ['downtown', 'siwash-rock']
-          : frames
-            ? ['overview', 'siwash-rock', 'downtown']
-            : ['siwash-rock', 'downtown', 'science'])
+    for (const id of args.includes('--science')
+      ? ['science']
+      : args.includes('--all')
+        ? views
+        : slow
+          ? ['downtown']
+          : handoff
+            ? ['downtown', 'siwash-rock']
+            : frames
+              ? ['overview', 'siwash-rock', 'downtown']
+              : ['siwash-rock', 'downtown', 'science'])
       await visit(id);
 } finally {
   await browser.close();

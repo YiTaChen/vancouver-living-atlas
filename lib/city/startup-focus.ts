@@ -1,3 +1,6 @@
+import type { Box3, Matrix4 } from 'three';
+import type { AutoQualityMode } from './auto-quality';
+
 // Coordinates in the same projected metres as OrbitControls and navigation.
 type Point = { x: number; z: number };
 export function nearestCell<T extends Point>(
@@ -52,57 +55,115 @@ export function nearbyCells<T extends Point>(
     .slice(0, 2);
 }
 
-// Use the whole frustum, including cells beyond the immediate 3x3 ring. Keep
-// slots for the centre, the visible foreground and one short motion forecast.
+// Conservative fraction of the screen covered by a frustum-visible district.
+// Clamp depth before dividing so a corner behind the camera cannot mirror
+// onto the opposite side of the screen during street-level travel.
+export function screenShare({ min, max }: Box3, projection: Matrix4) {
+  const e = projection.elements;
+  let left = 1,
+    right = -1,
+    bottom = 1,
+    top = -1;
+  for (let i = 0; i < 8; i++) {
+    const x = i & 1 ? min.x : max.x,
+      y = i & 2 ? min.y : max.y,
+      z = i & 4 ? min.z : max.z;
+    const w = Math.max(0.001, x * e[3] + y * e[7] + z * e[11] + e[15]);
+    const u = (x * e[0] + y * e[4] + z * e[8] + e[12]) / w,
+      v = (x * e[1] + y * e[5] + z * e[9] + e[13]) / w;
+    left = Math.min(left, u);
+    right = Math.max(right, u);
+    bottom = Math.min(bottom, v);
+    top = Math.max(top, v);
+  }
+  const width = Math.min(1, right) - Math.max(-1, left);
+  const height = Math.min(1, top) - Math.max(-1, bottom);
+  return Math.max(0, width) * Math.max(0, height) * 0.25;
+}
+
+// Metres. Allow for both the next few frames of motion and a measured
+// download + decode. Both aircraft share the same flight envelope.
+const ranges: Record<AutoQualityMode, [number, number]> = {
+  orbit: [0, 540],
+  walk: [100, 200],
+  drive: [300, 600],
+  boat: [400, 800],
+  flight: [1000, 2000],
+};
+
+// Visible coverage and speculative work are separate. A prediction must
+// never replace a visible cell or delay the "view ready" signal.
 export class DistrictFocus<T extends Point> {
-  private last?: Point & { time: number };
-  private ahead?: T;
+  private last?: Point & { time: number; mode: AutoQualityMode };
+  private ahead: T[] = [];
+  prefetch: T[] = [];
   private until = 0;
   constructor(private readonly cells: readonly T[]) {}
   reset() {
-    this.last = this.ahead = undefined;
+    this.last = undefined;
+    this.ahead = [];
+    this.prefetch = [];
   }
   plan(
     primary: T,
     now: number,
     focus: Point,
     camera: Point,
-    visible: (cell: T) => boolean,
+    visible: (cell: T) => boolean | number,
     resident: readonly T[],
     limit: number,
+    mode: AutoQualityMode = 'orbit',
+    latencyMs = 0,
   ) {
     const prev = this.last;
-    const dt = prev && now - prev.time;
-    if (prev && dt && dt > 0 && dt < 600) {
+    const dt = prev ? now - prev.time : 0;
+    if (this.until <= now || prev?.mode !== mode) this.ahead = [];
+    if (prev?.mode === mode && dt > 0 && dt < 600) {
       const dx = focus.x - prev.x,
         dz = focus.z - prev.z;
       const step = Math.hypot(dx, dz);
       // Ignore jumps to presets and sub-pixel orbit damping.
-      if (step > 600) this.ahead = undefined;
-      else if (step > 0.35) {
-        const scale = Math.min(1800 / dt, 540 / step);
-        this.ahead = nearestCell(this.cells, {
-          x: focus.x + dx * scale,
-          z: focus.z + dz * scale,
-        });
+      if (step > 600) this.ahead = [];
+      else if (step > (mode === 'orbit' ? 0.35 : 0.01)) {
+        const [min, max] = ranges[mode];
+        const lead = Math.min(max, min + (step / dt) * (1800 + latencyMs));
+        this.ahead = [];
+        // Sample half-cell intervals as well as the endpoint. A fast flight
+        // can cross several cells before the furthest packet is needed.
+        for (let d = 0; d < lead; d += 300) {
+          const scale = Math.min(d + 300, lead) / step;
+          const cell = nearestCell(this.cells, {
+            x: focus.x + dx * scale,
+            z: focus.z + dz * scale,
+          });
+          if (cell && cell !== primary && !this.ahead.includes(cell))
+            this.ahead.push(cell);
+        }
         this.until = now + 600;
       }
     }
-    this.last = { x: focus.x, z: focus.z, time: now };
+    this.last = { x: focus.x, z: focus.z, time: now, mode };
     const cx = camera.x - focus.x,
       cz = camera.z - focus.z;
     const ratio = Math.min(0.55, 460 / Math.max(1, Math.hypot(cx, cz)));
-    const score = (c: T) =>
-      Math.hypot(c.x - focus.x - cx * ratio, c.z - focus.z - cz * ratio) -
-      (resident.includes(c) ? 115 : 0);
-    const nearest = this.cells
-      .filter((c) => c !== primary && visible(c))
-      .sort((a, b) => score(a) - score(b));
-    if (this.ahead && this.ahead !== primary && this.until > now) {
-      const i = nearest.indexOf(this.ahead);
-      if (i >= 0) nearest.splice(i, 1);
-      nearest.splice(1, 0, this.ahead);
+    const ranked = [];
+    for (const cell of this.cells) {
+      if (cell === primary) continue;
+      const area = visible(cell);
+      if (area === false) continue;
+      const score =
+        Math.hypot(
+          cell.x - focus.x - cx * ratio,
+          cell.z - focus.z - cz * ratio,
+        ) -
+        (resident.includes(cell) ? 115 : 0) -
+        (cell === this.ahead[0] ? 180 : 0) -
+        (area === true ? 0 : 600 * Math.sqrt(area));
+      ranked.push({ cell, score });
     }
-    return [primary, ...nearest.slice(0, limit - 1)];
+    ranked.sort((a, b) => a.score - b.score);
+    const wanted = [primary, ...ranked.slice(0, limit - 1).map((r) => r.cell)];
+    this.prefetch = this.ahead.filter((cell) => !wanted.includes(cell));
+    return wanted;
   }
 }

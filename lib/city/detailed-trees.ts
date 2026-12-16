@@ -54,6 +54,63 @@ export class DetailedTrees {
   private disposed = false;
   private wantedPools = 0;
   private wantsMature = false;
+  private originalLeaf = false;
+  private originalBark = false;
+  private textureView = new THREE.Matrix4();
+  private textureFocal = 0;
+  private textureScaleX = 0;
+  get textureLevel() {
+    if (!this.wantedPools) return 'none';
+    if (this.treeMaps?.full) return 'original';
+    return this.treeMaps?.hasOriginal('leaf') ? 'original-leaf' : 'near';
+  }
+  /** Size the atlas for a visible crown, not the district or an off-screen
+   * tree behind the camera. A 960px atlas has 480px quadrants. The trunk
+   * repeats vertically, so the 384px bark map covers much taller trees.
+   * Request before magnification; keep any originals on the shared host. */
+  private updateTextureDemand(camera: THREE.Camera, changed: boolean) {
+    const maps = this.treeMaps;
+    if (!maps || maps.full || !(camera instanceof THREE.PerspectiveCamera))
+      return;
+    const height = this.e.renderer.domElement?.height ?? 1080;
+    camera.updateWorldMatrix(true, false);
+    const view = camera.matrixWorldInverse;
+    const projection = camera.projectionMatrix.elements;
+    const focal = height * projection[5] * 0.5;
+    if (
+      !changed &&
+      this.textureFocal === focal &&
+      this.textureScaleX === projection[0] &&
+      this.textureView.equals(view)
+    )
+      return;
+    this.textureFocal = focal;
+    this.textureScaleX = projection[0];
+    this.textureView.copy(view);
+    const v = view.elements;
+    let pixels = 0;
+    for (const { t } of this.selection) {
+      const { x, z, h } = t;
+      const y = t.y + h * 0.55;
+      const depth = -(v[2] * x + v[6] * y + v[10] * z + v[14]);
+      const radius = 0.7 * h;
+      if (depth < -radius || (depth - radius) * 384 > h * focal) continue;
+      const extent = Math.max(0, depth) + radius;
+      if (
+        Math.abs(v[0] * x + v[4] * y + v[8] * z + v[12]) >
+          extent / projection[0] + radius ||
+        Math.abs(v[1] * x + v[5] * y + v[9] * z + v[13]) >
+          extent / projection[5] + radius
+      )
+        continue;
+      pixels = Math.max(pixels, (h * focal) / Math.max(1, depth - 0.25 * h));
+      if (pixels >= 768) break;
+    }
+    this.originalLeaf = pixels >= 384;
+    this.originalBark = pixels >= 768;
+    maps.requestOriginal('leaf', this.originalLeaf);
+    maps.requestOriginal('bark', this.originalBark);
+  }
   get detailUsable() {
     return (
       !this.wantedPools ||
@@ -66,7 +123,8 @@ export class DetailedTrees {
     return (
       !this.wantedPools ||
       (this.detailUsable &&
-        !!this.treeMaps?.full &&
+        (!this.originalLeaf || !!this.treeMaps?.hasOriginal('leaf')) &&
+        (!this.originalBark || !!this.treeMaps?.hasOriginal('bark')) &&
         (!this.wantsMature || this.matureTrees.status === 'ready'))
     );
   }
@@ -463,6 +521,8 @@ export class DetailedTrees {
       if (budget) budget.run(() => this.initialize(), { admission: true });
       else this.initialize();
     }
+    if (allowNew && (this.wantedPools || changed))
+      this.updateTextureDemand(regionalCamera ?? this.e.camera, changed);
     // Browser comparisons rejected the mature broadleaf cost in High. Only
     // Ultra pays for this package, once an eligible close source tree exists.
     const useMatureTrees =
