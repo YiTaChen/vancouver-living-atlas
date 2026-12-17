@@ -70,11 +70,7 @@ function disposeMaterials(materials: Set<THREE.Material>) {
   images.forEach((image) => image.close());
 }
 
-/** Preserve all glTF vertex attributes, material groups and node transforms.
- * Geometry receives each node's world matrix exactly once. The source scene is
- * static and its primitive buffers are released after the owned clone is made. */
-export function flattenStreetBay(scene: THREE.Object3D): Template {
-  const parts: Template = [];
+function streetBayResources(scene: THREE.Object3D) {
   const originals = new Set<THREE.BufferGeometry>();
   const ownedMaterials = new Set<THREE.Material>();
   scene.traverse((object) => {
@@ -85,6 +81,52 @@ export function flattenStreetBay(scene: THREE.Object3D): Template {
       : [object.material]
     ).forEach((material) => ownedMaterials.add(material));
   });
+  return { originals, ownedMaterials };
+}
+
+async function loadStreetBay(url: string): Promise<THREE.Object3D> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('Street bay GLB request failed');
+  const manager = new THREE.LoadingManager();
+  let imageFailed = false;
+  manager.onError = (resource) => {
+    imageFailed = true;
+    // GLTFLoader revokes the object URL only after successful decoding.
+    if (resource.startsWith('blob:')) URL.revokeObjectURL(resource);
+  };
+  const loader = new GLTFLoader(manager);
+  loader.register((parser) => ({
+    name: 'atlas-street-bay-image-decoder',
+    beforeRoot() {
+      // Embedded PNGs belong under img-src. ImageBitmapLoader fetches
+      // their blob URLs through connect-src, which only allows our origin.
+      parser.textureLoader = new THREE.TextureLoader(manager)
+        .setCrossOrigin(parser.options.crossOrigin)
+        .setRequestHeader(parser.options.requestHeader);
+      return null;
+    },
+  }));
+  const { scene } = await loader.parseAsync(
+    await response.arrayBuffer(),
+    url.slice(0, url.lastIndexOf('/') + 1),
+  );
+  // GLTFLoader can resolve with missing maps. Keep the existing frontage
+  // visible and release the incomplete scene before it reaches the kit.
+  if (imageFailed) {
+    const { originals, ownedMaterials } = streetBayResources(scene);
+    originals.forEach((geometry) => geometry.dispose());
+    disposeMaterials(ownedMaterials);
+    throw new Error('Street bay texture decode failed');
+  }
+  return scene;
+}
+
+/** Preserve all glTF vertex attributes, material groups and node transforms.
+ * Geometry receives each node's world matrix exactly once. The source scene is
+ * static and its primitive buffers are released after the owned clone is made. */
+export function flattenStreetBay(scene: THREE.Object3D): Template {
+  const parts: Template = [];
+  const { originals, ownedMaterials } = streetBayResources(scene);
   try {
     scene.updateMatrixWorld(true);
     scene.traverse((object) => {
@@ -148,8 +190,7 @@ export class StreetscapeKit {
     loader?: StreetBayLoader,
     private readonly identityMaterial?: THREE.MeshStandardMaterial,
   ) {
-    this.loader =
-      loader ?? (async (url) => (await new GLTFLoader().loadAsync(url)).scene);
+    this.loader = loader ?? loadStreetBay;
     const cells = new Map<string, Cell>();
     for (const source of sources) {
       const p = source.placement,
