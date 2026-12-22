@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
@@ -66,4 +67,49 @@ test('unready engine has disabled controls, and a failed prior gesture gives a l
   assert(
     render(soundscape, 'zh-Hant').includes(messages['zh-Hant'].unavailable),
   );
+});
+
+test('the active camera and return cards yield the settings column to Layers and Time', () => {
+  const page = ts.createSourceFile(
+    'page.tsx',
+    readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const cards = [];
+  function visit(node) {
+    if (
+      ts.isJsxElement(node) &&
+      node.openingElement.tagName.getText(page) === 'aside' &&
+      node.openingElement.getText(page).includes('travel-camera-card')
+    ) {
+      const condition = node.parent.parent;
+      assert(ts.isBinaryExpression(condition));
+      assert.equal(
+        condition.operatorToken.kind,
+        ts.SyntaxKind.AmpersandAmpersandToken,
+      );
+      cards.push(condition.left.getText(page));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(page);
+  assert.equal(cards.length, 2);
+  for (const mode of ['walk', 'drive', 'boat', 'orbit']) {
+    const props = {
+      ready: true,
+      stats: {},
+      settings: { mode },
+      returnMode: mode === 'orbit' ? 'walk' : null,
+      skyTrainActive: false,
+    };
+    const visible = (panel) =>
+      cards.filter((condition) =>
+        runInNewContext(condition, { ...props, panel }),
+      ).length;
+    assert.equal(visible(null), 1, mode);
+    assert.equal(visible('layers'), 0, mode);
+    assert.equal(visible('time'), 0, mode);
+  }
 });

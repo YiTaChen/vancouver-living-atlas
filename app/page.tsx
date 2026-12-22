@@ -1967,6 +1967,7 @@ function Home() {
       )}
 
       {ready &&
+        !panel &&
         !stats.busVisit?.aboard &&
         !skyTrainActive &&
         settings.mode !== 'orbit' &&
@@ -2047,7 +2048,7 @@ function Home() {
             )}
           </aside>
         )}
-      {ready && settings.mode === 'orbit' && returnMode && (
+      {ready && !panel && settings.mode === 'orbit' && returnMode && (
         <aside
           className="travel-camera-card glass ui-chrome collapsible-panel"
           data-panel-collapsed={collapsedPanels.camera}
