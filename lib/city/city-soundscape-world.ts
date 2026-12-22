@@ -82,6 +82,7 @@ export class CitySoundscapeWorld {
   };
   private surface: FootstepSurface = 'pavement';
   private trains: SoundscapeTrain[] = [];
+  private trainSource = '';
   constructor(private readonly city: CityEngine) {}
   update(now: number) {
     const e = this.city,
@@ -92,8 +93,20 @@ export class CitySoundscapeWorld {
     }
     const p = e.camera.position;
     const transit = e.skyTrainTravel;
-    if (now - this.sampledAt >= 200 || now < this.sampledAt) {
+    const source = transit?.aboard
+      ? 'passenger'
+      : !e.settings.trains
+        ? 'off'
+        : transit?.ready
+          ? 'world'
+          : 'railway';
+    if (
+      now - this.sampledAt >= 200 ||
+      now < this.sampledAt ||
+      source !== this.trainSource
+    ) {
       this.sampledAt = now;
+      this.trainSource = source;
       this.shore ??= new SoundscapeShoreIndex(
         e.data.beachCoast?.shoreline ?? e.data.shoreline,
       );
@@ -135,8 +148,11 @@ export class CitySoundscapeWorld {
           : /wood|boardwalk/i.test(e.navigation?.surfaceId ?? '')
             ? 'wood'
             : 'pavement';
-      this.trains = [];
-      if (e.settings.trains && !transit?.active)
+      // The legacy rail cars are hidden after the world fleet takes over.
+      // Sample the same proxies/interiors the renderer actually displays.
+      this.trains =
+        source === 'world' && transit ? transit.nearbySoundSources(p) : [];
+      if (source === 'railway' && !transit?.active)
         e.railway?.trains.forEach((train, i) => {
           const car = train.cars[0]?.group;
           if (
@@ -165,13 +181,13 @@ export class CitySoundscapeWorld {
           }
         : undefined;
     const trains =
-      transit?.active && transit.train.ready
+      transit?.aboard && transit.train.ready
         ? [
             {
-              id: 'passenger-service',
+              id: transit.occupiedServiceId ?? 'passenger-service',
               position: transit.train.group.position.toArray(),
               speedMps: transit.speedMps,
-              aboard: transit.aboard,
+              aboard: true,
             },
           ]
         : this.trains;

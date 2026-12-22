@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
 const sha = (source) => createHash('sha256').update(source).digest('hex');
+const launchHash =
+  'd84ca137c204a8fe857fb311013124f238282d07d039411c582cd58719672cb7';
 const reviewedHash =
   '5286c097179877da8ede167f219d6444a0b6bc626ed73e7b906e325c0db4af90';
 const priorHash =
@@ -32,8 +34,16 @@ const lineEdits = [
 export function projectBeforeWaterIndexSteps(source) {
   const hash = sha(source);
   if (hash === priorHash) return { source, reviewed: [] };
+  const reviewed = [];
+  if (hash === launchHash) {
+    source = source.replace(
+      "      'coal-harbour': [-123.1225, 49.293],",
+      "      'coal-harbour': [-123.125, 49.295],",
+    );
+    reviewed.push('Coal Harbour launch point');
+  }
   assert.equal(
-    hash,
+    sha(source),
     reviewedHash,
     'Protected pre-seating source drift: reviewed water index batches',
   );
@@ -48,6 +58,6 @@ export function projectBeforeWaterIndexSteps(source) {
   );
   return {
     source: projected,
-    reviewed: ['batched water collision index construction'],
+    reviewed: [...reviewed, 'batched water collision index construction'],
   };
 }

@@ -246,6 +246,19 @@ test('the merged RAF advances the rocket alongside main transit and sound system
   assert.equal(e.raf, 23);
 });
 
+test('SkyTrain HUD coordinates follow the passenger updated in this frame, not the look target', async (t) => {
+  const { unproject } = await import(cityModule('geo'));
+  const { e } = fixture(t);
+  e.settings.mode = 'walk';
+  e.rocket.active = false;
+  e.skyTrainTravel.active = true;
+  e.skyTrainTravel.update = () => e.navigation.position.set(240, -3, -45);
+  e.controls.target.set(251, 1, -33);
+  e.animate(2016);
+  assert.deepEqual([e.stats.lon, e.stats.lat], unproject(240, -45));
+  assert.equal(e.stats.elevation, -3);
+});
+
 test('draw and rocket preparation failures restore city effect ownership, underground water and main GPU/frame diagnostics', (t) => {
   for (const failurePoint of ['renderer', 'composer', 'rocket-before']) {
     const { e, events, water } = fixture(t);

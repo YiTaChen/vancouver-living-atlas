@@ -66,6 +66,7 @@ import type { TravelMode } from './placement-geometry';
 import type { TravelView } from './travel-camera';
 import * as THREE from 'three';
 import { deadmanGroundColour } from './deadman-cover';
+import { MapLabelLayout } from './map-label-layout';
 import { LocalMinimap, minimapPose, minimapWorldPoint } from './minimap';
 import { DiscoveryMarker, type DiscoveryTarget } from './discovery-marker';
 import type { LandmarkDetail } from './landmark-detail';
@@ -361,6 +362,7 @@ export class CityEngine {
   onReady: () => void;
   onError: (s: string) => void;
   raf = 0;
+  private readonly mapLabelLayout = new MapLabelLayout();
   labelElements: {
     element: HTMLButtonElement;
     position: THREE.Vector3;
@@ -2170,15 +2172,12 @@ export class CityEngine {
     };
   }
   focusHarbour(kind: HarbourKind) {
-    if (this.navigation?.walkSeat && !this.navigation.leaveWalkSeat()) return;
-    if (this.skyTrainTravel?.active) return;
-    if (!this.closeBusVisit()) return;
+    const actor = this.harbour?.actors.find((a) => a.kind === kind);
+    if (!actor || !this.prepareTravelPlacement()) return false;
     this.tesla?.deactivate();
     if (this.flight?.attached) this.flight.detach();
     this.travelReturn?.invalidate(true);
     this.completeLocalMapTransition();
-    const actor = this.harbour?.actors.find((a) => a.kind === kind);
-    if (!actor) return;
     if (actor.offRoute) {
       actor.phase = -this.harbour!.elapsed;
       updateHarbour(this, this.harbour!, 0);
@@ -2198,6 +2197,7 @@ export class CityEngine {
       fromTarget: this.controls.target.clone(),
       toTarget: target,
     };
+    return true;
   }
   async visitBusInterior() {
     if (this.navigation?.walkSeat && !this.navigation.leaveWalkSeat())
@@ -2662,7 +2662,7 @@ export class CityEngine {
         const location =
           this.tesla?.pose ||
           this.flight?.pose ||
-          minimapPose(this.navigation, this.controls.target);
+          minimapPose(this.navigation, this.controls.target, this);
         [this.stats.lon, this.stats.lat] = unproject(location.x, location.z);
         this.stats.distance = Math.round(
           this.camera.position.distanceTo(this.controls.target),
@@ -2754,25 +2754,11 @@ export class CityEngine {
     }
   }
   updateLabels() {
-    const w = this.container.clientWidth,
-      h = this.container.clientHeight;
-    for (const l of this.labelElements) {
-      const p = l.position.clone().project(this.camera),
-        distance = this.camera.position.distanceTo(l.position),
-        visible =
-          this.settings.labels &&
-          p.z > -1 &&
-          p.z < 1 &&
-          p.x > -0.95 &&
-          p.x < 0.94 &&
-          p.y > -0.85 &&
-          p.y < 0.77 &&
-          distance < l.range &&
-          this.settings.mode === 'orbit';
-      l.element.style.display = visible ? 'flex' : 'none';
-      if (visible)
-        l.element.style.transform = `translate(${((p.x + 1) * w) / 2}px,${((1 - p.y) * h) / 2}px) translate(-50%,-100%)`;
-    }
+    this.mapLabelLayout.update(
+      this.labelElements,
+      this.camera,
+      this.settings.labels && this.settings.mode === 'orbit',
+    );
   }
   setDiscoveryTarget(target: DiscoveryTarget | null) {
     if (this.disposed) return;
@@ -2861,6 +2847,7 @@ export class CityEngine {
     }
     cancelAnimationFrame(this.raf);
     this.resizeObserver?.disconnect();
+    this.mapLabelLayout?.dispose();
     this.labelElements.forEach((l) => l.element.remove());
     this.minimap = null;
     this.aoExclusions?.dispose();

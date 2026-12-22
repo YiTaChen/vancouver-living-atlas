@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { runSteps } from './startup-steps';
 import { SkyTrainTravel } from './skytrain-travel';
+import type { SoundscapeTrain } from './soundscape-policy';
+import type { PlacementPoint } from './placement-geometry';
 import type { CityEngine } from './engine';
 import { project } from './geo';
 import { firstPerson, zoomTravel } from './travel-camera';
@@ -25,6 +27,7 @@ import {
 } from './skytrain-stations';
 import {
   loadSkyTrainRoutes,
+  transferSkyTrainData,
   type SkyTrainStopPose,
 } from './skytrain-ride-path';
 import { SkyTrainRideTrain } from './skytrain-ride-train';
@@ -114,6 +117,14 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   private readonly worldPaths = new Map<string, SkyTrainMotionPath>();
   private readonly terminalPaths = new Map<string, SkyTrainMotionPath>();
   private loadingWorld: Promise<void> | null = null;
+  private nextStation = 0;
+  private serviceUnavailable = false;
+  private pendingWaterfrontEntrance?: {
+    entry: PlacementPoint;
+    walked: number;
+    pitch: number;
+    distance: number;
+  };
   private platformGuide: SkyTrainPlatformGuidance | null = null;
   private worldTime = 0;
   private nextPublish = 0;
@@ -161,6 +172,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     super(city, nextTransitFrame);
     // The legacy controller's unused preview is never exposed to the world.
     this.train.group.visible = false;
+    window.addEventListener('online', this.retryOnline);
     for (const light of this.lightPool) {
       light.name = 'Bounded transit lighting';
       this.city.scene.add(light);
@@ -176,9 +188,108 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   get speedMps() {
     return this.occupied?.state.speedMps ?? 0;
   }
+  /** The public hall has a different entrance until its real owner is ready.
+   * Only a launcher placement that the player has left untouched may follow
+   * the doorway when the new facade closes the provisional opening. */
+  trackWaterfrontEntrance(entry: PlacementPoint) {
+    const nav = this.city.navigation;
+    if (!nav || this.disposed || this.stations.get('waterfront')) return;
+    this.pendingWaterfrontEntrance = {
+      entry,
+      walked: nav.walkingDistance,
+      pitch: nav.pitch,
+      distance: nav.cameraDistance,
+    };
+  }
+  private alignWaterfrontEntrance() {
+    const pending = this.pendingWaterfrontEntrance;
+    if (!pending) return;
+    const { entry } = pending,
+      nav = this.city.navigation;
+    if (
+      !nav ||
+      this.active ||
+      this.city.settings.mode !== 'walk' ||
+      !this.city.settings.buildings ||
+      this.city.busVisit?.aboard ||
+      this.city.placement?.mode ||
+      nav.mode !== 'walk' ||
+      nav.walkSeat ||
+      nav.dragging ||
+      nav.keys.size ||
+      nav.touchX ||
+      nav.touchY ||
+      nav.walkingDistance !== pending.walked ||
+      nav.yaw !== entry.yaw ||
+      nav.pitch !== pending.pitch ||
+      nav.cameraDistance !== pending.distance ||
+      nav.position.x !== entry.x ||
+      nav.position.y !== entry.y ||
+      nav.position.z !== entry.z
+    ) {
+      this.pendingWaterfrontEntrance = undefined;
+      return;
+    }
+    if (
+      !this.stations.get('waterfront') ||
+      !this.inputEnabled ||
+      document.hidden
+    )
+      return;
+    this.pendingWaterfrontEntrance = undefined;
+    const target = this.city.interiors?.entry('waterfront');
+    if (target && (target.x !== entry.x || target.z !== entry.z))
+      nav.startAt('walk', target);
+  }
+  get occupiedServiceId() {
+    return this.occupied?.id;
+  }
+  nearbySoundSources(listener: THREE.Vector3) {
+    const sources: SoundscapeTrain[] = [];
+    if (!this.ready || !this.city.settings.trains) return sources;
+    for (const v of this.fleet) {
+      if (v === this.occupied) continue;
+      const group = v.proxy.visible ? v.proxy : v.detail?.group;
+      if (
+        group?.visible &&
+        group.position.distanceToSquared(listener) < 150 * 150
+      )
+        sources.push({
+          id: v.id,
+          position: group.position.toArray(),
+          speedMps: v.state.speedMps,
+        });
+    }
+    return sources;
+  }
+  private readonly retryOnline = () => {
+    if (this.serviceUnavailable) void this.load();
+  };
   load() {
+    if (this.disposed) return Promise.resolve();
     if (this.loadingWorld) return this.loadingWorld;
-    this.loadingWorld = this.loadWorld();
+    this.loadingWorld = this.loadWorld().then(
+      () => {
+        this.serviceUnavailable = false;
+        this.publish();
+      },
+      (error) => {
+        this.loadingWorld = null;
+        if (this.disposed) return;
+        if (!this.ready && this.metadata.size === SKYTRAIN_STATIONS.length) {
+          // Construction can fail after a partial fleet has joined the scene.
+          for (const v of this.fleet) v.exterior.dispose();
+          this.fleet = [];
+          this.worldPaths.clear();
+          this.terminalPaths.clear();
+          this.worldData = null;
+        }
+        this.serviceUnavailable = true;
+        console.warn('SkyTrain service unavailable', error);
+        this.publish();
+      },
+    );
+    if (this.serviceUnavailable) this.publish();
     return this.loadingWorld;
   }
   // Install the zero-aperture shader before city program compilation. The
@@ -238,36 +349,43 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     }
     return true;
   }
+  private async loadRoutes() {
+    // Let both requests settle before releasing load() for a retry. Keep
+    // validated roots when only a station needs to be fetched again.
+    const [world, routes] = await Promise.allSettled([
+      transferSkyTrainData(
+        '/data/transit/skytrain-world-routes.json',
+        this.life.signal,
+      ),
+      loadSkyTrainRoutes(this.life.signal),
+    ]);
+    this.life.signal.throwIfAborted();
+    if (world.status === 'rejected') throw world.reason;
+    if (routes.status === 'rejected') throw routes.reason;
+    const data = (await new Response(world.value).json()) as WorldSkyTrainData;
+    if (data.schema !== 1 || data.routes.length !== 4)
+      throw new Error('Invalid SkyTrain world service');
+    this.routeData = routes.value;
+    return data;
+  }
   private async loadWorld() {
-    try {
-      // Network roots are independent. Station frame adaptation, however,
-      // reads routeData from SkyTrainTravel.fetchStation: publish it first.
-      const [response, routes] = await Promise.all([
-        fetch('/data/transit/skytrain-world-routes.json', {
-          signal: this.life.signal,
-        }),
-        loadSkyTrainRoutes(this.life.signal),
-      ]);
-      if (!response.ok) throw new Error('SkyTrain world service unavailable');
-      const data = (await response.json()) as WorldSkyTrainData;
-      if (data.schema !== 1 || data.routes.length !== 4)
-        throw new Error('Invalid SkyTrain world service');
+    if (!this.ready) {
+      const data = (this.worldData ??= await this.loadRoutes());
       if (this.disposed) return;
-      this.routeData = routes;
-      const descriptions = await Promise.all(
+      const descriptions = await Promise.allSettled(
         SKYTRAIN_STATIONS.map((station) => this.stations.describe(station.id)),
       );
       if (this.disposed) return;
-      SKYTRAIN_STATIONS.forEach((station, i) =>
-        this.metadata.set(station.id, descriptions[i]),
-      );
+      descriptions.forEach((result, i) => {
+        if (result.status === 'rejected') throw result.reason;
+        this.metadata.set(SKYTRAIN_STATIONS[i].id, result.value);
+      });
       // Publish fleet and route readiness only after every segment is built.
       const complete = await runSteps(this.networkSteps(data), async () => {
         await nextTransitFrame();
         return !this.disposed;
       });
       if (!complete || this.disposed) return;
-      this.worldData = data;
       for (const line of ['expo', 'canada'] as const) {
         const routes = data.routes.filter((r) => r.lineId === line),
           cycle = new WorldSkyTrainRun(routes[0], routes[1])
@@ -302,52 +420,50 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         }
       }
       this.ready = true;
-      this.prepareOpenings();
-      const openings = this.openings!;
-      await nextTransitFrame();
-      // Retain the seven actual geographic stations. Construction is spread
-      // over turns; a camera change never disposes the station under a rider.
-      for (const station of SKYTRAIN_STATIONS) {
-        if (this.disposed) return;
-        const owner = await this.stations.ensure(
-          station.id,
-          this.city.settings.quality,
-        );
-        this.captureLights(owner.group);
-        // Restored interiors have complete walking routes. Construction
-        // shortcuts belong only to the legacy provisional station layouts.
-        if (!owner.geometryData.authoredInterior) {
-          try {
-            const portals = stationConstructionPortals(
-              owner,
-              (x, z) =>
-                this.city.navigation?.groundHeight(x, z) ??
-                this.city.elevation(x, z),
-            );
-            const visuals = new SkyTrainConstructionVisuals(owner, portals);
-            this.constructionAccess.set(owner, portals);
-            this.constructionVisuals.set(owner, visuals);
-          } catch (error) {
-            // An optional shortcut must not prevent the other geographic stations
-            // and their autonomous service from loading.
-            this.error = `Construction access unavailable: ${station.name}`;
-            console.warn(this.error, error);
-          }
+    }
+    // A later owner may fail during GPU preparation. Resume at that owner
+    // without replacing running trains or the earlier station interiors.
+    this.prepareOpenings();
+    const openings = this.openings!;
+    await nextTransitFrame();
+    // Retain the seven actual geographic stations. Construction is spread
+    // over turns; a camera change never disposes the station under a rider.
+    while (this.nextStation < SKYTRAIN_STATIONS.length) {
+      if (this.disposed) return;
+      const station = SKYTRAIN_STATIONS[this.nextStation];
+      const owner = await this.stations.ensure(
+        station.id,
+        this.city.settings.quality,
+      );
+      if (this.disposed) return;
+      if (station.id === 'waterfront') this.alignWaterfrontEntrance();
+      this.captureLights(owner.group);
+      // Restored interiors have complete walking routes. Construction
+      // shortcuts belong only to the legacy provisional station layouts.
+      if (!owner.geometryData.authoredInterior) {
+        try {
+          const portals = stationConstructionPortals(
+            owner,
+            (x, z) =>
+              this.city.navigation?.groundHeight(x, z) ??
+              this.city.elevation(x, z),
+          );
+          const visuals = new SkyTrainConstructionVisuals(owner, portals);
+          this.constructionAccess.set(owner, portals);
+          this.constructionVisuals.set(owner, visuals);
+        } catch (error) {
+          // An optional shortcut must not prevent the other geographic stations
+          // and their autonomous service from loading.
+          this.error = `Construction access unavailable: ${station.name}`;
+          console.warn(this.error, error);
         }
-        openings.update(this.stations.owners);
-        this.syncViewCutaway();
-        this.updateBuildingReplacement();
-        performance.mark('atlas.station.' + station.id);
-        await nextTransitFrame();
       }
-      this.publish();
-    } catch (error) {
-      this.city.startupStation?.dispose();
-      if (!this.disposed) {
-        this.error =
-          error instanceof Error ? error.message : 'Transit unavailable';
-        this.publish();
-      }
+      openings.update(this.stations.owners);
+      this.syncViewCutaway();
+      this.updateBuildingReplacement();
+      performance.mark('atlas.station.' + station.id);
+      this.nextStation++;
+      await nextTransitFrame();
     }
   }
   protected updateBuildingReplacement() {
@@ -1354,8 +1470,8 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       canChangeLevel: false,
       speedMps: this.speedMps,
       travelProgress: state?.progress ?? 0,
-      error: this.error,
-      busy: false,
+      error: this.serviceUnavailable ? 'service-unavailable' : this.error,
+      busy: this.serviceUnavailable && this.loadingWorld !== null,
       seated: this.passengerSeated,
       canWalkCabin: this.aboard && !this.passengerSeated,
       availableLines: this.station
@@ -1420,6 +1536,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     )
       return;
     dt = Math.min(dt, 0.1);
+    if (this.pendingWaterfrontEntrance) this.alignWaterfrontEntrance();
     const previousWalkDistance = this.walkDistance;
     this.worldTime += dt;
     const nav = this.city.navigation,
@@ -2025,6 +2142,9 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       entry.restore ??= this.openings?.prepareGroundMaterial(material);
   }
   dispose() {
+    window.removeEventListener('online', this.retryOnline);
+    this.pendingWaterfrontEntrance = undefined;
+    this.ready = false;
     this.city.renderer.domElement.removeEventListener(
       'wheel',
       this.worldWheel,

@@ -18,23 +18,55 @@ export function TransitWorldStatus({
   bus,
   visible,
   touch,
+  onRetry,
 }: {
   locale: Locale;
   train: SkyTrainTravelSnapshot;
   bus: BusVisitSnapshot | null;
   visible: boolean;
   touch: boolean;
+  onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const trainActive = train.phase === 'station' || train.phase === 'riding',
     aboard = train.phase === 'riding' || Boolean(bus?.aboard),
     active = trainActive || Boolean(bus?.aboard),
     seated = trainActive ? train.seated : bus?.seated;
-  if (!visible || !active) return null;
-  const t = messages[locale],
-    name = trainActive
-      ? SKYTRAIN_STATIONS.find((s) => s.id === train.stationId)?.name
-      : bus?.serviceHeadsign;
+  if (!visible) return null;
+  const t = messages[locale];
+  if (!active && train.error === 'service-unavailable')
+    return (
+      <section
+        className="transit-world-status glass ui-chrome collapsible-panel"
+        data-panel-collapsed={!expanded}
+        aria-label={t.title}
+      >
+        <PanelToggle
+          dockId="transit"
+          icon={<TrainFront size={18} />}
+          locale={locale}
+          title={t.title}
+          expanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+        <strong>
+          <TrainFront size={18} /> {t.title}
+        </strong>
+        <output>{train.busy ? t.loading : t.error}</output>
+        <button
+          type="button"
+          className="transit-world-retry"
+          disabled={train.busy}
+          onClick={onRetry}
+        >
+          {t.retry}
+        </button>
+      </section>
+    );
+  if (!active) return null;
+  const name = trainActive
+    ? SKYTRAIN_STATIONS.find((s) => s.id === train.stationId)?.name
+    : bus?.serviceHeadsign;
   const currentStop =
     train.phase === 'riding'
       ? (SKYTRAIN_STATIONS.find((s) => s.id === train.atStop)?.name ??

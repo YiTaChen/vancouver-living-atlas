@@ -744,11 +744,24 @@ test('the route loader forwards cancellation and loads the exact same-origin aut
   const controller = new AbortController();
   const mock = t.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, '/models/skytrain-routes.json');
-    assert.equal(options.signal, controller.signal);
+    assert.equal(options.signal.aborted, false);
+    assert.equal(options.cache, 'no-cache');
     return new Response(routeBytes, { status: 200 });
   });
   assert.deepEqual(await loadSkyTrainRoutes(controller.signal), routes);
   assert.equal(mock.mock.callCount(), 1);
+  let request;
+  mock.mock.mockImplementation((url, { signal }) => {
+    request = signal;
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+    });
+  });
+  const pending = loadSkyTrainRoutes(controller.signal);
+  controller.abort();
+  await assert.rejects(pending, {name: 'AbortError'});
+  assert.equal(request.aborted, true, 'cancellation reaches the live transfer');
+  assert.equal(mock.mock.callCount(), 2, 'no retry after disposal');
 });
 
 test('the route loader rejects unavailable, malformed or incomplete directed networks', async (t) => {
@@ -758,6 +771,7 @@ test('the route loader rejects unavailable, malformed or incomplete directed net
     async () => new Response('', { status: 503 }),
   );
   await assert.rejects(loadSkyTrainRoutes());
+  assert.equal(mock.mock.callCount(), 2, 'bounded retry for 503');
   const bad = [
     (d) => {
       d.schema = 2;
