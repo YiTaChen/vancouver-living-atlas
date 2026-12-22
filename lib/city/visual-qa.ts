@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import type { VisualQuality } from './quality';
 import { project } from './geo';
+import { streets } from './startup-destinations';
 import { auditCausewayTravel } from './causeway-qa';
 import { installReleaseQAControls } from './release-qa-controls';
 import { installUpgradeQA } from './upgrade-qa';
@@ -61,7 +62,7 @@ const cases = [
     streetTarget: [-123.118, 49.2865],
     drive: true,
   },
-  { id: 'coal-harbour-boat', boatAt: [-123.125, 49.295], forward: true },
+  { id: 'coal-harbour-boat', boatStart: streets.boat, forward: true },
   { id: 'open-harbour-boat', boatAt: [-123.12, 49.296], forward: true },
   { id: 'causeway', coord: [-123.1419028, 49.3118075], offset: [110, 85, 170] },
   { id: 'causeway-south', coord: [-123.13665, 49.29624], offset: [90, 62, 90] },
@@ -420,6 +421,14 @@ export function installVisualQA(e: CityEngine) {
       if (valid === false)
         throw new Error('Bridge walking QA placement failed');
       e.navigation!.cameraDistances.walk = 0;
+      e.navigation!.snapCamera = true;
+      e.navigation!.update(0);
+    }
+    if ('boatStart' in test) {
+      e.applySettings({ ...e.settings, mode: 'boat' });
+      if (!e.navigation!.startWater(test.boatStart))
+        throw new Error('Boat quick start is no longer valid');
+      e.navigation!.cameraDistances.boat = 18;
       e.navigation!.snapCamera = true;
       e.navigation!.update(0);
     }

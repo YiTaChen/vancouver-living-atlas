@@ -40,7 +40,7 @@ const code = ts.transpileModule(
     ${members('skytrain-travel', 'SkyTrainTravel', ['clearInput'], ts.isPropertyDeclaration)}
   }
   export class EnginePlacementPolicy {
-    ${members('engine', 'CityEngine', ['prepareTravelPlacement'], ts.isMethodDeclaration)}
+    ${members('engine', 'CityEngine', ['prepareTravelPlacement', 'focusHarbour'], ts.isMethodDeclaration)}
   }
 `,
   {
@@ -64,6 +64,10 @@ const pageSource = readFileSync('app/page.tsx', 'utf8'),
     ts.ScriptKind.TSX,
   ),
   pageNames = [
+    'requestVisit',
+    'visitEntrance',
+    'findHarbour',
+    'key',
     'change',
     'finishBusVisit',
     'prepareTravelPlacement',
@@ -95,8 +99,11 @@ const pageCode = ts.transpileModule(
   `
   export function pageActions(deps) {
     const {engine,teslaEntering,ready,setNotice,setSettings,setTour,setPanel,setClean,setPlacing,setMobilePanel,setTeslaPreparing,setRocketChoosing,setHudHidden,setLocalOrbit} = deps;
+    const {panel, mobilePanel, setView, settingsRef} = deps;
+    const Element = class {};
+    const rocketChoosing = false;
     ${pageNames.map((name) => pageDeclarations.get(name)).join('\n')}
-    return {switchMode,beginPlacement,switchInScene,beginFlight,beginTesla,chooseRocket,beginRocket,dragAircraft,dragFigure};
+    return {requestVisit,visitEntrance,findHarbour,key,switchMode,beginPlacement,switchInScene,beginFlight,beginTesla,chooseRocket,beginRocket,dragAircraft,dragFigure};
   }
 `,
   {
@@ -552,7 +559,7 @@ test('mobile observer pinch retains resume while two-finger translation permanen
   }
 });
 
-function actionsFor(f) {
+function actionsFor(f, ui = {}) {
   const { city, events } = f;
   city.placement = {
     mode: null,
@@ -618,16 +625,28 @@ function actionsFor(f) {
     engine: { current: city },
     teslaEntering: { current: false },
     ready: true,
+    settingsRef: { current: city.settings },
+    panel: ui.panel,
+    mobilePanel: ui.mobilePanel,
+    setView(value) {
+      ui.view = value;
+    },
     setNotice: (value) => events.push(['notice', value]),
     setSettings: (value) => {
       city.settings =
         typeof value === 'function' ? value(city.settings) : value;
     },
-    setTour() {},
-    setPanel() {},
+    setTour(value) {
+      ui.tour = value;
+    },
+    setPanel(value) {
+      ui.panel = value;
+    },
     setClean() {},
     setPlacing() {},
-    setMobilePanel() {},
+    setMobilePanel(value) {
+      ui.mobilePanel = value;
+    },
     setTeslaPreparing() {},
     setRocketChoosing(value) {
       city.rocketChoosing = value;
@@ -955,5 +974,138 @@ test('rendered Rocket button and chooser release transit ownership before all ro
     train.dispose();
     if (originalWindow === undefined) delete globalThis.window;
     else globalThis.window = originalWindow;
+  }
+});
+
+test('manual entrances cancel a tour and release a station or carriage before walking', async () => {
+  const originalWindow = globalThis.window;
+  globalThis.window = new BrowserEvents();
+  const owner = stationOwner('waterfront'),
+    train = await actualTrain('expo');
+  try {
+    for (const id of ['science', 'canada', 'waterfront', 'central-library']) {
+      for (const phase of ['idle', 'station', 'riding']) {
+        const f = fixture(owner, train, { aboard: phase === 'riding' });
+        try {
+          const { city, passenger } = f;
+          const ui = { tour: phase === 'idle', panel: 'layers' };
+          const actions = actionsFor(f, ui);
+          if (phase === 'idle') {
+            passenger.phase = 'idle';
+            city.settings = { mode: 'orbit', autoRotate: true };
+          }
+          let tracked = null;
+          passenger.trackWaterfrontEntrance = (point) => {
+            tracked = point.name;
+          };
+          city.libraryVisit = { entry: () => ({ name: 'central-library' }) };
+          city.interiors = { entry: (name) => ({ name }) };
+          city.applySettings = (settings) => {
+            city.settings = settings;
+          };
+          city.navigation.startAt = (mode, point) => {
+            assert.equal(ui.tour, false);
+            assert.equal(passenger.active, false);
+            assert.equal(point.name, id);
+            assert.equal(mode, 'walk');
+            return true;
+          };
+          actions.requestVisit(id, id, () => actions.visitEntrance(id));
+          assert.equal(tracked, id === 'waterfront' ? id : null);
+          assert.deepEqual(ui, {
+            tour: false,
+            panel: null,
+            mobilePanel: null,
+            view: id,
+          });
+          assert.equal(city.settings.mode, 'walk');
+          assert.equal(city.settings.autoRotate, false);
+          assert.equal(passenger.fleet[0], f.vehicle);
+        } finally {
+          f.close();
+        }
+      }
+    }
+  } finally {
+    globalThis.window = originalWindow;
+  }
+});
+
+test('harbour shortcut publishes the new destination only after ownership and camera handoff', async () => {
+  const originalWindow = globalThis.window;
+  globalThis.window = new BrowserEvents();
+  const owner = stationOwner('waterfront'),
+    train = await actualTrain('expo');
+  try {
+    for (const aboard of [false, true]) {
+      const f = fixture(owner, train, { aboard });
+      try {
+        const { city, passenger } = f;
+        const ui = { view: 'waterfront', panel: 'layers' };
+        const actions = actionsFor(f, ui);
+        city.tesla = null;
+        city.completeLocalMapTransition = () => {};
+        city.navigation.setMode = (mode) => {
+          city.navigation.mode = mode;
+        };
+        const position = new THREE.Vector3(420, 3, 700);
+        city.harbour = { actors: [{ kind: 'seaplane', model: { position } }] };
+        actions.findHarbour('cruise');
+        assert.equal(ui.view, 'waterfront');
+        assert(passenger.active);
+        passenger.disposed = true;
+        actions.findHarbour('seaplane');
+        assert.equal(ui.view, 'waterfront');
+        assert.equal(ui.panel, 'layers');
+        assert.equal(city.settings.mode, 'walk');
+        assert.equal(city.transition, null);
+        assert.deepEqual(f.events.at(-1), ['notice', 'placementUnavailable']);
+        passenger.disposed = false;
+        actions.findHarbour('seaplane');
+        assert.equal(ui.view, 'harbour');
+        assert.equal(ui.panel, null);
+        assert.equal(city.settings.mode, 'orbit');
+        assert.equal(passenger.active, false);
+        assert.deepEqual(city.transition.toTarget, position);
+        assert.equal(passenger.fleet[0], f.vehicle);
+      } finally {
+        f.close();
+      }
+    }
+  } finally {
+    globalThis.window = originalWindow;
+  }
+});
+
+test('Escape dismisses the top panel and a new keypress is required to leave travel', () => {
+  for (const mode of ['walk', 'drive', 'boat', 'station']) {
+    for (const layer of [
+      { panel: 'time' },
+      { panel: 'layers' },
+      { mobilePanel: 'travel' },
+    ]) {
+      let exits = 0;
+      const city = {
+        settings: { mode: mode === 'station' ? 'walk' : mode },
+        navigation: {},
+        skyTrainTravel: {
+          active: mode === 'station',
+          setOverview: () => exits++,
+        },
+      };
+      const press = (extra = {}) => {
+        const { key } = actionsFor({ city, events: [] }, layer);
+        city.leaveTravelAtLocation = () => exits++;
+        key({ key: 'Escape', preventDefault() {}, ...extra });
+      };
+      press({ defaultPrevented: true });
+      assert(layer.panel || layer.mobilePanel);
+      press();
+      assert(!layer.panel && !layer.mobilePanel);
+      press({ repeat: true });
+      assert.equal(exits, 0);
+      press();
+      assert.equal(exits, 1);
+    }
   }
 });

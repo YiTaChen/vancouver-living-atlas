@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { getEventListeners } from 'node:events';
 import * as THREE from 'three';
 import ts from 'typescript';
 import { cityModule } from './helpers/city-modules.mjs';
@@ -10,6 +11,7 @@ import { planFlat } from './helpers/station-walker.mjs';
 const { SkyTrainWorldTravel } = await import(
   cityModule('skytrain-world-travel')
 );
+const { CitySoundscapeWorld } = await import(cityModule('city-soundscape-world'));
 const { WorldSkyTrainRun } = await import(cityModule('skytrain-world-service'));
 const { StreetNavigation } = await import(cityModule('navigation'));
 const { TravelCameraCollision } = await import(
@@ -36,7 +38,7 @@ class CanvasTarget extends EventTarget {
   focus() {}
   setPointerCapture() {}
 }
-async function harness(run, { groundHeight = cityElevation } = {}) {
+async function harness(run, { groundHeight = cityElevation, initialize = (travel) => travel.load() } = {}) {
   const previous = new Map(
     ['window', 'document', 'Element', 'fetch'].map((key) => [
       key,
@@ -58,10 +60,7 @@ async function harness(run, { groundHeight = cityElevation } = {}) {
       url,
       /^\/(?:data\/transit\/skytrain-world-routes\.json|models\/(?:skytrain-routes\.json|skytrain-stations\/[a-z-]+\.json))$/,
     );
-    return {
-      ok: true,
-      json: async () => JSON.parse(readFileSync('public' + url, 'utf8')),
-    };
+    return new Response(readFileSync('public' + url));
   };
   const calls = { poses: [], animations: [] };
   const city = {
@@ -164,7 +163,7 @@ async function harness(run, { groundHeight = cityElevation } = {}) {
   // service clocks and the occupied real GLB's doors/seats remain production.
   travel.detail = async () => {};
   try {
-    await travel.load();
+    await initialize(travel, city);
     const mismatches = [];
     if (!travel.ready && travel.metadata.size)
       for (const route of worldData.routes)
@@ -221,6 +220,145 @@ const metric = (samples) => {
 const tick = (travel, steps = 1) => {
   for (let i = 0; i < steps; i++) travel.update(0.1);
 };
+
+function recordAudio(city) {
+  let frame;
+  city.data.shoreline = { type: 'FeatureCollection', features: [] };
+  city.clock = { hour: 12 };
+  city.parkPolys = [];
+  city.soundscape = { enabled: true, update: (value) => (frame = value) };
+  // This car still reports visible when the audio adapter runs, just before
+  // the engine hides it in favour of the autonomous fleet.
+  city.railway = {
+    group: { visible: true },
+    trains: [{ kind: 'skytrain', speed: 99, cars: [{ group: city.camera }] }],
+  };
+  const audio = new CitySoundscapeWorld(city);
+  return (now) => {
+    audio.update(now);
+    return frame.trains;
+  };
+}
+
+test('a failed station recovers on reconnect with one live fleet and one owner per station', async (t) => {
+  const failed = '/models/skytrain-stations/burrard.json';
+  const requests = new Map();
+  const warning = t.mock.method(console, 'warn', () => {});
+  await harness(
+    async ({ travel, city }) => {
+      const owners = travel.stations.owners;
+      assert.equal(new Set(owners.map((o) => o.data.id)).size, 7);
+      assert.equal(city.scene.children.filter((o) => o.name.startsWith('skytrain-station-')).length, 7);
+      assert.equal(requests.size, 9);
+      for (const [url, attempts] of requests)
+        assert.deepEqual(attempts, url === failed ? ['no-cache', 'reload', 'no-cache'] : ['no-cache'], url);
+      const fleet = travel.fleet;
+      assert.ok(fleet.length >= 4);
+      assert.equal(new Set(fleet.map((v) => v.id)).size, fleet.length);
+      assert.equal(city.scene.children.filter((o) => o.name.startsWith('Scheduled ')).length, fleet.length);
+      tick(travel, 10);
+      const moving = fleet.find((v) => v.proxy.visible && v.state.speedMps > 0);
+      assert.ok(moving);
+      const before = moving.proxy.position.clone();
+      tick(travel, 10);
+      assert.ok(moving.proxy.position.distanceTo(before) > 0.1, 'recovered service moves along its route');
+      city.camera.position.copy(moving.proxy.position);
+      const sample = recordAudio(city);
+      const trains = sample(0);
+      assert.equal(trains.some((source) => source.id.startsWith('city-')), false);
+      assert.deepEqual(trains.find((source) => source.id === moving.id), {
+        id: moving.id,
+        position: moving.proxy.position.toArray(),
+        speedMps: moving.state.speedMps,
+      });
+      city.settings.trains = false;
+      assert.deepEqual(sample(1), [], 'disabling the train layer silences nearby services immediately');
+      city.settings.trains = true;
+      moving.proxy.visible = false;
+      assert.equal(sample(2).some((s) => s.id === moving.id), false);
+      window.dispatchEvent(new Event('online'));
+      await travel.load();
+      assert.equal(requests.get(failed).length, 3);
+      assert.equal(travel.stations.owners[0], owners[0]);
+      assert.equal(travel.fleet[0], fleet[0]);
+      travel.dispose();
+      assert.equal(getEventListeners(window, 'online').length, 0);
+      window.dispatchEvent(new Event('online'));
+      await travel.load();
+      assert.equal(requests.get(failed).length, 3);
+    },
+    {
+      initialize: async (travel) => {
+        const read = globalThis.fetch;
+        let offline = true;
+        globalThis.fetch = async (url, init) => {
+          if (!requests.has(url)) requests.set(url, []);
+          requests.get(url).push(init.cache);
+          if (url === failed && offline) return new Response(null, { status: 503 });
+          return read(url, init);
+        };
+        const first = travel.load();
+        assert.equal(travel.load(), first);
+        await first;
+        assert.equal(warning.mock.callCount(), 1);
+        assert.equal(travel.ready, false);
+        assert.equal(travel.snapshot().phase, 'idle');
+        assert.equal(travel.snapshot().error, 'service-unavailable');
+        assert.equal(travel.snapshot().busy, false);
+        assert.equal(travel.fleet.length, 0);
+        assert.equal(travel.stations.owners.length, 0);
+        assert.equal(requests.get(failed).length, 2);
+        offline = false;
+        window.dispatchEvent(new Event('online'));
+        assert.equal(travel.snapshot().busy, true, 'online initiates recovery before manual retry');
+        const recovery = travel.load();
+        assert.notEqual(recovery, first);
+        window.dispatchEvent(new Event('online'));
+        assert.equal(travel.load(), recovery);
+        await recovery;
+        assert.equal(travel.snapshot().busy, false);
+      },
+    },
+  );
+});
+
+test('a temporary route failure retries automatically and a later station preparation retry keeps the original trains', async (t) => {
+  const warning = t.mock.method(console, 'warn', () => {});
+  await harness(
+    ({ travel }) => {
+      assert.equal(warning.mock.callCount(), 1, 'only the GPU failure reached the HUD');
+      assert.equal(travel.stations.owners.length, 7);
+    },
+    {
+      initialize: async (travel, city) => {
+        const read = globalThis.fetch;
+        let requests = 0, prepared = 0;
+        globalThis.fetch = async (url, init) => {
+          if (url === '/data/transit/skytrain-world-routes.json' && ++requests === 1)
+            throw new TypeError('temporary network failure');
+          return read(url, init);
+        };
+        city.prepareStationPrograms = async () => {
+          if (++prepared === 3) throw new Error('station GPU preparation interrupted');
+        };
+        await travel.load();
+        assert.equal(requests, 2);
+        assert.equal(travel.ready, true);
+        assert.equal(travel.stations.owners.length, 2);
+        const retained = travel.stations.owners[0], fleet = [...travel.fleet];
+        assert.equal(travel.snapshot().error, 'service-unavailable');
+        const retry = travel.load();
+        assert.equal(travel.load(), retry);
+        await retry;
+        assert.equal(prepared, 8, 'only the interrupted owner was prepared twice');
+        assert.equal(travel.stations.owners[0], retained);
+        assert.equal(travel.fleet.length, fleet.length);
+        fleet.forEach((v, i) => assert.equal(travel.fleet[i], v));
+        assert.equal(requests, 2);
+      },
+    },
+  );
+});
 
 /** Keep production acquisition/precompile sequencing; replace network bytes
  * with the published GLB reader and hold only the renderer's GPU promise. */
@@ -546,6 +684,7 @@ test('world transit integration uses independent clocks, physical entrances, rea
         const vehicle = travel.fleet.find(
           (v) => v.state.route.lineId === 'expo',
         );
+        const sample = recordAudio(city);
         const routes = worldData.routes.filter((r) => r.lineId === 'expo');
         vehicle.run = new WorldSkyTrainRun(routes[0], routes[1]);
         vehicle.state = vehicle.run.snapshot();
@@ -569,6 +708,12 @@ test('world transit integration uses independent clocks, physical entrances, rea
             );
             assert.equal(vehicle.proxy.visible, true);
             assert.equal(loadingTrain.group.visible, false);
+            city.camera.position.copy(vehicle.proxy.position);
+            assert.deepEqual(sample(0).filter((s) => s.id === vehicle.id), [{
+              id: vehicle.id,
+              position: vehicle.proxy.position.toArray(),
+              speedMps: vehicle.state.speedMps,
+            }], 'a passenger on the platform hears the visible exterior while the cabin loads');
             tick(travel, 240);
             assert.ok(vehicle.state.elapsed > elapsed);
             assert.equal(vehicle.state.phase, 'moving');
@@ -584,6 +729,10 @@ test('world transit integration uses independent clocks, physical entrances, rea
         tick(travel);
         assert.equal(vehicle.proxy.visible, false);
         assert.equal(train.group.visible, true);
+        city.camera.position.copy(train.group.position);
+        assert.deepEqual(sample(200).filter((s) => s.id === vehicle.id), [{
+          id: vehicle.id, position: train.group.position.toArray(), speedMps: vehicle.state.speedMps,
+        }], 'the detailed train replaces the exterior without duplicate sound');
         vehicle.run = new WorldSkyTrainRun(routes[0], routes[1]);
         vehicle.state = vehicle.run.snapshot();
         travel.applyPose(vehicle, 1);
@@ -657,6 +806,9 @@ test('world transit integration uses independent clocks, physical entrances, rea
         );
         assert.equal(travel.train, train);
         assert.equal(travel.occupied, vehicle);
+        assert.deepEqual(sample(201), [{
+          id: vehicle.id, position: train.group.position.toArray(), speedMps: vehicle.state.speedMps, aboard: true,
+        }], 'boarding immediately switches to a single matching cabin source');
       },
     );
     await t.test(

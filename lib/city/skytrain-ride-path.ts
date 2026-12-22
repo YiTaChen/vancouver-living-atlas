@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { transfer } from './startup-transfer';
 import { finishSteps } from './startup-steps';
 import { project } from './geo';
 import { SKYTRAIN_STREET_ENTRANCES } from './skytrain-street-access';
@@ -99,12 +100,26 @@ export function validateSkyTrainRoutes(value: unknown): SkyTrainRouteData {
   if (expected.size) throw new Error('Incomplete SkyTrain alignment');
   return data;
 }
+// Transit URLs are stable across releases. Revalidate once, then let the
+// startup transfer policy bypass the cache on its one transient retry.
+export function transferSkyTrainData(url: string, signal: AbortSignal) {
+  return transfer(url, signal, false, 6000, (input, init) =>
+    fetch(input, {
+      ...init,
+      cache: init?.cache === 'reload' ? 'reload' : 'no-cache',
+    }),
+  );
+}
+
 export async function loadSkyTrainRoutes(
-  signal?: AbortSignal,
+  signal = new AbortController().signal,
 ): Promise<SkyTrainRouteData> {
-  const response = await fetch('/models/skytrain-routes.json', { signal });
-  if (!response.ok) throw new Error('SkyTrain alignment unavailable');
-  return validateSkyTrainRoutes(await response.json());
+  const bytes = await transferSkyTrainData(
+    '/models/skytrain-routes.json',
+    signal,
+  );
+  signal.throwIfAborted();
+  return validateSkyTrainRoutes(await new Response(bytes).json());
 }
 
 /** Offline station frames explicitly had unresolved world headings. Align the

@@ -37,6 +37,7 @@ const methods = cls.members
       [
         'elevation',
         'rawElevation',
+        'prepareTravelPlacement',
         'focusHarbour',
         'completeLocalMapTransition',
         'closeBusVisit',
@@ -172,6 +173,62 @@ const freeWorld = {
   at: () => ({ kind: 'sea', id: 'sea', level: 0.1 }),
   canOccupy: () => true,
 };
+
+test('Coal Harbour quick start clears the first 100 m with sustained forward input in preview and full city', async () => {
+  const { BeachGround } = await import(cityModule('beach-ground'));
+  const { streets } = await import(cityModule('startup-destinations'));
+  const { StreetNavigation } = await import(cityModule('navigation'));
+  const coast = json('public/data/beach-coast.json');
+  const coastline = coast.land.features.flatMap((f) =>
+    rings(f).map((p) => p.map((r) => r.map(project))),
+  );
+  for (const preview of [true, false]) {
+    // Match the opening shore packet and the full city's additional beach,
+    // dock and mooring collisions. A stationary canOccupy check is insufficient.
+    const steps = WaterWorld.createSteps(
+      coastline,
+      data['context-land'],
+      e.waterWorld.surfaces,
+      data.buildings,
+      json('lib/city/landmark-footprints.json'),
+      [...coast.groundObstacleFootprints, ...(data.solidWaterFootprints ?? [])],
+      preview ? undefined : new BeachGround(coast),
+    );
+    let result = steps.next();
+    while (!result.done) result = steps.next();
+    const waterWorld = result.value;
+    const city = Object.assign(Object.create(e), {
+      waterWorld,
+      scene: new THREE.Scene(),
+      data: { ...data },
+      controls: { ...e.controls },
+      renderer: { domElement: { ...e.renderer.domElement, focus() {} } },
+    });
+    if (!preview) city.harbour = createHarbour(city);
+    const boat = new BoatController(city);
+    const nav = Object.assign(Object.create(StreetNavigation.prototype), {
+      e: city,
+      mode: 'orbit',
+      boat,
+      car: {},
+      position: new THREE.Vector3(),
+      driverMotion: { reset() {} },
+      clearDrift() {},
+      blur() {},
+      update() {},
+    });
+    nav.setMode('boat', streets.boat);
+    assert.equal(nav.mode, 'boat');
+    const { x, z, yaw } = boat.state;
+    for (let i = 0; i < 20 * 60; i++) {
+      advanceBoat(boat.state, input, 1 / 60, waterWorld);
+      assert(!boat.state.collided, `${preview ? 'preview' : 'city'} frame ${i}`);
+    }
+    const forward =
+      (boat.state.x - x) * Math.sin(yaw) + (boat.state.z - z) * Math.cos(yaw);
+    assert(forward > 100, `only moved ${forward} m`);
+  }
+});
 
 test('water registry preserves real lake levels, rejects city land and aquarium pools, and supplies clear presets', () => {
   for (const id of ['coal-harbour', 'false-creek', 'lost-lagoon', 'beaver']) {

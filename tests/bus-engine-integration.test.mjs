@@ -37,6 +37,7 @@ const names = [
   'leaveTravelAtLocation',
   'zoom',
   'focusTrain',
+  'prepareTravelPlacement',
   'focusHarbour',
   'applySettings',
 ];

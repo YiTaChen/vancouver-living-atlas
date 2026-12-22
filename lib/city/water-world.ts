@@ -356,7 +356,7 @@ export class WaterWorld {
   }
   start(id: string) {
     const seaPoints: Record<string, number[]> = {
-      'coal-harbour': [-123.125, 49.295],
+      'coal-harbour': [-123.1225, 49.293],
       'false-creek': [-123.133, 49.273],
     };
     if (seaPoints[id]) {

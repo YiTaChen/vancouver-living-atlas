@@ -71,6 +71,7 @@ import { DriftHoldButton, TravelJoystick } from '@/components/travel-joystick';
 import { CityInteractionOverlay } from '@/components/city-interaction-overlay';
 import { LibraryLiftControl } from '@/components/library-lift-control';
 import type { CityInteractions } from '@/lib/city/city-interactions';
+import { MobilePlacement } from '@/components/mobile-placement';
 import { TransitWorldStatus } from '@/components/transit-world-status';
 import { TransitAttribution } from '@/components/transit-attribution';
 import { BusVisitPanel } from '@/components/bus-visit-panel';
@@ -739,23 +740,29 @@ function Home() {
   useEffect(() => {
     const key = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        if (
+          ev.defaultPrevented ||
+          ev.repeat ||
+          (ev.target instanceof Element &&
+            ev.target.closest(
+              '[role="dialog"], [role="listbox"], [role="option"]',
+            ))
+        )
+          return;
+        if (panel || mobilePanel) {
+          ev.preventDefault();
+          if (panel) setPanel(null);
+          else setMobilePanel(null);
+          return;
+        }
         if (engine.current?.skyTrainTravel?.active) {
           setClean(false);
-          setPanel(null);
-          setMobilePanel(null);
           engine.current.skyTrainTravel.setOverview(
             settingsRef.current.mode !== 'orbit',
           );
           ev.preventDefault();
           return;
         }
-        if (
-          ev.target instanceof Element &&
-          ev.target.closest(
-            '[role="dialog"], [role="listbox"], [role="option"]',
-          )
-        )
-          return;
         if (rocketChoosing) {
           setRocketChoosing(false);
           return;
@@ -786,7 +793,7 @@ function Home() {
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [go, rocketChoosing]);
+  }, [panel, mobilePanel, rocketChoosing]);
   // Feature-detected WebMCP navigation follows the same visible UI actions.
   useEffect(() => {
     if (!ready) return;
@@ -899,6 +906,7 @@ function Home() {
   ) => {
     const city = engine.current;
     if (!city?.previewing) {
+      setTour(false);
       run();
       return;
     }
@@ -910,10 +918,15 @@ function Home() {
     } else go(id);
     setOpeningAction({ label, run });
   };
-  const visitLibrary = () => {
+  const visitEntrance = (
+    id: 'science' | 'canada' | 'waterfront' | 'central-library',
+  ) => {
     const city = engine.current;
-    if (!city?.navigation || !city.libraryVisit || !prepareTravelPlacement())
-      return;
+    const entry =
+      id === 'central-library'
+        ? city?.libraryVisit?.entry()
+        : city?.interiors?.entry(id);
+    if (!city?.navigation || !entry || !prepareTravelPlacement()) return;
     city.placement?.cancel();
     city.applySettings({
       ...city.settings,
@@ -921,16 +934,22 @@ function Home() {
       buildings: true,
       autoRotate: false,
     });
-    if (!city.navigation.startAt('walk', city.libraryVisit.entry())) return;
+    if (!city.navigation.startAt('walk', entry)) {
+      setNotice('placementUnavailable');
+      return;
+    }
+    if (id === 'waterfront')
+      city.skyTrainTravel?.trackWaterfrontEntrance(entry);
     setSettings({ ...city.settings });
     setTour(false);
     setPlacing(null);
-    setView('central-library');
+    setView(id);
     setLocalOrbit(false);
     setPanel(null);
     setMobilePanel(null);
     setClean(false);
   };
+  const visitLibrary = () => visitEntrance('central-library');
   const visitBus = async () => {
     const city = engine.current;
     if (!ready || !city) return;
@@ -960,12 +979,21 @@ function Home() {
     engine.current?.focusTrain(kind);
   };
   const findHarbour = (kind: 'cruise' | 'seaplane' | 'helicopter') => {
+    if (!engine.current?.focusHarbour(kind)) {
+      setNotice('placementUnavailable');
+      return;
+    }
     setTour(false);
     setPanel(null);
+    setMobilePanel(null);
     setLocalOrbit(false);
     setView('harbour');
-    change({ mode: 'orbit', autoRotate: false, harbour: true });
-    engine.current?.focusHarbour(kind);
+    setSettings((s) => ({
+      ...s,
+      mode: 'orbit',
+      autoRotate: false,
+      harbour: true,
+    }));
   };
   const current = VIEWS.find((v) => v.id === view)!;
   const capture = () => {
@@ -1301,7 +1329,8 @@ function Home() {
   useEffect(() => {
     if (!overview || (!openingTrip && !openingAction)) return;
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') chooseOpening(null);
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.repeat)
+        chooseOpening(null);
     };
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
@@ -1565,6 +1594,9 @@ function Home() {
       <TransitWorldStatus
         locale={locale}
         train={skyTrainState}
+        onRetry={() => {
+          void engine.current?.skyTrainTravel?.load();
+        }}
         bus={stats.busVisit ?? null}
         visible={
           ready &&
@@ -1793,13 +1825,13 @@ function Home() {
             )}
           </nav>
           {placing && (
-            <button
-              className="mobile-cancel-placement glass ui-chrome"
-              onClick={() => engine.current?.placement?.cancel()}
-            >
-              <X size={17} />
-              {tr('cancelPlacement')}
-            </button>
+            <MobilePlacement
+              mode={placing}
+              preview={placementPreview}
+              tr={tr}
+              onQuick={quickStart}
+              onCancel={() => engine.current?.placement?.cancel()}
+            />
           )}
           <div className="mobile-zoom ui-chrome glass">
             <button
@@ -2867,22 +2899,9 @@ function Home() {
               <button
                 key={id}
                 onClick={() =>
-                  requestVisit(id, viewText(locale, id, 'name'), () => {
-                    const e = engine.current;
-                    if (!e?.interiors) return;
-                    if (!finishBusVisit()) return;
-                    e.placement?.cancel();
-                    e.applySettings({
-                      ...e.settings,
-                      mode: 'walk',
-                      autoRotate: false,
-                      buildings: true,
-                    });
-                    e.navigation?.startAt('walk', e.interiors.entry(id));
-                    setSettings({ ...e.settings, mode: 'walk' });
-                    setPanel(null);
-                    setMobilePanel(null);
-                  })
+                  requestVisit(id, viewText(locale, id, 'name'), () =>
+                    visitEntrance(id),
+                  )
                 }
               >
                 {tr(

@@ -117,6 +117,9 @@ export class StartupOverview {
     if (['pointerup', 'pointercancel', 'lostpointercapture'].includes(ev.type))
       this.held.delete(pointer.pointerId);
     if (ev.type === 'blur' || ev.type === 'lostpointercapture') return;
+    // A hovering mouse or pen can move continuously without a gesture.
+    // Don't keep resetting the city's idle window unless a button is down.
+    if (ev.type === 'pointermove' && !wasHeld && !pointer.buttons) return;
     // A short pause is common between successive drags and wheel bursts.
     // Only the expensive main-thread stages are held back. Network, worker
     // decode and the selected district all continue.
@@ -125,7 +128,6 @@ export class StartupOverview {
       (canvas && (ev.type === 'wheel' || ev.type === 'pointerdown'))
     )
       this.resumeAt = performance.now() + 1500;
-    // Include the approach to the controls and pauses with a button held.
     this.inputAt = performance.now();
     if (
       !canvas ||

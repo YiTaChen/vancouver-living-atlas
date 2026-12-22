@@ -13,7 +13,9 @@
 }
 /* The desktop travel selector occupies the upper row. Keep the station
    panel and its collapse button clear of the aircraft and rocket controls. */
-.atlas:not(.touch-ui):has(.mode-switch:not([hidden])[data-panel-collapsed='false'])
+.atlas:not(.touch-ui):has(
+    .mode-switch:not([hidden])[data-panel-collapsed='false']
+  )
   .transit-world-status {
   top: 174px;
 }
@@ -26,6 +28,25 @@
 .transit-world-status small {
   opacity: 0.8;
   line-height: 1.5;
+}
+.transit-world-retry {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid #ffffff55;
+  border-radius: 10px;
+  background: #163d52;
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+.transit-world-retry:focus-visible {
+  outline: 2px solid #a9e8ff;
+  outline-offset: 2px;
+}
+.transit-world-retry:disabled {
+  opacity: 0.65;
+  cursor: progress;
 }
 .transit-world-joystick {
   position: absolute;

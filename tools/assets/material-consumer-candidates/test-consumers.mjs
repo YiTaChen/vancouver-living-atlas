@@ -114,9 +114,12 @@ await test('Water index projection protects the reviewed batches and original hu
   const path = 'lib/city/water-world.ts';
   const original = sources[path];
   const projected = projectBeforeCharacter(path, original);
-  assert.deepEqual(projected.reviewed, ['batched water collision index construction']);
+  assert.deepEqual(projected.reviewed, ['Coal Harbour launch point', 'batched water collision index construction']);
+  const earlier = original.replace('[-123.1225, 49.293]', '[-123.125, 49.295]');
+  assert.deepEqual(projectBeforeCharacter(path, earlier).reviewed, ['batched water collision index construction']);
   assert.deepEqual(projectBeforeCharacter(path, projected.source).reviewed, []);
   for (const source of [
+    original.replace('[-123.1225, 49.293]', '[-123.1225, 49.295]'),
     original.replace('i % 1024', 'i % 2048'),
     original.replace('world.addObstacle(p);', ''),
     original.replace('this.indexSeams();', 'this.indexSeams(); this.indexSeams();'),

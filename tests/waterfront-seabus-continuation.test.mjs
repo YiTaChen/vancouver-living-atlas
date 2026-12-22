@@ -169,7 +169,7 @@ class Canvas extends EventTarget {
     return null;
   }
 }
-async function nativeFixture(run) {
+async function nativeFixture(run, initialize) {
   const saved = new Map(
     ['window', 'document', 'Element', 'fetch'].map((k) => [
       k,
@@ -184,14 +184,14 @@ async function nativeFixture(run) {
   globalThis.Element = Canvas;
   globalThis.fetch = async (url) => {
     if (typeof url !== 'string') throw new Error('Expected local string URL');
-    return {
-      ok: true,
-      json: async () => JSON.parse(readFileSync('public' + url)),
-    };
+    return new Response(readFileSync('public' + url));
   };
   const city = {
     scene: new THREE.Scene(),
     landmarks: new THREE.Group(),
+    terrain: new THREE.Group(),
+    roads: new THREE.Group(),
+    buildings: new THREE.Group(),
     landmarkDetails: [],
     camera: new THREE.PerspectiveCamera(),
     controls: { target: new THREE.Vector3(), enabled: true, update() {} },
@@ -232,6 +232,10 @@ async function nativeFixture(run) {
     car: new THREE.Group(),
     collisions: new Map(),
     groundSurface: null,
+    leaveWalkSeat: StreetNavigation.prototype.leaveWalkSeat,
+    startAt: StreetNavigation.prototype.startAt,
+    driverMotion: { reset() {} },
+    boat: { stop() {} },
     blur() {
       this.keys.clear();
       this.setTouchAxes(0, 0);
@@ -269,6 +273,7 @@ async function nativeFixture(run) {
   city.skyTrainTravel = travel;
   travel.routeData = routes;
   try {
+    if (initialize) await initialize({ city, nav, travel });
     const owner = await travel.stations.ensure('waterfront');
     travel.ready = true;
     city.interiors.update();
@@ -287,6 +292,81 @@ async function nativeFixture(run) {
     }
   }
 }
+
+test('after an outage an untouched Waterfront launcher placement still walks through the actual Cordova doorway', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  let original;
+  await nativeFixture(
+    ({ city, nav, travel, owner }) => {
+      const entry = city.interiors.entry('waterfront');
+      assert.ok(Math.hypot(entry.x - original.x, entry.z - original.z) > 8);
+      assert.deepEqual(nav.position.toArray(), [entry.x, entry.y, entry.z]);
+      assert.equal(nav.yaw, entry.yaw);
+      assert.equal(travel.active, false, 'placement remains outside until the player walks');
+      nav.keys.add('w');
+      for (let i = 0; i < 96; i++) {
+        nav.update(0.05);
+        travel.update(0.05);
+      }
+      assert.equal(travel.owner, owner);
+      assert.equal(travel.snapshot().phase, 'station');
+      assert.ok(owner.isClearFoot(travel.foot));
+    },
+    async ({ city, nav, travel }) => {
+      const read = globalThis.fetch;
+      globalThis.fetch = (url, init) =>
+        url.endsWith('/waterfront.json')
+          ? Promise.resolve(new Response(null, { status: 503 }))
+          : read(url, init);
+      await travel.load();
+      assert.equal(travel.snapshot().error, 'service-unavailable');
+      original = city.interiors.entry('waterfront');
+      assert.equal(nav.startAt('walk', original), true);
+      travel.trackWaterfrontEntrance(original);
+      travel.update(0.05);
+      globalThis.fetch = read;
+      await travel.load();
+      assert.equal(travel.snapshot().error, null);
+      assert.equal(travel.ready, true);
+    },
+  );
+});
+
+test('Waterfront recovery never overrides travel, movement or a camera change after the launcher placement', async () => {
+  await nativeFixture(
+    ({ nav, travel }) => {
+      travel.update(0.05);
+      assert.equal(travel.active, false);
+      assert.equal(nav.startAtCalls, 0);
+    },
+    ({ city, nav, travel }) => {
+      const entry = city.interiors.entry('waterfront');
+      assert.equal(nav.startAt('walk', entry), true);
+      nav.startAtCalls = 0;
+      nav.startAt = () => ++nav.startAtCalls;
+      for (const [object, key, changed] of [
+        [nav.position, 'x', entry.x + 0.1],
+        [nav, 'walkingDistance', 1],
+        [nav, 'yaw', entry.yaw + 0.1],
+        [nav, 'pitch', nav.pitch + 0.1],
+        [nav, 'cameraDistance', nav.cameraDistance + 1],
+        [nav, 'touchY', 1],
+        [nav, 'keys', new Set(['w'])],
+        [nav, 'walkSeat', {}],
+        [nav, 'mode', 'drive'],
+        [city.settings, 'mode', 'orbit'],
+        [city.busVisit, 'aboard', true],
+      ]) {
+        travel.trackWaterfrontEntrance(entry);
+        const previous = object[key];
+        object[key] = changed;
+        travel.update(0.05);
+        object[key] = previous;
+        assert.equal(travel.pendingWaterfrontEntrance, undefined, key);
+      }
+    },
+  );
+});
 
 test('native city frame offsets can enter directly onto the adjacent real grade without skipping the short flat overlap', async () => {
   for (const initialAlong of [-0.29, -0.11, 0.05, 0.22])

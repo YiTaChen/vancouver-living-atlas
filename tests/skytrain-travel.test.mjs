@@ -37,7 +37,7 @@ const sourceFetch = async (url, options = {}) => {
     new URL(String(url).slice(1), publicRoot),
     'utf8',
   );
-  return { ok: true, status: 200, json: async () => JSON.parse(data) };
+  return new Response(data);
 };
 class ElementTarget extends EventTarget {
   editable = false;
@@ -1626,15 +1626,12 @@ test('an incomplete duplicate geographic route inventory is rejected before a pa
         const response = await sourceFetch(url, options);
         if (String(url) !== '/models/skytrain-routes.json') return response;
         const routes = await response.json();
-        return {
-          ...response,
-          json: async () => ({
+        return Response.json({
             ...routes,
             segments: routes.segments.map(() =>
               structuredClone(routes.segments[0]),
             ),
-          }),
-        };
+        });
       },
     },
   );

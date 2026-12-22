@@ -198,6 +198,38 @@ function state(patch = {}) {
   };
 }
 
+test('idle service failures expose a localized, single-action retry while walking', () => {
+  const h = setup(), { TransitWorldStatus } = h.load('transit-world-status');
+  for (const [locale, t] of Object.entries(catalogs)) {
+    let calls = 0;
+    const props = {
+      locale,
+      visible: true,
+      touch: true,
+      bus: null,
+      train: state({ error: 'service-unavailable', busy: false }),
+      onRetry: () => calls++,
+    };
+    const host = h.mount(TransitWorldStatus, props);
+    const status = () => all(host.tree, (node) => node.type === 'output')[0];
+    assert.equal(text(status()), t.error);
+    const retry = button(host, t.retry);
+    assert.equal(retry.props.disabled, false);
+    retry.props.onClick();
+    assert.equal(calls, 1);
+    host.render({ ...props, touch: false, train: { ...props.train, busy: true } });
+    assert.equal(text(status()), t.loading);
+    assert.equal(button(host, t.retry).props.disabled, true);
+    host.render({ ...props, bus: { aboard: true } });
+    assert.equal(button(host, t.retry), undefined);
+    host.render({ ...props, visible: false });
+    assert.equal(host.tree, null);
+    host.render({ ...props, train: state() });
+    assert.equal(host.tree, null);
+    host.unmount();
+  }
+});
+
 test('world transit status disclosure keeps live updates and passenger state while collapsed', () => {
   const h = setup(),
     { TransitWorldStatus } = h.load('transit-world-status'),

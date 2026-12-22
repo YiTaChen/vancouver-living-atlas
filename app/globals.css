@@ -2342,23 +2342,63 @@ a {
   bottom: auto;
   top: 168px;
 }
+@media (max-width: 600px) and (min-height: 541px) {
+  .atlas.touch-ui.placement-mode .mobile-zoom {
+    top: 186px;
+  }
+}
 .atlas.touch-ui .placement-panel {
   display: none !important;
 }
-.mobile-cancel-placement {
+.mobile-placement {
   position: absolute;
   z-index: 20;
   left: 50%;
   transform: translateX(-50%);
-  bottom: max(22px, env(safe-area-inset-bottom));
+  bottom: max(28px, env(safe-area-inset-bottom));
+  width: min(380px, calc(100vw - 24px));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 18px;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.mobile-placement output {
+  grid-column: 1 / -1;
+}
+.mobile-placement output.invalid {
+  color: #ffb49f;
+}
+.mobile-placement button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 6px;
   min-height: 44px;
-  padding: 10px 16px;
-  border-radius: 24px;
-  font-size: 13px;
-  white-space: nowrap;
+  padding: 6px;
+  border-radius: 12px;
+}
+.mobile-quick-placement {
+  color: var(--primary-foreground);
+  background: var(--primary);
+  font-weight: 600;
+}
+.mobile-cancel-placement {
+  background: var(--muted);
+}
+@media (max-height: 420px) {
+  .mobile-placement {
+    left: max(12px, env(safe-area-inset-left));
+    right: calc(max(10px, env(safe-area-inset-right)) + 56px);
+    transform: none;
+    margin-inline: auto;
+    width: auto;
+    max-width: 380px;
+  }
 }
 .atlas.touch-ui .settings-panel {
   top: 116px;

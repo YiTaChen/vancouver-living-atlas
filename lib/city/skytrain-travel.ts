@@ -26,6 +26,7 @@ import {
 import { SkyTrainRideTrain } from './skytrain-ride-train';
 import {
   loadSkyTrainRoutes,
+  transferSkyTrainData,
   adaptSkyTrainStationFrame,
   SkyTrainRidePath,
   type SkyTrainRouteData,
@@ -138,14 +139,17 @@ export class SkyTrainTravel {
         const model = city.startupModels?.take(id);
         const bytes = model && (await model);
         signal.throwIfAborted();
-        const response = bytes
-          ? new Response(bytes)
-          : await fetch(`/models/skytrain-stations/${id}.json`, {
-              signal,
-              cache: 'no-cache',
-            });
-        if (!response.ok) throw new Error('Station unavailable');
-        const data = validateRuntimeStation(await response.json(), id);
+        const payload =
+          bytes ??
+          (await transferSkyTrainData(
+            `/models/skytrain-stations/${id}.json`,
+            signal,
+          ));
+        signal.throwIfAborted();
+        const data = validateRuntimeStation(
+          await new Response(payload).json(),
+          id,
+        );
         if (!this.routeData) throw new Error('Route unavailable');
         return adaptSkyTrainStationFrame(data, this.routeData);
       },

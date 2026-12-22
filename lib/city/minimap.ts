@@ -1,6 +1,6 @@
 import type { CityEngine } from './engine';
 import { project, unproject, rings, lines } from './geo';
-import { VIEWS, type Feature, type Settings } from './types';
+import { VIEWS, type Feature } from './types';
 import { trimRoad } from './road-trim';
 import type { SurfaceSegment } from './causeway-profile';
 
@@ -39,21 +39,30 @@ export interface MapPose {
   following: boolean;
 }
 export function minimapPose(
-  navigation: {
-    mode: Settings['mode'];
-    position: { x: number; z: number };
-    yaw: number;
-    boat: { state: { x: number; z: number; yaw: number } };
-  } | null,
+  navigation: CityEngine['navigation'],
   target: { x: number; z: number },
+  city?: Pick<CityEngine, 'settings' | 'skyTrainTravel'>,
 ): MapPose {
+  if (
+    navigation &&
+    city?.skyTrainTravel?.active &&
+    city.settings.mode === 'walk'
+  ) {
+    // SkyTrain parks street navigation in orbit but still syncs the avatar.
+    // Project its forward (+Z) axis onto the map, excluding camera free look.
+    const { x, y, z, w } = navigation.walker.group.quaternion;
+    return {
+      x: navigation.position.x,
+      z: navigation.position.z,
+      yaw: Math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y)),
+      following: true,
+    };
+  }
   if (!navigation || navigation.mode === 'orbit')
     return { ...target, yaw: 0, following: false };
-  const source =
-    navigation.mode === 'boat'
-      ? navigation.boat.state
-      : { ...navigation.position, yaw: navigation.yaw };
-  return { x: source.x, z: source.z, yaw: source.yaw, following: true };
+  const boat = navigation.mode === 'boat' ? navigation.boat.state : null;
+  const { x, z } = boat ?? navigation.position;
+  return { x, z, yaw: boat?.yaw ?? navigation.yaw, following: true };
 }
 export function minimapTransform(
   pose: MapPose,
@@ -265,7 +274,7 @@ export class LocalMinimap {
       ? minimapPose(null, target ?? this.e.controls.target)
       : this.e.tesla?.pose ||
         this.e.flight?.pose ||
-        minimapPose(this.e.navigation, this.e.controls.target);
+        minimapPose(this.e.navigation, this.e.controls.target, this.e);
     const key = [
       pose.x.toFixed(2),
       pose.z.toFixed(2),

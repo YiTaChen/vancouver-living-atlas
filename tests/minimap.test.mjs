@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import * as THREE from 'three';
 
 async function load(path, imports = {}) {
   let source = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -227,6 +228,32 @@ test('renderer repaints moving poses, preserves inland water holes, skips unchan
     renderer.draw(1000);
     assert.equal(canvas.dataset.destinationLabel, '');
     assert.equal(canvas.dataset.destinationX, '');
+
+    // Station and train passengers suspend street controls in orbit even
+    // while walking. Only the explicit overview should follow the map target.
+    e.settings = { mode: 'walk' };
+    e.skyTrainTravel = { active: true };
+    const quaternion = new THREE.Quaternion();
+    nav.walker = { group: { quaternion, visible: false } };
+    for (const [time, x, z, heading, pitch] of [
+      [1100, 455, 101, -1.4, 0],
+      [1200, 486, 126, 2, 0.14],
+    ]) {
+      nav.position = { x, z };
+      quaternion.setFromEuler(new THREE.Euler(pitch, heading, 0, 'YXZ'));
+      renderer.draw(time);
+      assert.equal(canvas.dataset.following, 'true');
+      assert.equal(canvas.dataset.centerX, String(x));
+      assert.equal(canvas.dataset.centerZ, String(z));
+      near(Number(canvas.dataset.heading), heading);
+      near((x - renderer.transform.x) * renderer.transform.scale, 100);
+      near((z - renderer.transform.z) * renderer.transform.scale, 64);
+    }
+    e.settings.mode = 'orbit';
+    renderer.draw(1300);
+    assert.equal(canvas.dataset.following, 'false');
+    assert.equal(canvas.dataset.playerX, String(e.controls.target.x));
+    assert.equal(canvas.dataset.playerZ, String(e.controls.target.z));
   } finally {
     globalThis.Path2D = previousPath;
   }
