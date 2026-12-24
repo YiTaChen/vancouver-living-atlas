@@ -236,12 +236,22 @@ function stroll(
   look.setX(slot, admire);
 }
 
+// After a lazy chunk reload, the walker can come from an earlier Three
+// module. Its public type flags survive the change of constructor identity.
+function walkerMesh(
+  o: T.Object3D,
+): o is T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> {
+  return (o as T.Mesh).isMesh === true;
+}
+function forearm(arm: T.Object3D) {
+  return arm.children.find((child) => (child as T.Group).isGroup)!;
+}
 const down = new T.Vector3(0, -1, 0);
 // Bend the original walker's two articulated sleeves to reach the phone,
 // mittens or cup. Segment lengths are the shoulder/elbow and elbow/palm
 // offsets of the atlas walker, in metres.
 function reach(arm: T.Object3D, side: number, target: T.Vector3) {
-  const fore = arm.children.find((child) => child instanceof T.Group)!;
+  const fore = forearm(arm);
   const direction = target.sub(arm.position).clone();
   const d = direction.length();
   direction.normalize();
@@ -322,7 +332,7 @@ export function visitorModel(pose: Pose, compact: boolean) {
     if (female) head.scale.x = 0.93;
     for (const child of head.children)
       if (
-        child instanceof T.Mesh &&
+        walkerMesh(child) &&
         [0xdddcd3, 0x222b2b].includes(child.material.color.getHex())
       )
         child.visible = false;
@@ -331,7 +341,7 @@ export function visitorModel(pose: Pose, compact: boolean) {
   }
   // Replace the summer jacket and backpack with a shaped, quilted coat.
   for (const child of body.children)
-    if (child instanceof T.Mesh && child.material.color.getHex() !== skin)
+    if (walkerMesh(child) && child.material.color.getHex() !== skin)
       child.visible = false;
   const hem = pose === 'watch' ? -0.23 : pose === 'cocoa' ? -0.12 : -0.06;
   const width = female ? 0.19 : 0.205;
@@ -421,11 +431,11 @@ export function visitorModel(pose: Pose, compact: boolean) {
       s < 0 ? 'Left shoulder' : 'Right shoulder',
     )!;
     for (const child of arm.children)
-      if (child instanceof T.Mesh) child.scale.set(1.2, 1, 1.2);
+      if (walkerMesh(child)) child.scale.set(1.2, 1, 1.2);
     if (compact) {
-      const fore = arm.children.find((child) => child instanceof T.Group)!;
+      const fore = forearm(arm);
       for (const child of fore.children)
-        if (child instanceof T.Mesh && child.material.color.getHex() === skin)
+        if (walkerMesh(child) && child.material.color.getHex() === skin)
           child.visible = false;
       roll(fore, glove, 0, -0.309, 0.005, 0.045, 0.065, 0.033);
     }
@@ -494,7 +504,7 @@ export function visitorModel(pose: Pose, compact: boolean) {
     normal = new T.Matrix3();
   group.updateMatrixWorld();
   group.traverseVisible((o) => {
-    if (!(o instanceof T.Mesh)) return;
+    if (!walkerMesh(o)) return;
     const g: T.BufferGeometry = o.geometry;
     const rgb = o.material.color as T.Color;
     const id = rgb.getHex();
@@ -535,7 +545,7 @@ export function visitorModel(pose: Pose, compact: boolean) {
     }
   });
   group.traverse((o) => {
-    if (o instanceof T.Mesh) {
+    if (walkerMesh(o)) {
       o.geometry.dispose();
       o.material.dispose();
     }

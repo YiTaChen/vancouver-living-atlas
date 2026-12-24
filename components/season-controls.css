@@ -93,3 +93,14 @@
   font: inherit;
   cursor: pointer;
 }
+.season-views .watch-sleigh {
+  grid-column: 1 / -1;
+  gap: 8px;
+  padding: 7px 9px;
+  background: #8d253844;
+  border-color: #ffbb855e;
+  color: #ffdfab;
+}
+.season-views .watch-sleigh:hover {
+  background: #a430455e;
+}

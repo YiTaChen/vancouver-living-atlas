@@ -468,6 +468,7 @@ export class CityEngine {
       this.controls.zoomSpeed = 0.75;
       this.controls.rotateSpeed = 0.65;
       this.controls.addEventListener('start', () => {
+        this.christmas?.releaseSanta();
         this.transition = null;
       });
       this.sky.scale.setScalar(35000);
@@ -2017,6 +2018,7 @@ export class CityEngine {
     this.overview?.view(v.id);
   }
   fly(v: Viewpoint, animate = true) {
+    this.christmas?.releaseSanta();
     if (this.navigation?.walkSeat && !this.navigation.leaveWalkSeat()) return;
     if (this.skyTrainTravel?.active && this.settings.mode === 'walk')
       this.skyTrainTravel.setOverview(true);
@@ -2668,6 +2670,9 @@ export class CityEngine {
       this.discoveryMarker?.update(
         time,
         !!this.discoveryTarget && this.settings.mode === 'walk',
+      );
+      this.christmas?.advanceSanta(
+        this.lastTime ? (time - this.lastTime) / 1000 : 0,
       );
       this.minimap?.draw(time);
       if (

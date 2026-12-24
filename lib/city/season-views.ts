@@ -39,6 +39,7 @@ const CHRISTMAS_VIEWS = {
 export type ChristmasView =
   | keyof typeof CHRISTMAS_VIEWS
   | 'walkGallery'
+  | 'santa'
   | StreetVisit;
 
 export function focusChristmasView(city: CityEngine, site: ChristmasView) {
@@ -54,6 +55,19 @@ export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   )
     return;
 
+  if (site === 'santa') {
+    if (!city.christmas) return;
+    city.completeLocalMapTransition();
+    city.transition = null;
+    city.controls.autoRotate = false;
+    const damping = city.controls.enableDamping;
+    city.controls.enableDamping = false;
+    city.controls.update();
+    city.controls.enableDamping = damping;
+    city.christmas.watchSanta();
+    return 'downtown';
+  }
+  city.christmas?.releaseSanta();
   if (typeof site === 'object') {
     const { trip, street } = site;
     const [name, cx, cz, tx, tz, side, view] = streets[street];

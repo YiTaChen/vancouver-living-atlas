@@ -179,6 +179,10 @@ export class ChristmasLayer {
   private stag?: T.Group;
   private releaseStag?: () => void;
   private stagRequest: 'idle' | 'pending' | 'failed' = 'idle';
+  private santa?: ReturnType<typeof import('./santa-flight').makeSanta>;
+  private sleighRequest: 'idle' | 'pending' | 'failed' = 'idle';
+  private watchRequested = false;
+  private skyTime = 0;
   private disposed = false;
   private readonly last = new T.Vector3(Infinity, Infinity, Infinity);
   private readonly matrix = new T.Matrix4();
@@ -226,6 +230,61 @@ export class ChristmasLayer {
     this.group.add(this.greens, this.bulbs, this.spans);
     scene.add(this.group);
     e.renderer.shadowMap.needsUpdate = true;
+  }
+
+  watchSanta() {
+    if (this.santa) this.santa.watch();
+    else {
+      this.watchRequested = true;
+      if (this.sleighRequest === 'failed') this.sleighRequest = 'idle';
+    }
+  }
+  releaseSanta() {
+    this.watchRequested = false;
+    this.santa?.stopWatching();
+  }
+  get watchingSanta() {
+    return this.watchRequested || !!this.santa?.following;
+  }
+  // Called once per live frame, before the sky, cutaway and snow passes.
+  // A second draw for PNG capture must not advance the flight a second time.
+  advanceSanta(seconds: number) {
+    if (this.disposed) return;
+    const e = this.e;
+    if (
+      this.watchingSanta &&
+      (e.settings.mode !== 'orbit' || e.transition || e.placement?.mode)
+    )
+      this.releaseSanta();
+    const dt = Math.max(0, Math.min(seconds, 0.22));
+    if (this.santa) {
+      this.santa.update(dt);
+      return;
+    }
+    this.skyTime += dt;
+    // The default peninsula view sits above 6 km, higher still on a
+    // portrait phone. Only delay for the live city's initial frames.
+    if (
+      this.sleighRequest !== 'idle' ||
+      (!this.watchRequested && this.skyTime < 4)
+    )
+      return;
+    this.sleighRequest = 'pending';
+    void import('./santa-flight')
+      .then(({ makeSanta }) => {
+        if (this.disposed) return;
+        this.santa = makeSanta(e);
+        this.group.add(this.santa.group);
+        if (this.watchRequested) this.santa.watch();
+        this.watchRequested = false;
+      })
+      .catch((error) => {
+        if (!this.disposed) {
+          this.sleighRequest = 'failed';
+          this.watchRequested = false;
+          console.warn('Sleigh unavailable', error);
+        }
+      });
   }
 
   blocked(x: number, z: number, radius: number) {
@@ -669,6 +728,7 @@ export class ChristmasLayer {
     if (this.e.uniforms?.festival) this.e.uniforms.festival.value = 0;
     this.walkerGlow.value = 0;
     this.releaseWalker();
+    this.santa?.dispose();
     this.sails?.dispose();
     this.streets?.dispose();
     this.nearbyFir?.dispose();

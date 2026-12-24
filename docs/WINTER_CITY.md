@@ -8,6 +8,7 @@ Use **Layers** in the right toolbar. Snow and Christmas are independent, includi
 | Christmas in snow | `?snow=1&christmas=1&snowfall=60&accumulation=78` |
 | Christmas without snow | `?snow=0&christmas=1` |
 | After the storm | `?snow=1&christmas=0&snowfall=0&accumulation=90` |
+| Follow a sleigh delivery at night | `?christmas=1&snow=1&snowfall=32&accumulation=85&santa=1` |
 | Gallery at night | `?christmas=1&snow=1&plaza=night` |
 | Gallery in daylight | `?christmas=1&snow=1&plaza=day` |
 | Arrive on foot | `?christmas=1&snow=1&plaza=walk` |
@@ -23,6 +24,14 @@ Use **Layers** in the right toolbar. Snow and Christmas are independent, includi
 * After the city has loaded, use the four Christmas shortcuts in Layers in Orbit mode. The Gallery walk shortcut puts you on foot facing the tree. These controls keep your clock setting. The optional plaza links above choose a paused clock and the orbit links open a clear view. The eye button restores the controls. For the lights and their glow on the plaza, choose After dark and pause time.
 * Two large trees anchor the Art Gallery and Jack Poole Plaza. Six smaller displays appear within 750 m in Robson, Victory Square, English Bay, Granville Island, Yaletown and Stanley Park. The installations are artistic placements for the atlas.
 * In Orbit, open **Layers → Christmas streets**, choose a neighbourhood and press **Walk** or **Drive**. These take you to a starting point. Steering, camera controls, traffic and navigation remain active. Interactive visits keep the current clock. Street links select a paused evening at 22:00 and leave the HUD visible.
+
+## Santa’s sleigh
+
+After the full city opens, leave Christmas enabled and look up from the street. The sleigh can appear with or without snow, even with a paused sun clock. The first visit is scheduled 13–35 active seconds after the roof index is ready. Trips have 76–171 seconds of quiet time between them. Some pass overhead and some visit one or two buildings. These are local, randomized events, so you may miss a visit behind the skyline. They never steer the player or move the camera on their own.
+
+In **Orbit → Layers → Follow Santa’s sleigh**, start an immediate visit and ride alongside the team until the first takeoff. Drag, zoom, press Escape or start another trip to leave the tracking camera. A new visit chooses another route. The direct link above starts at 22:00 and hides the controls. Use the eye button to restore them. Keep buildings enabled to see a landing. With buildings off, Santa flies through without dropping parcels.
+
+The optional module builds a roof index in small slices after the full scene loads. It rejects gables, small roofs, courtyards, rooftop equipment and taller obstructions. Flight arcs use the height of buildings and bridge volumes along the approach. The runner lights and hoof shadows meet the supporting surface. An animated parcel transfers from Santa’s mitten to the roof. Up to eight deliveries stay visible locally until replaced, the Christmas layer is disabled or the session ends. Removing the supporting building hides its gift.
 
 ## Along the street
 
@@ -76,7 +85,7 @@ Use the Node version in the repository workflow and install dependencies with `n
 
 ```sh
 npm run check
-node --test tests/festival-*.test.mjs
+node --test tests/santa-*.test.mjs tests/festival-*.test.mjs
 node --test tests/season*.test.mjs tests/snow*.test.mjs tests/christmas.test.mjs tests/gallery*.test.mjs
 npm run build:firebase
 python3 -m http.server 5190 --bind 127.0.0.1 --directory dist/client

@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Car,
   Footprints,
+  Gift,
   Snowflake,
   Store,
   TreePine,
@@ -119,6 +120,15 @@ export function SeasonControls({
             onClick={() => onVisit({ street, trip: 'drive' })}
           >
             {tr('drive')} <Car aria-hidden size={14} />
+          </button>
+          <button
+            className="watch-sleigh"
+            type="button"
+            onClick={() => onVisit('santa')}
+          >
+            <Gift aria-hidden size={15} />
+            {tr('watchSanta')}
+            <ArrowUpRight aria-hidden size={14} />
           </button>
         </div>
       )}

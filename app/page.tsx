@@ -764,6 +764,11 @@ function Home() {
           else setMobilePanel(null);
           return;
         }
+        if (engine.current?.christmas?.watchingSanta) {
+          engine.current.christmas.releaseSanta();
+          ev.preventDefault();
+          return;
+        }
         if (engine.current?.skyTrainTravel?.active) {
           setClean(false);
           engine.current.skyTrainTravel.setOverview(
@@ -1300,6 +1305,7 @@ function Home() {
     const params = new URLSearchParams(location.search);
     const preset = params.get('plaza');
     const street = streetLink(params);
+    const santa = params.get('santa') === '1';
     const city = engine.current;
     if (
       !city ||
@@ -1307,9 +1313,17 @@ function Home() {
       openingTrip ||
       openingAction ||
       city.settings.mode !== 'orbit' ||
-      (!street && !['night', 'day', 'walk', 'market'].includes(preset ?? ''))
+      (!santa &&
+        !street &&
+        !['night', 'day', 'walk', 'market'].includes(preset ?? ''))
     )
       return;
+    if (santa) {
+      visitDisplay('santa');
+      city.setClock({ hour: 22, running: false });
+      setHudHidden(true);
+      return;
+    }
     if (street) {
       visitDisplay(street);
       city.setClock({ hour: 22, running: false });
