@@ -1,0 +1,106 @@
+.season-controls {
+  padding-bottom: 5px;
+  border-bottom: 1px solid #ffffff24;
+}
+.season-controls .layer-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  cursor: pointer;
+}
+.season-controls .layer-row svg {
+  color: #b3dbed;
+}
+.season-controls .layer-row:last-of-type svg {
+  color: #dce7a2;
+}
+.season-amount {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding: 4px 0 0 24px;
+  font-size: 12px;
+  color: #b5c9cc;
+  font-variant-numeric: tabular-nums;
+}
+.season-amount > span + span {
+  color: #d9edf5;
+}
+.season-amount [data-slot='slider'] {
+  grid-column: 1 / -1;
+}
+.season-amount [data-slot='slider'] > div {
+  height: 28px;
+}
+.season-amount [data-slot='slider-track'] {
+  background: #ffffff21;
+}
+.season-amount [data-slot='slider-range'] {
+  background: #b3dbed;
+}
+.season-views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.season-views button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 6px 5px;
+  min-height: 34px;
+  border: 1px solid #e8ce823b;
+  border-radius: 8px;
+  background: #f9d6680c;
+  color: #f2dda7;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.season-views button:hover {
+  background: #f9d6681c;
+}
+@media (pointer: coarse) {
+  .season-views button,
+  .season-controls .layer-row,
+  .season-amount [data-slot='slider'] > div {
+    min-height: 44px;
+  }
+}
+.season-route {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 5px;
+  margin-top: 5px;
+  color: #d2e1e3;
+  font-size: 12px;
+}
+.season-route select {
+  min-width: 0;
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 7px;
+  color-scheme: dark;
+  border-radius: 8px;
+  border: 1px solid #e8ce8254;
+  background-color: #1c3032;
+  color: #fff4ce;
+  font: inherit;
+  cursor: pointer;
+}
+.season-views .watch-sleigh {
+  grid-column: 1 / -1;
+  gap: 8px;
+  padding: 7px 9px;
+  background: #8d253844;
+  border-color: #ffbb855e;
+  color: #ffdfab;
+}
+.season-views .watch-sleigh:hover {
+  background: #a430455e;
+}

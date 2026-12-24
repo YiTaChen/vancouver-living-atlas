@@ -421,6 +421,7 @@ export function createBeachAmenities(e: CityEngine) {
     lod.position.copy(center);
     lod.addLevel(mesh, 0);
     lod.addLevel(new THREE.Group(), 1400, 0.12);
+    e.snowCover?.watch(lod);
     e.scene.add(lod);
     const worldSeats = (e.data.walkSeats ??= []) as WorldSeat[];
     for (const seat of seats) worldSeats.push({ ...seat,

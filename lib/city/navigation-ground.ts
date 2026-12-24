@@ -5,9 +5,23 @@ import { StreetNavigation } from './navigation';
 /** The full city's terrain, roads and curbs are static after handoff.
  * Waterfront retires its legacy floor, carves the SeaBus connector and may
  * restore both. Re-index only those local meshes on the next height query.
- * Local previews and offline consumers retain the synchronous base class. */
+ * Local previews keep the synchronous ground lookup until handoff. */
 export class StreamingStreetNavigation extends StreetNavigation {
   private permanentGround: GroundSurfaceIndex | null = null;
+
+  override clearGround(
+    x: number,
+    z: number,
+    mode: string = this.mode,
+    pendingFurniture = false,
+    pointProbe = false,
+  ) {
+    // The preview and full city share the live decoration layer. Removing it
+    // immediately restores the normal clearances at the same coordinates.
+    const radius = pointProbe ? 0 : mode === 'drive' ? 1.1 : 0.35;
+    if (this.e.christmas?.blocked(x, z, radius)) return false;
+    return super.clearGround(x, z, mode, pendingFurniture, pointProbe);
+  }
 
   private waterfrontFloors() {
     const site = this.e.interiors?.sites.find(

@@ -37,6 +37,7 @@ export function streetLampInstances(
   parts = streetLampResources(),
 ) {
   const lamps = new T.InstancedMesh(parts.pole, parts.poleMaterial, count);
+  lamps.name = 'Street lamp poles';
   const lightCaps = new T.InstancedMesh(parts.cap, parts.capMaterial, count);
   return { lamps, lightCaps };
 }

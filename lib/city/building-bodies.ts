@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { rings, project } from './geo';
+import { galleryVolume } from './gallery-site';
 import { replacedBuilding } from './replaced-buildings';
 import { FacadeDetails } from './facade-details';
 import {
@@ -29,6 +30,7 @@ import {
   createProfile,
   facadeTemplates,
   fitBays,
+  hashId,
   groundGlazing,
   structureKey,
   summarizeStructures,
@@ -392,6 +394,8 @@ export function buildingBodyMaterial(e: CityEngine) {
   });
   material.onBeforeCompile = (s) => {
     s.uniforms.uNight = e.uniforms.night;
+    s.uniforms.uFestival = e.uniforms.festival ?? { value: 0 };
+    s.uniforms.uGallery = e.uniforms.gallery ?? { value: 0 };
     s.uniforms.uSkyTrainReplacement = e.uniforms.skyTrainReplacement ?? {
       value: new THREE.Vector4(-1, 0, 0, 0),
     };
@@ -420,15 +424,22 @@ export function buildingBodyMaterial(e: CityEngine) {
       value: facadeTemplates.map((p) => p.brickNormalScale),
     };
     s.vertexShader =
-      `attribute float aStyle; attribute float aSeed; attribute float aRoofFinish; attribute vec4 aLayout; attribute float aTop; attribute vec2 aBaseWindow;
+      `${galleryVolume}
+      attribute float aStyle; attribute float aSeed; attribute float aRoofFinish; attribute vec4 aLayout; attribute float aTop; attribute vec2 aBaseWindow;
       varying vec4 vFacade; varying vec4 vLayout; varying float vTop; varying float vRoofFinish; varying vec2 vBaseWindow;\n` +
       s.vertexShader;
     s.vertexShader = s.vertexShader.replace(
       '#include <begin_vertex>',
-      '#include <begin_vertex>\nvFacade=vec4(uv,aStyle,aSeed);vLayout=aLayout;vTop=aTop;vRoofFinish=aRoofFinish;vBaseWindow=aBaseWindow;',
+      `#include <begin_vertex>
+       // Also test the structure seed. A neighbouring part abuts the south
+       // boundary and must keep every vertex when the replacement is active.
+       if(uGallery>.5 && aSeed==${hashId('osm-structure-215') % 4096}.0 && inGallery(position.xz))
+         transformed=vec3(0.,-100.,0.);
+       vFacade=vec4(uv,aStyle,aSeed);vLayout=aLayout;vTop=aTop;vRoofFinish=aRoofFinish;vBaseWindow=aBaseWindow;`,
     );
     s.fragmentShader =
       `uniform float uNight;
+      uniform float uFestival;
       uniform vec4 uSkyTrainReplacement;
       ${SKYTRAIN_GUIDEWAY_UNIFORMS_GLSL}
       uniform vec4 uPattern[${facadeTemplates.length}]; uniform vec4 uPaneBounds[${facadeTemplates.length}]; uniform float uBrickWeights[${facadeTemplates.length}];
@@ -496,6 +507,14 @@ export function buildingBodyMaterial(e: CityEngine) {
         diffuseColor.rgb=mix(wall,glass,facadePane);
         diffuseColor.rgb*=mix(.88,1.0,smoothstep(0.0,12.0,vFacade.y));
         facadeLit=facadePane*step(.66,variation)*uNight;
+        // Reduce glare from office windows behind the night display. Vary
+        // the blind and mullions without changing the daylight facade.
+        if(uFestival>.5 && facadeLit>.0 && (distance(vArchitectureWorld.xz,vec2(582.,311.))<260. || distance(vArchitectureWorld.xz,vec2(724.,-367.))<290.)) {
+          float louvre = smoothstep(.34,.75,grid.y);
+          float bar = 1.-smoothstep(.016,.032+aa.x,abs(grid.x-.5));
+          float curtain = smoothstep(.16,.34+aa.x,grid.x)*smoothstep(.1,.25+aa.x,1.-grid.x);
+          facadeLit*= (.17+.49*fract(variation*15.1))*(.37+.63*curtain)*(.42+.58*louvre)*(1.-bar*.68);
+        }
         facadeNormal=uBrickWeights[facadeStyle]*(1.0-facadePane);
       }
     `,
@@ -524,6 +543,6 @@ export function buildingBodyMaterial(e: CityEngine) {
     installCityMaterialLibrary(s, materialLibrary);
   };
   material.customProgramCacheKey = () =>
-    'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers';
+    'atlas-city-bodies-pbr-v4-station-replacement-guideway-street-pilot-v1-harbour-towers-gallery';
   return material;
 }

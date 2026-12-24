@@ -61,6 +61,8 @@ import {
   FlyingCarIcon,
 } from '@/components/tesla-controls';
 import { VehicleConditionPanel } from '@/components/vehicle-condition-panel';
+import { SeasonControls } from '@/components/season-controls';
+import { HolidayMusicControls } from '@/components/holiday-music';
 import { CitySoundControls } from '@/components/city-sound-controls';
 import { PanelToggle, panelText } from '@/components/panel-toggle';
 import { HudDock } from '@/components/hud-dock';
@@ -89,6 +91,12 @@ import type { DiscoveryRoute } from '@/lib/city/discovery-routes';
 import { placeDiscoveryStart } from '@/lib/city/discovery-runtime';
 import { placeLightLabStart } from '@/lib/city/light-lab-runtime';
 import { SkyControls } from '@/components/sky-controls';
+import { streetLink, type StreetId } from '@/lib/city/festival-routes';
+import { DEFAULT_SEASON, shareChristmasView } from '@/lib/city/season-settings';
+import {
+  focusChristmasView,
+  type ChristmasView,
+} from '@/lib/city/season-views';
 import type { AtmosphereMode } from '@/lib/city/atmosphere';
 import {
   DEFAULT_SKY,
@@ -369,6 +377,11 @@ function Home() {
     > | null>(null),
     [view, setView] = useState('overview'),
     [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS),
+    [season, setSeason] = useState(DEFAULT_SEASON),
+    [holidayMusic, setHolidayMusic] = useState<
+      CityEngine['holidayMusic'] | null
+    >(null),
+    [holidayStreet, setHolidayStreet] = useState<StreetId>('gastown'),
     [panel, setPanel] = useState<'layers' | 'time' | null>(null),
     [skySettings, setSkySettings] = useState<SkySettings>({ ...DEFAULT_SKY }),
     [atmosphere, setAtmosphere] = useState<AtmosphereMode>('clear'),
@@ -571,6 +584,8 @@ function Home() {
               setOverview(true);
             },
           );
+          setSeason(engine.current.season);
+          setHolidayMusic(engine.current.holidayMusic);
           engine.current.onOpeningState = (phase) => {
             if (stopped) return;
             setOpeningPhase(phase);
@@ -755,6 +770,11 @@ function Home() {
           else setMobilePanel(null);
           return;
         }
+        if (engine.current?.christmas?.watchingSanta) {
+          engine.current.christmas.releaseSanta();
+          ev.preventDefault();
+          return;
+        }
         if (engine.current?.skyTrainTravel?.active) {
           setClean(false);
           engine.current.skyTrainTravel.setOverview(
@@ -824,6 +844,7 @@ function Home() {
           name: viewText(localeRef.current, v.id, 'name'),
         })),
         settings: settingsRef.current,
+        season: engine.current?.season,
         clock: engine.current?.clock.snapshot(),
         language: localeRef.current,
       }),
@@ -1270,6 +1291,61 @@ function Home() {
     setOpeningTrip(id);
     if (id) performance.mark('atlas.select.' + id);
   };
+  const visitDisplay = (site: ChristmasView, shared = false) => {
+    const city = engine.current;
+    if (!city) return;
+    const district = focusChristmasView(city, site);
+    if (!district) return false;
+    if (typeof site === 'object') setHolidayStreet(site.street);
+    if (!shared) shareChristmasView(city.season, site, city.clock.hour);
+    closeOpeningPanels();
+    setLocalOrbit(false);
+    setView(district);
+    if (site === 'walkGallery' || typeof site === 'object')
+      setSettings({
+        ...city.settings,
+        mode: site === 'walkGallery' ? 'walk' : site.trip,
+        autoRotate: false,
+      });
+    city.renderer.domElement.focus({ preventScroll: true });
+    return true;
+  };
+  const plazaLink = useEffectEvent(() => {
+    const params = new URLSearchParams(location.search);
+    const preset = params.get('plaza');
+    const street = streetLink(params);
+    const santa = params.get('santa') === '1';
+    const city = engine.current;
+    if (
+      !city ||
+      !city.season.christmas ||
+      openingTrip ||
+      openingAction ||
+      city.settings.mode !== 'orbit' ||
+      (!santa &&
+        !street &&
+        !['night', 'day', 'walk', 'market', 'stag'].includes(preset ?? ''))
+    )
+      return;
+    const plaza =
+      preset === 'walk'
+        ? 'walkGallery'
+        : preset === 'market' || preset === 'stag'
+          ? preset
+          : 'gallery';
+    const site = santa ? 'santa' : (street ?? plaza);
+    if (!visitDisplay(site, true)) return;
+    if (typeof site === 'string' && site !== 'walkGallery') setHudHidden(true);
+    city.setClock({
+      hour: site === 'gallery' && preset === 'day' ? 13 : 22,
+      running: false,
+    });
+  });
+  useEffect(() => {
+    if (!ready) return;
+    const frame = requestAnimationFrame(() => plazaLink());
+    return () => cancelAnimationFrame(frame);
+  }, [ready]);
   const shortcut = (mode: OpeningTrip) => {
     closeOpeningPanels();
     performance.mark('atlas.shortcut.' + mode);
@@ -2862,6 +2938,28 @@ function Home() {
           <CitySoundControls
             soundscape={engine.current?.soundscape ?? null}
             locale={locale}
+          />
+          {season.christmas && holidayMusic && (
+            <HolidayMusicControls player={holidayMusic} tr={tr} />
+          )}
+          <SeasonControls
+            value={season}
+            street={holidayStreet}
+            selectStreet={setHolidayStreet}
+            tr={tr}
+            onVisit={
+              ready &&
+              selectedMode === 'orbit' &&
+              !skyTrainActive &&
+              !stats.busVisit?.aboard &&
+              !teslaPreparing
+                ? visitDisplay
+                : undefined
+            }
+            onChange={(next) => {
+              engine.current?.setSeason(next);
+              setSeason(next);
+            }}
           />
           {[
             { key: 'buildings', label: tr('buildingsLayer') },

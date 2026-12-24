@@ -34,6 +34,7 @@ const names = new Set([
   'runtimePerformance',
   'soundscape',
   'soundscapeWorld',
+  'snowCover',
   'loadAbort',
   'pageHide',
   'pageShow',
@@ -84,6 +85,7 @@ const code = ts.transpileModule(
   import * as THREE from ${JSON.stringify(fakeThreeURL)};
   import { GraphicsUnavailableError } from ${JSON.stringify(cityModule('startup-error'))};
   import { clearOrbitGesture } from ${JSON.stringify(cityModule('orbit-lifecycle'))};
+  import { SnowCover } from ${JSON.stringify(cityModule('snow-cover'))};
   import { CityClock } from ${JSON.stringify(cityModule('clock'))};
   import { createStartupDataLoader } from ${JSON.stringify(cityModule('startup-data'))};
   import { projectStartupPolygons } from ${JSON.stringify(cityModule('startup-data-polygons'))};

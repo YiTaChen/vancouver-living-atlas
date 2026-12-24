@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
 import { project, rings } from './geo';
+import { galleryVolume } from './gallery-site';
 import { replacedBuilding } from './replaced-buildings';
 import { harbourTowerForPart } from './coal-harbour-tower-sources';
 import { type Profile } from './facade-profile';
@@ -139,6 +140,7 @@ export class ArchitecturalDetails {
         Pick<
           CityEngine,
           | 'extraTextures'
+          | 'uniforms'
           | 'disposed'
           | 'compatibleGraphics'
           | 'sceneryMotion'
@@ -149,6 +151,24 @@ export class ArchitecturalDetails {
     cells?: ArchitectureCell[],
   ) {
     if (rooftopEquipment) this.rooftopEquipment = rooftopEquipment;
+    // Cornices are streamed independently of the building body. Test the
+    // centre of each instance so even long strips switch as a single piece.
+    const gallery = e.uniforms?.gallery;
+    if (gallery)
+      for (const material of Object.values(this.materials)) {
+        material.onBeforeCompile = (shader) => {
+          shader.uniforms.uGallery = gallery;
+          shader.vertexShader =
+            galleryVolume +
+            shader.vertexShader.replace(
+              '#include <begin_vertex>',
+              `#include <begin_vertex>
+           #ifdef USE_INSTANCING
+           if(uGallery>.5 && inGallery(instanceMatrix[3].xz)) transformed=vec3(0.);
+           #endif`,
+            );
+        };
+      }
     this.root.name =
       'Vancouver architecture — streamed roofs and lowrise fronts';
     this.e.buildings.add(this.root);

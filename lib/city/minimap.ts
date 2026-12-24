@@ -275,7 +275,9 @@ export class LocalMinimap {
       : this.e.tesla?.pose ||
         this.e.flight?.pose ||
         minimapPose(this.e.navigation, this.e.controls.target, this.e);
+    const winter = !!this.e.season?.snow && this.e.season.accumulation > 0;
     const key = [
+      winter,
       pose.x.toFixed(2),
       pose.z.toFixed(2),
       pose.yaw.toFixed(3),
@@ -321,7 +323,7 @@ export class LocalMinimap {
       -2 * t.x * t.scale,
       -2 * t.z * t.scale,
     );
-    fill(this.regional, '#607a70');
+    fill(this.regional, winter ? '#a4b8c5' : '#607a70');
     // Match WaterWorld: detailed coast overrides regional geometry inside the core.
     const lo = project([-123.165, 49.315]),
       hi = project([-123.095, 49.267]);
@@ -331,28 +333,35 @@ export class LocalMinimap {
     ctx.clip();
     ctx.fillStyle = '#173d4a';
     ctx.fillRect(lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
-    fill(this.land, '#607a70');
+    fill(this.land, winter ? '#a4b8c5' : '#607a70');
     ctx.restore();
     // Park/source sand outlines can extend beyond the corrected high-water
     // coast. They must not paint navigable sea back into land on the minimap.
     ctx.save();
     ctx.clip(this.landClip, 'evenodd');
-    fill(this.parks, '#365f4e');
-    fill(this.beaches, '#adab7b');
+    fill(this.parks, winter ? '#658b86' : '#365f4e');
+    fill(this.beaches, winter ? '#d4d5c7' : '#adab7b');
     ctx.restore();
     fill(this.water, '#215664');
-    if (pose.following && this.span <= 1600) fill(this.buildings, '#82938a');
-    fill(this.piers, '#a1aaa0');
+    if (pose.following && this.span <= 1600)
+      fill(this.buildings, winter ? '#c1d2df' : '#82938a');
+    fill(this.piers, winter ? '#bacbd4' : '#a1aaa0');
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const roads = this.roads.filter(visible);
     for (const road of roads) {
       if (!pose.following && !road.major) continue;
       ctx.strokeStyle = road.trail
-        ? '#80b993'
+        ? winter
+          ? '#c8eddf'
+          : '#80b993'
         : road.major
-          ? '#e0dbc0'
-          : '#b6c3b3';
+          ? winter
+            ? '#fff6cf'
+            : '#e0dbc0'
+          : winter
+            ? '#617d94'
+            : '#b6c3b3';
       ctx.lineWidth = (road.major ? 2 : road.trail ? 0.8 : 1.1) / t.scale;
       ctx.stroke(road.path);
     }

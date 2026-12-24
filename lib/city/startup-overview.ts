@@ -252,7 +252,7 @@ export class StartupOverview {
       float widthPx=max(fwidth(pane),.001);
       float grid=1.-smoothstep(.34-widthPx,.34+widthPx,abs(fract(pane)-.5));
       float nearWall=1.-smoothstep(.14,.48,widthPx);
-      float windowMask=atlasPos.w*band*(1.-smoothstep(.35,1.1,w));
+      float windowMask=${material === surface ? 'atlasPos.w' : '0.'}*band*(1.-smoothstep(.35,1.1,w));
       vec3 glazing=diffuseColor.rgb*.23+vec3(.026,.071,.093);
       vec3 wallColour=mix(diffuseColor.rgb*.55,mix(diffuseColor.rgb*.83,glazing,grid),nearWall);
       diffuseColor.rgb=mix(diffuseColor.rgb,wallColour,windowMask);`,
@@ -264,6 +264,8 @@ export class StartupOverview {
     regionalBase.color = surface.color;
     light(regionalBase, true);
     this.regions.maskBase(regionalBase);
+    city.snowCover.coat(surface);
+    city.snowCover.coat(regionalBase, 'map');
     const col = new T.Color();
     let offset = 0;
     const buildings = new T.Group(),
@@ -324,6 +326,7 @@ export class StartupOverview {
     );
     ribbons.userData.excludeFromSSAO = true;
     light(ribbons.material, false);
+    city.snowCover.coat(ribbons.material, 'road');
     ribbons.scale.setScalar(0.25);
     scene.add(ribbons);
     const trees = new Int16Array(
@@ -374,6 +377,7 @@ export class StartupOverview {
     canopy.frustumCulled = trunks.frustumCulled = false;
     this.regions.maskBase(canopy.material, true);
     this.regions.maskBase(trunks.material, true);
+    city.snowCover.coat(canopy.material, 'forest');
     scene.add(canopy, trunks);
     this.syncLayers = () => {
       this.regions.settings(city.settings.buildings, city.settings.trees);
@@ -429,6 +433,12 @@ export class StartupOverview {
     this.changed = true;
   }
   private render(time: number) {
+    this.city.renderSeason(
+      this.scene,
+      time,
+      this.travel.activeWorld,
+      this.night,
+    );
     this.shadeDecks(!!(this.tile || this.travel.mode));
     if (this.tile || this.travel.mode) {
       this.lighting.render(time, this.travel.activeWorld);
@@ -531,11 +541,12 @@ export class StartupOverview {
     if (this.travel.mode && this.tile && this.visual)
       this.travel.surface(this.regions.pavements(this.priorityTarget));
     if (
-      this.tile &&
-      (distance < 1600 ||
-        this.travel.active ||
-        this.regions.active ||
-        this.visual) &&
+      ((this.city.season.snow && this.city.season.snowfall > 0) ||
+        (this.tile &&
+          (distance < 1600 ||
+            this.travel.active ||
+            this.regions.active ||
+            this.visual))) &&
       time - this.lastWaterFrame >= 50
     ) {
       this.lastWaterFrame = time;

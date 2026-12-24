@@ -49,6 +49,10 @@ export class DistrictRenderer {
   roadMaterial(kind: RoadMaterialKind) {
     const material = roadMaterialsForCity(this.city, this.roads).material(kind);
     // Bridge decks can draw before the first district street packet arrives.
+    this.city.snowCover?.coat(
+      material,
+      kind === 'asphalt-fine' ? 'road' : 'outdoor',
+    );
     this.lighting.lighting.wrapMaterial(material);
     return material;
   }
@@ -232,9 +236,10 @@ export class DistrictRenderer {
         mesh.material.clipShadows = true;
         mesh.material.needsUpdate = true;
       }
+      mesh.name = name;
+      if (!name.startsWith('station')) this.city.snowCover?.watch(mesh);
       if (mesh.material instanceof T.MeshStandardMaterial)
         lighting.wrapMaterial(mesh.material, { facade: name === 'bodies' });
-      mesh.name = name;
       // Match the city's unshadowed geographic paths, including the seawall.
       mesh.receiveShadow = name !== 'path';
       mesh.castShadow = name === 'bodies';
