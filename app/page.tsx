@@ -1287,8 +1287,37 @@ function Home() {
     closeOpeningPanels();
     setLocalOrbit(false);
     setView(district);
+    if (site === 'walkGallery')
+      setSettings({ ...city.settings, mode: 'walk', autoRotate: false });
     city.renderer.domElement.focus({ preventScroll: true });
   };
+  const plazaLink = useEffectEvent(() => {
+    const preset = new URLSearchParams(location.search).get('plaza');
+    const city = engine.current;
+    if (
+      !city ||
+      !city.season.christmas ||
+      openingTrip ||
+      openingAction ||
+      city.settings.mode !== 'orbit' ||
+      !['night', 'day', 'walk', 'market'].includes(preset ?? '')
+    )
+      return;
+    visitDisplay(
+      preset === 'walk'
+        ? 'walkGallery'
+        : preset === 'market'
+          ? 'market'
+          : 'gallery',
+    );
+    if (preset !== 'walk') setHudHidden(true);
+    city.setClock({ hour: preset === 'day' ? 13 : 22, running: false });
+  });
+  useEffect(() => {
+    if (!ready) return;
+    const frame = requestAnimationFrame(() => plazaLink());
+    return () => cancelAnimationFrame(frame);
+  }, [ready]);
   const shortcut = (mode: OpeningTrip) => {
     closeOpeningPanels();
     performance.mark('atlas.shortcut.' + mode);

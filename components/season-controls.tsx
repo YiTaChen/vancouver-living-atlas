@@ -1,6 +1,12 @@
 'use client';
 import { useId } from 'react';
-import { ArrowUpRight, Snowflake, TreePine } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Footprints,
+  Snowflake,
+  Store,
+  TreePine,
+} from 'lucide-react';
 import {
   saveSeasonSettings,
   type SeasonSettings,
@@ -79,6 +85,12 @@ export function SeasonControls({
           </button>
           <button type="button" onClick={() => onVisit('stag')}>
             {tr('visitHarbourStag')} <ArrowUpRight aria-hidden size={14} />
+          </button>
+          <button type="button" onClick={() => onVisit('walkGallery')}>
+            {tr('walkGallery')} <Footprints aria-hidden size={14} />
+          </button>
+          <button type="button" onClick={() => onVisit('market')}>
+            {tr('visitHarbourMarket')} <Store aria-hidden size={14} />
           </button>
         </div>
       )}

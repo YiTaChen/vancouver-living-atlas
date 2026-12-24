@@ -161,7 +161,7 @@ test('festive shortcuts preserve time, frame the subject and respect the orbit m
   };
   for (const [site, x, z] of [
     ['stag', 733, -344],
-    ['gallery', 575, 304],
+    ['gallery', 582.071, 311.071],
   ]) {
     assert.ok(focusChristmasView(city, site));
     const [tx, tz] = project(view.coord);

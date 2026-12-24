@@ -1,5 +1,6 @@
 import type { CityEngine } from './engine';
 import { unproject } from './geo';
+import { gallerySite, galleryYaw, plazaWorld } from './gallery-site';
 import { VIEWS } from './types';
 
 // Targets are absolute world positions in metres, including the height
@@ -7,12 +8,21 @@ import { VIEWS } from './types';
 const CHRISTMAS_VIEWS = {
   gallery: {
     view: 'downtown',
-    x: 575,
-    y: 42.2,
-    z: 304,
-    distance: 45,
-    azimuth: 1.12,
-    elevation: 0.064,
+    x: gallerySite.x,
+    y: gallerySite.y + 12.35,
+    z: gallerySite.z,
+    distance: 46,
+    azimuth: galleryYaw - 0.65,
+    elevation: -0.165,
+  },
+  market: {
+    view: 'harbour',
+    x: 723.2,
+    y: 7,
+    z: -369,
+    distance: 18.5,
+    azimuth: 0.2,
+    elevation: 0.072,
   },
   stag: {
     view: 'harbour',
@@ -25,7 +35,7 @@ const CHRISTMAS_VIEWS = {
   },
 };
 
-export type ChristmasView = keyof typeof CHRISTMAS_VIEWS;
+export type ChristmasView = keyof typeof CHRISTMAS_VIEWS | 'walkGallery';
 
 export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   if (
@@ -40,6 +50,46 @@ export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   )
     return;
 
+  if (site === 'walkGallery') {
+    const nav = city.navigation;
+    // Approach from Georgia, looking past the café tables towards the star.
+    for (const [px, pz] of [
+      [-10.7, 23.7],
+      [9.2, 21.8],
+      [0, 20],
+    ]) {
+      const [x, z] = plazaWorld(px, pz);
+      if (
+        ![
+          [0, 0],
+          [0.4, 0],
+          [-0.4, 0],
+          [0, 0.4],
+          [0, -0.4],
+        ].every(([dx, dz]) => nav.clearGround(x + dx, z + dz, 'walk'))
+      )
+        continue;
+      city.completeLocalMapTransition();
+      city.applySettings({ ...city.settings, mode: 'walk', autoRotate: false });
+      if (
+        !nav.startAt('walk', {
+          x,
+          z,
+          y: nav.groundHeight(x, z) + 1.25,
+          yaw: Math.atan2(gallerySite.x - x, gallerySite.z - z),
+          surface: 'ground',
+          name: 'Vancouver Art Gallery',
+          snappedDistance: 0,
+        })
+      )
+        return;
+      nav.pitch = nav.cameraView.perspective === 'first' ? -0.314 : -0.19;
+      nav.snapCamera = true;
+      nav.update(0);
+      return 'downtown';
+    }
+    return;
+  }
   const {
     view,
     x,
@@ -52,7 +102,12 @@ export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   // Leave room above the star for the travel controls. Narrow portrait phones
   // also need horizontal clearance for both antlers.
   const distance =
-    base * Math.max(1, (site === 'stag' ? 0.56 : 0.44) / city.camera.aspect);
+    base *
+    Math.max(
+      1,
+      (site === 'stag' ? 0.56 : site === 'market' ? 0.72 : 0.47) /
+        city.camera.aspect,
+    );
   // For close-ups keep the orbit centre further along the line of sight,
   // without relaxing the city's zoom limit for subsequent navigation.
   const extra = Math.max(0, city.controls.minDistance - distance);
@@ -67,6 +122,7 @@ export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   city.controls.enableDamping = false;
   city.controls.update();
   city.controls.enableDamping = damping;
+  if (site === 'gallery') city.controls.maxPolarAngle = Math.PI * 0.56;
   city.fly(
     {
       ...VIEWS[0],

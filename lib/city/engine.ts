@@ -23,6 +23,7 @@ import { readSeasonSettings, type SeasonSettings } from './season-settings';
 import { SnowCover } from './snow-cover';
 import { Snowfall } from './snowfall';
 import { SnowTracks } from './snow-tracks';
+import { gallerySite } from './gallery-site';
 import { ChristmasLayer } from './christmas';
 import {
   AtmosphereEnvironment,
@@ -345,6 +346,8 @@ export class CityEngine {
     time: { value: 0 },
     skyHorizon: { value: new THREE.Color() },
     skyZenith: { value: new THREE.Color() },
+    gallery: { value: 0 },
+    festival: { value: 0 },
     skyTrainReplacement: { value: new THREE.Vector4(-1, 0, 0, 0) },
     ...createSkyTrainGuidewayUniforms(),
   };
@@ -2610,6 +2613,16 @@ export class CityEngine {
           );
       }
       if (this.settings.mode === 'orbit') {
+        // A low view into the gallery plaza may look up at the star.
+        // Give the normal orbit limit back when the camera leaves it.
+        if (
+          this.controls.maxPolarAngle > Math.PI * 0.5 &&
+          (!this.season.christmas ||
+            (this.controls.target.x - gallerySite.x) ** 2 +
+              (this.controls.target.z - gallerySite.z) ** 2 >
+              72 ** 2)
+        )
+          this.controls.maxPolarAngle = Math.PI * 0.485;
         if (!this.transition) this.controls.update();
       } else if (
         this.settings.mode !== 'flight' &&

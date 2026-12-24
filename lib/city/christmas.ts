@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
+import { gallerySite, galleryBlocked } from './gallery-site';
 import { hash } from './geo';
 import {
   makeChristmasTree,
@@ -11,7 +12,7 @@ import {
 // The opening view has no terrain sampler. Its terrain sample is replaced with
 // the final walkable floor as soon as the full navigation index is ready.
 const plazas = [
-  { name: 'Art Gallery', x: 575, y: 30.698, z: 304, scale: 1.85 },
+  gallerySite,
   { name: 'Jack Poole Plaza', x: 722, y: 3.895, z: -350, scale: 1.54 },
   { name: 'Robson', x: 159, y: 34.876, z: 267, scale: 0.95 },
   { name: 'Victory Square', x: 1303, y: 14.55, z: 411, scale: 1.03 },
@@ -158,6 +159,19 @@ export class ChristmasLayer {
   );
   private readonly spans = new T.InstancedMesh(makeLightSpan(), this.lights, 8);
   private readonly trees: T.Group[] = [];
+  private gallery?: ReturnType<typeof import('./gallery-plaza').makeGallery>;
+  private galleryRequest: 'idle' | 'pending' | 'failed' = 'idle';
+  private market?: ReturnType<
+    typeof import('./harbour-market').makeHarbourMarket
+  >;
+  private marketRequest: 'idle' | 'pending' | 'failed' = 'idle';
+  private nearbyFir?: ReturnType<
+    typeof import('./gallery-tree').makeNeighbourhoodFir
+  >;
+  private firRequest: 'idle' | 'pending' | 'failed' = 'idle';
+  private litModel?: T.Object3D;
+  private readonly walkerGlow = { value: 0 };
+  private readonly restoreWalker = new Map<T.Material, () => void>();
   private stag?: T.Group;
   private releaseStag?: () => void;
   private stagRequest: 'idle' | 'pending' | 'failed' = 'idle';
@@ -171,8 +185,12 @@ export class ChristmasLayer {
     private e: CityEngine,
     scene = e.scene,
     private readonly loadStag = () => import('./christmas-stag'),
+    private readonly loadGallery = () => import('./gallery-plaza'),
+    private readonly loadMarket = () => import('./harbour-market'),
+    private readonly loadFir = () => import('./gallery-tree'),
   ) {
     this.group.name = 'Christmas';
+    if (e.uniforms?.festival) e.uniforms.festival.value = 1;
     this.bounce = plazaLight(e.snowCover.night);
     e.snowCover.coat(this.fir, 'forest');
     for (const { name, x, y, z, scale } of plazas) {
@@ -207,15 +225,27 @@ export class ChristmasLayer {
   }
 
   blocked(x: number, z: number, radius: number) {
+    if (this.market?.blocked(x, z, radius)) return true;
     if (
       this.stag?.visible &&
       (stagSite.x - x) ** 2 + (stagSite.z - z) ** 2 < (1.17 + radius) ** 2
     )
       return true;
+    if (
+      galleryBlocked(
+        x,
+        z,
+        radius,
+        !!this.gallery?.group.visible,
+        !!this.e.settings?.buildings,
+      )
+    )
+      return true;
     return plazas.some(
       (site) =>
+        site !== gallerySite &&
         (site.x - x) ** 2 + (site.z - z) ** 2 <
-        (site.scale * 1.74 + radius) ** 2,
+          (site.scale * 1.74 + radius) ** 2,
     );
   }
 
@@ -226,7 +256,40 @@ export class ChristmasLayer {
     this.glow.opacity = 0.26 + 0.68 * night;
     this.body.emissive.setRGB(0.063 * night, 0.019 * night, 0.004 * night);
     this.lights.color.setScalar(1 + night * 0.52);
-    for (const tree of this.trees) {
+    const dist = camera.position.distanceToSquared(this.trees[0].position);
+    const nearGallery = dist < 280 ** 2;
+    if (this.gallery) {
+      this.gallery.group.visible = nearGallery;
+      if (nearGallery) this.gallery.update(camera);
+    } else if (!nearGallery) {
+      if (this.galleryRequest === 'failed') this.galleryRequest = 'idle';
+    } else if (this.galleryRequest === 'idle' && navigation?.groundSurface) {
+      this.galleryRequest = 'pending';
+      void this.loadGallery()
+        .then(({ makeGallery }) => {
+          if (this.disposed) return;
+          this.galleryRequest = 'idle';
+          if (
+            camera.position.distanceToSquared(this.trees[0].position) >=
+            280 ** 2
+          )
+            return;
+          this.gallery = makeGallery(this.e);
+          this.gallery.group.visible = false;
+          this.group.add(this.gallery.group);
+        })
+        .catch(() => {
+          if (!this.disposed) this.galleryRequest = 'failed';
+        });
+    }
+    if (this.e.uniforms?.gallery) {
+      const active = Number(!!this.gallery?.group.visible);
+      if (this.e.uniforms.gallery.value !== active)
+        this.e.renderer.shadowMap.needsUpdate = true;
+      this.e.uniforms.gallery.value = active;
+    }
+    let close = -1;
+    for (const [i, tree] of this.trees.entries()) {
       if (!this.grounded && navigation?.groundSurface)
         tree.position.y = navigation.groundHeight(
           tree.position.x,
@@ -237,9 +300,38 @@ export class ChristmasLayer {
       tree.visible =
         tree.scale.x > 1.4 ||
         camera.position.distanceToSquared(tree.position) < 750 ** 2;
+      if (tree === this.trees[0] && this.gallery?.group.visible)
+        tree.visible = false;
+      if (i && camera.position.distanceToSquared(tree.position) < 135 ** 2)
+        close = i;
       this.illuminate(tree, camera.position, tree.scale.x * 4.6);
     }
+    if (close === -1) {
+      this.nearbyFir?.leave();
+      if (this.firRequest === 'failed') this.firRequest = 'idle';
+    } else if (this.nearbyFir) {
+      this.nearbyFir.update(
+        this.trees[close],
+        close,
+        this.e.renderer.domElement.height,
+      );
+    } else if (navigation?.groundSurface && this.firRequest === 'idle') {
+      this.firRequest = 'pending';
+      void this.loadFir()
+        .then(({ makeNeighbourhoodFir }) => {
+          if (this.disposed) return;
+          this.nearbyFir = makeNeighbourhoodFir(
+            this.e.snowCover.night,
+            this.e.snowCover.depth,
+          );
+          this.firRequest = 'idle';
+        })
+        .catch(() => {
+          if (!this.disposed) this.firRequest = 'failed';
+        });
+    }
     if (navigation?.groundSurface) this.grounded = true;
+    this.lightWalker(night);
     this.updateWreaths(camera.position);
     const { x, y, z } = stagSite;
     const nearPier =
@@ -247,6 +339,28 @@ export class ChristmasLayer {
         (camera.position.z - z) ** 2 +
         (camera.position.y - y) ** 2 <
       175 ** 2;
+    const nearMarket =
+      (camera.position.x - 724) ** 2 +
+        (camera.position.y - 4) ** 2 +
+        (camera.position.z + 367) ** 2 <
+      175 ** 2;
+    if (this.market) this.market.update(camera);
+    else if (!nearMarket) {
+      if (this.marketRequest === 'failed') this.marketRequest = 'idle';
+    } else if (navigation?.groundSurface && this.marketRequest === 'idle') {
+      this.marketRequest = 'pending';
+      void this.loadMarket()
+        .then(({ makeHarbourMarket }) => {
+          if (this.disposed) return;
+          this.market = makeHarbourMarket(this.e);
+          this.market.group.visible = false;
+          this.group.add(this.market.group);
+          this.marketRequest = 'idle';
+        })
+        .catch(() => {
+          if (!this.disposed) this.marketRequest = 'failed';
+        });
+    }
     if (this.stag) {
       this.stag.visible = nearPier;
       this.illuminate(this.stag, camera.position, 3.3);
@@ -273,6 +387,88 @@ export class ChristmasLayer {
           if (!this.disposed) this.stagRequest = 'failed';
         });
     }
+  }
+
+  private lightWalker(night: number) {
+    const nav = this.e.navigation;
+    let glow = 0;
+    if (nav?.mode === 'walk' && night > 0 && nav.walker?.group.visible) {
+      for (const tree of this.trees) {
+        const d = nav.position.distanceToSquared(tree.position);
+        glow = Math.max(
+          glow,
+          night * 0.45 * (1 - T.MathUtils.smoothstep(d, 6 ** 2, 36 ** 2)),
+        );
+      }
+      if (this.market?.group.visible)
+        glow = Math.max(
+          glow,
+          night *
+            0.36 *
+            (1 -
+              T.MathUtils.smoothstep(
+                nav.position.distanceToSquared(this.market.group.position),
+                12 ** 2,
+                25 ** 2,
+              )),
+        );
+    }
+    this.walkerGlow.value = glow;
+    const root = nav?.walker?.group;
+    const model = root?.children[0];
+    if (!glow || !model || this.litModel === model) return;
+
+    this.releaseWalker();
+    this.litModel = model;
+    // The rigged citizen stores fabric, skin and shoe colour in its PBR
+    // atlas. Tint the fully sampled albedo, including character overrides.
+    // The temporary procedural walker may be replaced while in the plaza.
+    root.traverse((child) => {
+      if (!(child instanceof T.Mesh)) return;
+      for (const material of Array.isArray(child.material)
+        ? child.material
+        : [child.material]) {
+        if (
+          !(material instanceof T.MeshStandardMaterial) ||
+          this.restoreWalker.has(material)
+        )
+          continue;
+        // Retain the exact functions so we can restore the renderer hooks.
+        // Both calls below explicitly pass this material as the receiver.
+        // oxlint-disable-next-line typescript/unbound-method
+        const original = material.onBeforeCompile;
+        // oxlint-disable-next-line typescript/unbound-method
+        const key = material.customProgramCacheKey;
+        const priorKey = key.call(material);
+        const patched: typeof original = (shader, renderer) => {
+          original.call(material, shader, renderer);
+          shader.uniforms.uWalkerGlow = this.walkerGlow;
+          shader.fragmentShader =
+            'uniform float uWalkerGlow;\n' +
+            shader.fragmentShader.replace(
+              '#include <emissivemap_fragment>',
+              `#include <emissivemap_fragment>
+            float diffuseBounce=.52+.48*max(0.,dot(normal,normalize(vec3(.35,.5,.78))));
+            totalEmissiveRadiance += diffuseColor.rgb*vec3(1.,.86,.73)*diffuseBounce*uWalkerGlow;`,
+            );
+        };
+        material.onBeforeCompile = patched;
+        material.customProgramCacheKey = () => priorKey + '|plaza-light';
+        material.needsUpdate = true;
+        this.restoreWalker.set(material, () => {
+          if (material.onBeforeCompile !== patched) return;
+          material.onBeforeCompile = original;
+          material.customProgramCacheKey = key;
+          material.needsUpdate = true;
+        });
+      }
+    });
+  }
+
+  private releaseWalker() {
+    this.litModel = undefined;
+    for (const restore of this.restoreWalker.values()) restore();
+    this.restoreWalker.clear();
   }
 
   private illuminate(site: T.Group, eye: T.Vector3, radius: number) {
@@ -397,6 +593,13 @@ export class ChristmasLayer {
     for (const mesh of this.pools.values()) mesh.geometry.dispose();
     this.pools.clear();
     this.bounce.dispose();
+    if (this.e.uniforms?.gallery) this.e.uniforms.gallery.value = 0;
+    if (this.e.uniforms?.festival) this.e.uniforms.festival.value = 0;
+    this.walkerGlow.value = 0;
+    this.releaseWalker();
+    this.nearbyFir?.dispose();
+    this.gallery?.dispose();
+    this.market?.dispose();
     this.releaseStag?.();
     this.group.removeFromParent();
     this.spans.dispose();
