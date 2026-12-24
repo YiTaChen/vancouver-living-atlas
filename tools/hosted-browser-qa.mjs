@@ -197,6 +197,7 @@ const MIME = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
   '.svg': 'image/svg+xml',
   '.glb': 'model/gltf-binary',
   '.woff2': 'font/woff2',

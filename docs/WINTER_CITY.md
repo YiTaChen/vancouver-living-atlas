@@ -25,6 +25,12 @@ Use **Layers** in the right toolbar. Snow and Christmas are independent, includi
 * Two large trees anchor the Art Gallery and Jack Poole Plaza. Six smaller displays appear within 750 m in Robson, Victory Square, English Bay, Granville Island, Yaletown and Stanley Park. The installations are artistic placements for the atlas.
 * In Orbit, open **Layers → Christmas streets**, choose a neighbourhood and press **Walk** or **Drive**. These take you to a starting point. Steering, camera controls, traffic and navigation remain active. Interactive visits keep the current clock. Street links select a paused evening at 22:00 and leave the HUD visible.
 
+## Christmas music
+
+With Christmas decorations enabled, go to **Layers → Christmas music**. Play starts the selected instrumental at 35% volume by default. Skip chooses the other track and the two alternate when left playing. Playback is independent of the city ambience and snow. The player is silent on page load, including direct links. Only the selected recording is requested when playback begins. The same stream follows you into the full city and between travel modes. The player pauses while the page is hidden. Switching off Christmas pauses music until Play is pressed again.
+
+Both pieces are AI-generated instrumentals made with OpenAI Sound. See the [music source and rights review](WINTER_MUSIC.md) for playback assets and their checksums.
+
 ## Santa’s sleigh
 
 After the full city opens, leave Christmas enabled and look up from the street. The sleigh can appear with or without snow, even with a paused sun clock. The first visit is scheduled 13–35 active seconds after the roof index is ready. Trips have 76–171 seconds of quiet time between them. Some pass overhead and some visit one or two buildings. These are local, randomized events, so you may miss a visit behind the skyline. They never steer the player or move the camera on their own.

@@ -62,6 +62,7 @@ import {
 } from '@/components/tesla-controls';
 import { VehicleConditionPanel } from '@/components/vehicle-condition-panel';
 import { SeasonControls } from '@/components/season-controls';
+import { HolidayMusicControls } from '@/components/holiday-music';
 import { CitySoundControls } from '@/components/city-sound-controls';
 import { PanelToggle, panelText } from '@/components/panel-toggle';
 import { HudDock } from '@/components/hud-dock';
@@ -2937,6 +2938,9 @@ function Home() {
             soundscape={engine.current?.soundscape ?? null}
             locale={locale}
           />
+          {season.christmas && engine.current?.holidayMusic && (
+            <HolidayMusicControls player={engine.current.holidayMusic} tr={tr} />
+          )}
           <SeasonControls
             value={season}
             tr={tr}

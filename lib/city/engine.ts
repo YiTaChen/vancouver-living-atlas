@@ -58,6 +58,7 @@ import {
   runtimePerformanceFlags,
   type RuntimePerformanceDiagnostics,
 } from './runtime-performance';
+import { HolidayMusic } from './holiday-music';
 import { CitySoundscape } from './city-soundscape';
 import { CitySoundscapeWorld } from './city-soundscape-world';
 import { BeachGround, type BeachCoastData } from './beach-ground';
@@ -166,6 +167,7 @@ export class CityEngine {
   startupStation?: import('./startup-station').StartupStation;
   runtimePerformance: RuntimePerformanceDiagnostics | null = null;
   soundscape: CitySoundscape | null = null;
+  readonly holidayMusic = new HolidayMusic();
   private soundscapeWorld: CitySoundscapeWorld | null = null;
   startupQA =
     process.env.VANCOUVER_VISUAL_QA === '1' ? createStartupQA() : null;
@@ -184,6 +186,9 @@ export class CityEngine {
       !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
     );
     this.soundscape?.setPageActive(
+      !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
+    );
+    this.holidayMusic?.setPageActive(
       !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
     );
     this.pedestrians?.setHidden(
@@ -591,6 +596,7 @@ export class CityEngine {
     this.pageSuspended = true;
     this.runtimePerformance?.setVisible(false);
     this.soundscape?.setPageActive(false);
+    this.holidayMusic?.setPageActive(false);
     this.suspendedAt = performance.now();
     this.clock.setVisible(false, this.suspendedAt);
     this.pedestrians?.setHidden(true);
@@ -613,6 +619,9 @@ export class CityEngine {
     this.soundscape?.setPageActive(
       !document.hidden && !this.cabinDisplayActive,
     );
+    this.holidayMusic?.setPageActive(
+      !document.hidden && !this.cabinDisplayActive,
+    );
     this.clearHeldInput();
     this.clock.resetTimebase(now);
     this.clock.setVisible(!document.hidden && !this.cabinDisplayActive, now);
@@ -632,6 +641,9 @@ export class CityEngine {
       !active && !document.hidden && !this.pageSuspended,
     );
     this.soundscape?.setPageActive(
+      !active && !document.hidden && !this.pageSuspended,
+    );
+    this.holidayMusic?.setPageActive(
       !active && !document.hidden && !this.pageSuspended,
     );
     this.clearHeldInput();
@@ -1094,6 +1106,9 @@ export class CityEngine {
     this.soundscape ??= new CitySoundscape();
     this.soundscapeWorld = new CitySoundscapeWorld(this);
     this.soundscape.setPageActive(
+      !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
+    );
+    this.holidayMusic?.setPageActive(
       !document.hidden && !this.pageSuspended && !this.cabinDisplayActive,
     );
     if (!(await advance(92))) return;
@@ -2376,6 +2391,7 @@ export class CityEngine {
     if (weather) this.updateLighting();
     else this.overview?.settingsChanged(this.uniforms.night.value);
     if (!next.christmas) {
+      this.holidayMusic?.pause();
       this.christmas?.dispose();
       this.christmas = undefined;
     }
@@ -2940,6 +2956,7 @@ export class CityEngine {
     this.disposed = true;
     this.runtimePerformance?.dispose();
     this.soundscape?.dispose();
+    this.holidayMusic?.dispose();
     this.soundscapeWorld = null;
     this.christmas?.dispose();
     this.snowfall?.dispose();

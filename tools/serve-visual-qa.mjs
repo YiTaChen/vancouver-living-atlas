@@ -82,6 +82,7 @@ const mime = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
   '.glb': 'model/gltf-binary',
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
