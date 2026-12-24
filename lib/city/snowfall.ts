@@ -1,6 +1,12 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
 import { libraryOpenPlaza, libraryWalkFoot } from './library-navigation';
+import { CIVIC_LANDMARK_SITES } from './civic-landmark-sites';
+import {
+  LIBRARY_STOREY,
+  libraryFloorY,
+} from './assets/library-interior-layout';
+import { project } from './geo';
 
 const capacity = 20000;
 
@@ -43,15 +49,30 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+const library = CIVIC_LANDMARK_SITES['central-library'].placement;
+const [libraryX, libraryZ] = project([library.lon, library.lat]);
+const terrace = library.baseY + libraryFloorY(9);
+
+function insideLibrary(x: number, y: number, z: number) {
+  // A null navigation result includes unsupported heights, even in flight
+  // directly above the library. Bound the shelter by the real roof first.
+  if (y >= terrace + LIBRARY_STOREY || libraryOpenPlaza(x, z)) return false;
+  if (y >= terrace) {
+    const localZ =
+      (x - libraryX) * Math.sin(library.yaw) +
+      (z - libraryZ) * Math.cos(library.yaw);
+    // The ninth-floor glazing at -1.7 separates the rooms from the open deck.
+    if (localZ > -1.7) return false;
+  }
+  return libraryWalkFoot(x, z, y) !== undefined;
+}
+
 function shelterRadius(city: CityEngine, { x, y, z }: T.Vector3) {
   if (city.skyTrainTravel?.underground) return 40;
   if (city.skyTrainTravel?.aboard || city.busVisit?.aboard) return 5;
   if (!city.settings.buildings) return 0.45;
   const floor = city.interiors?.height(x, z);
-  if (
-    (floor !== undefined && y < floor + 18) ||
-    (!libraryOpenPlaza(x, z) && libraryWalkFoot(x, z, y) !== undefined)
-  )
+  if ((floor !== undefined && y < floor + 18) || insideLibrary(x, y, z))
     return 40;
   return 0.45;
 }

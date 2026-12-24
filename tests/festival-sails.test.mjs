@@ -10,7 +10,7 @@ const { createCanadaPlace } = await import(
 const title = 'Canada Place • snowflake projection';
 const fabric = 'Canada Place/fabric';
 
-test('only the five native sails receive light, following the active model and cutaway', () => {
+void test('only the five native sails receive light, following the active model and cutaway', () => {
   const medium = createCanadaPlace(false),
     ultra = createCanadaPlace(true);
   const holder = new T.Group();

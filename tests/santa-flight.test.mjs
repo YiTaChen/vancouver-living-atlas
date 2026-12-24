@@ -20,7 +20,7 @@ const core = {
   intact: () => true,
 };
 const approx = (x, y) => assert.ok(Math.abs(x - y) < 1e-5, x + ' != ' + y);
-test('a smooth second hop leaves both roof centres at rest and holds each delivery', () => {
+void test('a smooth second hop leaves both roof centres at rest and holds each delivery', () => {
   const legs = finish(deliveryRoute(core, site(), [], () => 0.1, true));
   assert.equal(legs.length, 3);
   let time = 0;
@@ -53,7 +53,30 @@ test('a smooth second hop leaves both roof centres at rest and holds each delive
   assert.equal(journey(legs, time + 0.01), undefined);
 });
 
-test('a visit avoids old deliveries and inaccessible roofs, a flyby stays clear of the skyline', () => {
+void test('a hop between unequal roofs flies as soon as the team clears the lower deck', () => {
+  for (const [from, to, u] of [
+    [10, 53, 0.18],
+    [53, 10, 0.82],
+  ]) {
+    const roofs = {
+      sites: [site(0, from), site(210, to)],
+      height: (x) =>
+        Math.abs(x - 210) < 23 ? to : Math.abs(x) < 23 ? from : 0,
+      intact: () => true,
+    };
+    const legs = finish(deliveryRoute(roofs, site(), [], () => 0.1, true));
+    assert.equal(legs.length, 3);
+    const hop = legs[1];
+    const pose = hop.at(u);
+    assert.ok(pose.y > 20 && pose.y < 53);
+    assert.equal(pose.flight, 1);
+    assert.ok(pose.pitch * (to - from) > 0);
+    approx(hop.at(0).flight, 0);
+    approx(hop.at(1).flight, 0);
+  }
+});
+
+void test('a visit avoids old deliveries and inaccessible roofs, a flyby stays clear of the skyline', () => {
   const remaining = finish(
     deliveryRoute(core, site(), [site()], () => 0.03, true),
   );
@@ -69,7 +92,7 @@ test('a visit avoids old deliveries and inaccessible roofs, a flyby stays clear 
   assert.notEqual(past[0].at(0.5).yaw, blocked[0].at(0.5).yaw);
 });
 
-test('parcel starts at the mitten, falls under gravity, rebounds, then settles on the same roof', () => {
+void test('parcel starts at the mitten, falls under gravity, rebounds, then settles on the same roof', () => {
   const release = giftPose(0),
     high = giftPose(0.17),
     bounce = giftPose(1),
@@ -85,7 +108,7 @@ test('parcel starts at the mitten, falls under gravity, rebounds, then settles o
   assert.ok(end.z > 1.8 && end.z < 2.75);
   assert.deepEqual(giftPose(9), end);
 });
-test('automatic flights leave the camera alone, explicit tracking yields to controls and gifts stay attached to real roofs', () => {
+void test('automatic flights leave the camera alone, explicit tracking yields to controls and gifts stay attached to real roofs', () => {
   const e = {
     camera: new T.PerspectiveCamera(42, 1.6, 2, 45000),
     controls: { target: new T.Vector3(), minDistance: 28, enabled: true },
@@ -134,7 +157,52 @@ test('automatic flights leave the camera alone, explicit tracking yields to cont
   assert.equal(scene.children.length, 0);
 });
 
-test('the portrait panorama keeps a distant wake without submitting the full caribou mesh or moving the view', () => {
+void test('leaving follow does not restart the fade or bypass culling during a delivery', () => {
+  const e = {
+    camera: new T.PerspectiveCamera(42, 1.6, 2, 45000),
+    controls: { target: new T.Vector3(), minDistance: 28, enabled: true },
+    settings: { mode: 'orbit', buildings: true },
+    renderer: { domElement: { height: 900 } },
+    snowCover: { night: { value: 1 } },
+  };
+  const run = makeSanta(
+    e,
+    (function* () {
+      yield;
+      return { sites: [site()], height: () => 36, intact: () => true };
+    })(),
+  );
+  const rig = run.group.getObjectByName('Santa and his sleigh team');
+  const gift = () => run.group.getObjectByName('Ribboned parcel');
+  run.watch();
+  for (let i = 0; i < 12 && !rig.visible; i++) run.update(0.1);
+  assert.ok(run.following && rig.visible);
+  approx(rig.scale.x, 1);
+  run.stopWatching();
+  const eye = e.camera.position.clone();
+  run.update(0.1);
+  assert.deepEqual(e.camera.position, eye);
+  approx(rig.scale.x, 1);
+  e.camera.position.set(0, 48, 8);
+  for (let i = 0; i < 200 && !gift(); i++) run.update(0.1);
+  assert.ok(gift()?.visible);
+  e.camera.position.x = 900;
+  run.update(0.1);
+  assert.equal(gift().visible, false);
+  e.camera.position.x = 0;
+  run.update(0.1);
+  assert.equal(gift().visible, true);
+  e.settings.buildings = false;
+  run.update(0.1);
+  assert.ok(!gift().visible && !rig.visible);
+  e.settings.buildings = true;
+  run.update(0.1);
+  assert.ok(gift().visible);
+  approx(gift().position.y, 36.018);
+  run.dispose();
+});
+
+void test('the portrait panorama keeps a distant wake without submitting the full caribou mesh or moving the view', () => {
   const e = {
     camera: new T.PerspectiveCamera(42, 0.46, 2, 45000),
     controls: { target: new T.Vector3(), minDistance: 28, enabled: true },

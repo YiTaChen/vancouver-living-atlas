@@ -1,5 +1,5 @@
 'use client';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import {
   ArrowUpRight,
   Car,
@@ -22,17 +22,20 @@ import './season-controls.css';
 
 export function SeasonControls({
   value,
+  street,
+  selectStreet,
   onChange,
   onVisit,
   tr,
 }: {
   value: SeasonSettings;
+  street: StreetId;
+  selectStreet: (street: StreetId) => void;
   onChange: (next: SeasonSettings) => void;
   onVisit?: (view: ChristmasView) => void;
   tr: (key: MessageKey) => string;
 }) {
   const id = useId();
-  const [street, selectStreet] = useState<StreetId>('gastown');
   const change = (patch: Partial<SeasonSettings>, commit = true) => {
     const next = { ...value, ...patch };
     onChange(next);

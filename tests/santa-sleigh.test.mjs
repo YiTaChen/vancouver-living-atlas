@@ -5,7 +5,7 @@ import { cityModule } from './helpers/city-modules.mjs';
 
 const { makeSleigh, makeGift } = await import(cityModule('santa-sleigh'));
 
-test('Sleigh rests on the shoes and keeps the reins and lanterns on the team mounts', () => {
+void test('Sleigh rests on the shoes and keeps the reins and lanterns on the team mounts', () => {
   const { group, update, dispose } = makeSleigh();
   update(0, 0, 0, 0);
   const body = group.getObjectByName('Gilded sleigh and driver');
@@ -51,7 +51,7 @@ test('Sleigh rests on the shoes and keeps the reins and lanterns on the team mou
   assert.equal(materials, 1);
 });
 
-test('The parcel rides in a connected mitten and matches the free gift at release', () => {
+void test('The parcel rides in a connected mitten and matches the free gift at release', () => {
   const { group, update, dispose } = makeSleigh();
   const box = group.getObjectByName('Parcel in hand');
   const palm = group.getObjectByName('Waving mitten');

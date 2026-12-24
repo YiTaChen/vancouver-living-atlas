@@ -78,7 +78,7 @@ function fixture(parts, x = 1510, z = 136, angle = 0, name = 'WATER ST') {
   return { e, shop, camera, step, models, placements };
 }
 
-test('shop ornaments stay on the street wall and clear a measured entrance', () => {
+void test('shop ornaments stay on the street wall and clear a measured entrance', () => {
   const p = body('a', 1510, 136);
   const { e, shop, step, placements } = fixture([p]);
   e.data.streetFrontageApproaches = [{ x: 1510, z: 136, yaw: 0 }];
@@ -114,7 +114,7 @@ test('shop ornaments stay on the street wall and clear a measured entrance', () 
   shop.dispose();
 });
 
-test('a removed frontage stops carrying its decorations until the wall returns', () => {
+void test('a removed frontage stops carrying its decorations until the wall returns', () => {
   const p = body('damaged', 1510, 136);
   const { shop, step, e } = fixture([p]);
   const positions = new T.BufferAttribute(new Float32Array(24 * 3), 3);
@@ -136,7 +136,7 @@ test('a removed frontage stops carrying its decorations until the wall returns',
   geometry.dispose();
 });
 
-test('retail trim follows high pavement on a shared foundation and an angled market plaza', () => {
+void test('retail trim follows high pavement on a shared foundation and an angled market plaza', () => {
   for (const [x, z, grade, angle, name] of [
     [-86, -159.5, 3.35, 0, 'ROBSON ST'],
     [-544, 1540, 2.06, 0.876, 'JOHNSTON ST'],
@@ -164,7 +164,7 @@ test('retail trim follows high pavement on a shared foundation and an angled mar
   }
 });
 
-test('party walls, water, housing, elevated podium parts and hidden station shells remain clear', () => {
+void test('party walls, water, housing, elevated podium parts and hidden station shells remain clear', () => {
   for (const reason of ['party', 'water', 'home', 'podium', 'station']) {
     const parts = [body('a', 1510, 136)];
     if (reason === 'party') {
@@ -190,7 +190,7 @@ test('party walls, water, housing, elevated podium parts and hidden station shel
   }
 });
 
-test('steady views reuse all buffers and travelling respects draw and instance caps', () => {
+void test('steady views reuse all buffers and travelling respects draw and instance caps', () => {
   const parts = Array.from({ length: 36 }, (_, i) =>
     body('b' + i, 1510 + (i - 18) * 16.2, 136),
   );

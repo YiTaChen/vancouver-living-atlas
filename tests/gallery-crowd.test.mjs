@@ -6,7 +6,7 @@ import { cityModule } from './helpers/city-modules.mjs';
 const { galleryBlocked, plazaWorld } = await import(cityModule('gallery-site'));
 const { makeVisitors } = await import(cityModule('gallery-crowd'));
 
-test('winter visitors keep the plaza entrance clear and follow independent terrain samples', () => {
+void test('winter visitors keep the plaza entrance clear and follow independent terrain samples', () => {
   const group = makeVisitors();
   const { visitors, updateNight } = group.userData;
   assert.ok(visitors.length >= 47 && visitors.length <= 57);
@@ -53,7 +53,7 @@ test('winter visitors keep the plaza entrance clear and follow independent terra
   assert.equal(placements.size, visitors.length);
 });
 
-test('three walking pairs turn smoothly, pause facing the tree, and follow the sloped paving', () => {
+void test('three walking pairs turn smoothly, pause facing the tree, and follow the sloped paving', () => {
   const group = makeVisitors(true);
   const { visitors, updateNight, setFloor } = group.userData;
   const walking = group.getObjectByName('Plaza visitors / stroll');
@@ -107,7 +107,7 @@ test('three walking pairs turn smoothly, pause facing the tree, and follow the s
   }
 });
 
-test('market shoppers stand clear of concessions and leave the walk to the seawall open', async () => {
+void test('market shoppers stand clear of concessions and leave the walk to the seawall open', async () => {
   const { makeHarbourMarket } = await import(cityModule('harbour-market'));
   const market = makeHarbourMarket({
     renderer: { domElement: { height: 800 }, shadowMap: {} },

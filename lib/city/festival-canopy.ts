@@ -213,6 +213,7 @@ export function makeCanopy(e: CityEngine) {
     matrix = new T.Matrix4();
   let bulbs = 0,
     lines = 0,
+    poleCount = -1,
     revision = -1;
   let layout: ReturnType<typeof linkLamps>;
   const last = new T.Vector3(Infinity, Infinity, Infinity);
@@ -328,7 +329,11 @@ export function makeCanopy(e: CityEngine) {
     screen.value = e.renderer.domElement.height;
     seconds.value = performance.now() * 0.001;
     const pos = camera.position;
-    if (revision !== poles.instanceMatrix.version) {
+    if (
+      revision !== poles.instanceMatrix.version ||
+      poleCount !== poles.count
+    ) {
+      poleCount = poles.count;
       revision = poles.instanceMatrix.version;
       layout = linkLamps(poles);
       visible.clear();
@@ -396,9 +401,15 @@ export function makeCanopy(e: CityEngine) {
       festoon(run);
     }
     mast.count = foot.count = supports.length;
-    mast.instanceMatrix.needsUpdate = foot.instanceMatrix.needsUpdate = true;
+    mast.visible = foot.visible = supports.length > 0;
+    if (mast.visible)
+      mast.instanceMatrix.needsUpdate = foot.instanceMatrix.needsUpdate = true;
     lightGeo.setDrawRange(0, bulbs);
     wireGeo.setDrawRange(0, lines);
+    // Empty streets only retire last frame's draw ranges. A zero-length
+    // update range would upload the entire backing array in WebGL 2.
+    lights.visible = ropes.visible = bulbs > 0;
+    if (!bulbs) return;
     for (const attr of [wire, bulb, tint]) {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, (attr === wire ? lines : bulbs) * attr.itemSize);

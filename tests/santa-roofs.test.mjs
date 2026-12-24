@@ -49,7 +49,7 @@ function host(...parts) {
   };
 }
 
-test('height queries cover the horizontal disc including corners and holes', () => {
+void test('height queries cover the horizontal disc including corners and holes', () => {
   const e = host(
     roof('court', 40, box(-48, 48, 60, 60), box(-48, 48, 20, 20)),
     roof('infill', 14, box(-48, 48, 12, 12)),
@@ -69,7 +69,7 @@ test('height queries cover the horizontal disc including corners and holes', () 
   assert.equal(map.height(0, 0, 1e12), 123);
 });
 
-test('a slit through the pad, a courtyard, a gable or an overhead obstruction vetoes landing', () => {
+void test('a slit through the pad, a courtyard, a gable or an overhead obstruction vetoes landing', () => {
   const slab = box(0, 0, 16, 9);
   const clear = roof('clear', 18, slab);
   assert.equal(makeRoofMap(host(clear)).sites.length, 1);
@@ -118,7 +118,7 @@ test('a slit through the pad, a courtyard, a gable or an overhead obstruction ve
   assert.equal(crossing.height(52, -52, 0.2), 0);
 });
 
-test('oriented pads retain their full span and the same choice independent of feature order', () => {
+void test('oriented pads retain their full span and the same choice independent of feature order', () => {
   const polygon = box(-37, 122, 19, 10, 0.687);
   const e = host(
     roof('angle', 22, polygon),
@@ -137,7 +137,7 @@ test('oriented pads retain their full span and the same choice independent of fe
   assert.equal(before.intact(first), false);
 });
 
-test('surveyed Gastown, Robson and downtown visits sit on real cap triangles and miss streamed roof plant', () => {
+void test('surveyed Gastown, Robson and downtown visits sit on real cap triangles and miss streamed roof plant', () => {
   // Include every part of a nearby structure, including those whose first
   // part outside the test area establishes the shared foundation.
   const anchors = [

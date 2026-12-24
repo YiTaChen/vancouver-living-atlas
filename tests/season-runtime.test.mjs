@@ -50,7 +50,7 @@ const { Layers } = await import(
     Buffer.from(imports + '\n' + source).toString('base64')
 );
 
-test('early street, city travel, day/night and every camera keep one weather state and the same live marks', (t) => {
+void test('early street, city travel, day/night and every camera keep one weather state and the same live marks', (t) => {
   const city = Object.assign(new Layers(), {
     season: { snow: true, christmas: true, snowfall: 63, accumulation: 88 },
     uniforms: { night: { value: 0 } },
@@ -138,7 +138,7 @@ test('early street, city travel, day/night and every camera keep one weather sta
   assert.equal(city.snowCover.depth.value, 0.88);
 });
 
-test('festive shortcuts preserve time, frame the subject and respect the orbit minimum without interrupting a trip', () => {
+void test('festive shortcuts preserve time, frame the subject and respect the orbit minimum without interrupting a trip', () => {
   let view;
   const city = {
     camera: new T.PerspectiveCamera(42, 1.6),

@@ -17,7 +17,7 @@ const roads = JSON.parse(
 ).features;
 indexStreets(roads);
 
-test('the municipal grid keeps Water, Robson and shopping streets bright between junctions', () => {
+void test('the municipal grid keeps Water, Robson and shopping streets bright between junctions', () => {
   for (const [name, zone, length] of [
     ['WATER ST', 'gastown', 435],
     ['ROBSON ST', 'robson', 2380],
@@ -62,7 +62,7 @@ test('the municipal grid keeps Water, Robson and shopping streets bright between
   }
 });
 
-test('all street links enter normal walk and drive navigation without resetting weather', () => {
+void test('all street links enter normal walk and drive navigation without resetting weather', () => {
   assert.equal(streetLink(new URLSearchParams('street=__proto__')), undefined);
   assert.equal(
     streetLink(new URLSearchParams('street=constructor')),
@@ -125,7 +125,7 @@ function rig() {
     settings: { quality: 'balanced', trees: true, buildings: true },
   };
 }
-test('catenaries join real poles and retire after impact, without crossing the travel lane at ground level', () => {
+void test('catenaries join real poles and retire after impact, without crossing the travel lane at ground level', () => {
   const e = rig(),
     p = e.traffic.lampPoles;
   const { runs } = linkLamps(p);
@@ -151,7 +151,7 @@ test('catenaries join real poles and retire after impact, without crossing the t
   e.snowCover.dispose();
 });
 
-test('street glow works on dry and snowy ground with bounded texture updates and releases on exit', () => {
+void test('street glow works on dry and snowy ground with bounded texture updates and releases on exit', () => {
   const e = rig(),
     layer = makeSpill(e),
     cam = new T.PerspectiveCamera();
@@ -171,7 +171,79 @@ test('street glow works on dry and snowy ground with bounded texture updates and
   e.snowCover.dispose();
 });
 
-test('Christmas window shoppers stay close to the display and respect building clearance and distance', () => {
+void test('an empty canopy retires its spans without uploading empty buffers on every block', () => {
+  const e = rig();
+  const layer = makeCanopy(e);
+  const cam = new T.PerspectiveCamera();
+  cam.position.set(1442, 8, 202);
+  layer.update(cam);
+  const [lights, wires, mast] = layer.group.children;
+  assert.ok(lights.geometry.drawRange.count > 0);
+  const version = lights.geometry.attributes.position.version;
+  cam.position.x += 500;
+  layer.update(cam);
+  assert.equal(lights.geometry.drawRange.count, 0);
+  assert.equal(wires.geometry.drawRange.count, 0);
+  assert.equal(mast.count, 0);
+  cam.position.x += 10;
+  layer.update(cam);
+  assert.equal(lights.geometry.attributes.position.version, version);
+  cam.position.x -= 510;
+  layer.update(cam);
+  assert.ok(lights.geometry.drawRange.count > 0);
+  e.traffic.lampPoles.count = 0;
+  layer.update(cam);
+  assert.equal(lights.geometry.drawRange.count, 0);
+  layer.dispose();
+  e.snowCover.dispose();
+});
+
+void test('tree light moves with the selected trees when detail changes under a stationary camera', () => {
+  const e = rig();
+  e.settings.buildings = e.roads.visible = false;
+  e.snowCover.night.value = 1;
+  const layer = makeSpill(e);
+  const cam = new T.PerspectiveCamera();
+  cam.position.set(1413, 8, 190);
+  const lit = [{ x: 1413, y: 6, z: 190 }];
+  const { map } = e.snowCover.streetLight;
+  const sample = (dx) => map.value.image.data[(80 + dx + 80 * 160) * 4];
+  layer.update(cam, true, lit);
+  assert.ok(sample(0) > 0);
+  lit[0] = { x: 1433, y: 6, z: 190 };
+  layer.update(cam, true, lit);
+  assert.equal(sample(0), 0);
+  assert.ok(sample(20) > 0);
+  const version = map.value.version;
+  layer.update(cam, true, lit);
+  assert.equal(map.value.version, version);
+  lit.length = 0;
+  layer.update(cam, true, lit);
+  assert.equal(sample(20), 0);
+  layer.dispose();
+  e.snowCover.dispose();
+});
+
+void test('Johnston Street arch lighting follows the road layer independent of buildings', () => {
+  const e = rig();
+  e.settings.buildings = false;
+  e.snowCover.night.value = 1;
+  const layer = makeSpill(e);
+  const cam = new T.PerspectiveCamera();
+  cam.position.set(-556, 5, 1506);
+  const { map } = e.snowCover.streetLight;
+  const lit = () => map.value.image.data.some((n) => n > 0);
+  layer.update(cam, true, []);
+  assert.ok(lit());
+  e.roads.visible = false;
+  e.settings.buildings = true;
+  layer.update(cam, true, []);
+  assert.equal(lit(), false);
+  layer.dispose();
+  e.snowCover.dispose();
+});
+
+void test('Christmas window shoppers stay close to the display and respect building clearance and distance', () => {
   const e = rig(),
     layer = makeShoppers(e),
     cam = new T.PerspectiveCamera();
@@ -199,6 +271,32 @@ test('Christmas window shoppers stay close to the display and respect building c
   cam.position.x += 120;
   layer.update(cam, [f]);
   assert.equal(shade.count, 0);
+  layer.dispose();
+  e.snowCover.dispose();
+});
+
+void test('a quality change immediately caps shoppers on the same visible block', () => {
+  const e = rig(),
+    layer = makeShoppers(e),
+    cam = new T.PerspectiveCamera();
+  cam.position.set(1420, 8, 194);
+  const selected = Array.from({ length: 9 }, (_, i) => ({
+    x: 1428 + 0.963 * (i - 4) * 7,
+    z: 185 + 0.268 * (i - 4) * 7,
+    nx: -0.268,
+    nz: 0.963,
+    seed: 4,
+    sill: 6.9,
+    district: 'gastown',
+    windowOffset: 0,
+  }));
+  const shade = layer.group.children.at(-1);
+  e.settings.quality = 'high';
+  layer.update(cam, selected);
+  assert.ok(shade.count > 11);
+  e.settings.quality = 'balanced';
+  layer.update(cam, selected);
+  assert.equal(shade.count, 11);
   layer.dispose();
   e.snowCover.dispose();
 });

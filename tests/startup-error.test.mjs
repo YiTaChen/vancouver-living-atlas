@@ -44,7 +44,7 @@ const code = ts
     `
   import { startupErrorMessageKey } from ${JSON.stringify(cityModule('startup-error'))};
   const Mountain = () => null;
-  export function start({ host, engine, importEngine, setReady, setError, setLoadProgress, setSeason }) {
+  export function start({ host, engine, importEngine, setReady, setError, setLoadProgress, setSeason, setHolidayMusic }) {
     const noop = () => {};
     const setOverview = noop, setStats = noop, setSettings = noop, go = noop;
     const setRocketController = noop, setTeslaController = noop;
@@ -76,6 +76,7 @@ function fixture(importEngine) {
   const errors = [],
     ready = [],
     season = [],
+    music = [],
     progress = [];
   const engine = { current: null };
   const stop = start({
@@ -83,11 +84,12 @@ function fixture(importEngine) {
     engine,
     importEngine,
     setSeason: (value) => season.push(value),
+    setHolidayMusic: (value) => music.push(value),
     setReady: (value) => ready.push(value),
     setError: (value) => errors.push(value),
     setLoadProgress: (value) => progress.push(value),
   });
-  return { errors, ready, progress, season, engine, stop };
+  return { errors, ready, progress, season, music, engine, stop };
 }
 
 test('only typed renderer errors and the existing context-loss sentinel get graphics guidance', () => {
@@ -149,16 +151,19 @@ test('page classifies constructor and import rejections before losing their erro
   }
 });
 
-test('layer controls adopt the saved weather at engine construction, before the first map', async () => {
+void test('layer controls adopt saved weather and the engine player before the first map', async () => {
+  const player = {};
   const saved = { snow: false, christmas: true, snowfall: 0, accumulation: 85 };
   const f = fixture(async () => ({
     CityEngine: class {
       season = saved;
+      holidayMusic = player;
       destroy() {}
     },
   }));
   await settle();
   assert.deepEqual(f.season, [saved]);
+  assert.equal(f.music[0], player);
   assert.deepEqual(f.errors, [null]);
   f.stop();
 });

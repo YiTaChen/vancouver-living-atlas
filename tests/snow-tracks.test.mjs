@@ -7,7 +7,7 @@ const { SnowTracks } = await import(cityModule('snow-tracks'));
 const { TRACK_CAPACITY } = await import(cityModule('snow-tracks-renderer'));
 const { createTeslaRoadsterShape } = await import(cityModule('tesla-shape'));
 
-function fixture(mode = 'walk') {
+function fixture(mode = 'walk', ownerDocument) {
   const nav = {
     mode,
     surface: 'ground',
@@ -25,6 +25,7 @@ function fixture(mode = 'walk') {
     season: { accumulation: 78, snowfall: 60 },
     scene: new T.Scene(),
     camera: new T.PerspectiveCamera(),
+    renderer: { domElement: { ownerDocument } },
     snowCover: { night: { value: 0 } },
     uniforms: { time: { value: 0 } },
     data: { roadSurface: { sample: () => 0 } },
@@ -42,7 +43,7 @@ function fixture(mode = 'walk') {
   return { e, nav, fx, count, step, ...geometry.attributes };
 }
 
-test('walked distance produces alternating mirrored soles, even with the first-person walker hidden', () => {
+void test('walked distance produces alternating mirrored soles, even with the first-person walker hidden', () => {
   const { nav, fx, step, count, position, imprint } = fixture();
   nav.walker.group.visible = false;
   nav.walker.group.userData.strideMetres = 1.35;
@@ -66,7 +67,7 @@ test('walked distance produces alternating mirrored soles, even with the first-p
   fx.dispose();
 });
 
-test('each road car follows the actual rear axle and leaves seamless twin tracks on a slope, around a bend and in reverse', () => {
+void test('each road car follows the actual rear axle and leaves seamless twin tracks on a slope, around a bend and in reverse', () => {
   for (const model of ['roadster', 'classic']) {
     const { e, nav, fx, step, count, position, uv } = fixture('drive');
     nav.carModel = model;
@@ -102,7 +103,7 @@ test('each road car follows the actual rear axle and leaves seamless twin tracks
   }
 });
 
-test('teleports, passenger transfers, indoor floors and water interrupt strokes, without losing prior tracks', () => {
+void test('teleports, passenger transfers, indoor floors and water interrupt strokes, without losing prior tracks', () => {
   const { e, nav, fx, step, count } = fixture('drive');
   step(0);
   step(0.5);
@@ -128,7 +129,7 @@ test('teleports, passenger transfers, indoor floors and water interrupt strokes,
   fx.dispose();
 });
 
-test('protected bridge marks use only the accepted surface and layer, never the road underneath', () => {
+void test('protected bridge marks use only the accepted surface and layer, never the road underneath', () => {
   const { e, nav, fx, step, count, position } = fixture('drive');
   nav.position.y = 12;
   nav.surface = 'bridge';
@@ -152,7 +153,7 @@ test('protected bridge marks use only the accepted surface and layer, never the 
   fx.dispose();
 });
 
-test('Tesla uses grounded contacts outside drift and breaks tracks for wall, flight and roof travel', () => {
+void test('Tesla uses grounded contacts outside drift and breaks tracks for wall, flight and roof travel', () => {
   const { e, fx, count, position } = fixture('tesla');
   const shape = createTeslaRoadsterShape();
   const state = {
@@ -182,7 +183,7 @@ test('Tesla uses grounded contacts outside drift and breaks tracks for wall, fli
   fx.dispose();
 });
 
-test('shared preview marks persist into the city, stop ageing at zero snowfall, fade faster in a storm and clear on thaw', () => {
+void test('shared preview marks persist into the city, stop ageing at zero snowfall, fade faster in a storm and clear on thaw', () => {
   const { e, fx, count, step } = fixture();
   const preview = fixture();
   preview.fx.dispose();
@@ -213,7 +214,7 @@ test('shared preview marks persist into the city, stop ageing at zero snowfall, 
   assert.equal(e.scene.children.length, 0);
 });
 
-test('a nearby service bus and car leave road treads, while hidden traffic and the high overview do not', () => {
+void test('a nearby service bus and car leave road treads, while hidden traffic and the high overview do not', () => {
   const { e, fx, count } = fixture('orbit');
   e.settings.traffic = true;
   const bus = { vehicleId: '5', x: 5, z: 0, yaw: 0 };
@@ -236,7 +237,7 @@ test('a nearby service bus and car leave road treads, while hidden traffic and t
   fx.dispose();
 });
 
-test('one bounded GPU batch survives a long drive, toggles off and releases resources', () => {
+void test('one bounded GPU batch survives a long drive, toggles off and releases resources', () => {
   const { e, fx, count, step, position } = fixture('drive');
   step(0);
   for (let i = 0; i < 5000; i++) step(1.5);
@@ -253,7 +254,7 @@ test('one bounded GPU batch survives a long drive, toggles off and releases reso
   assert.equal(e.scene.children.length, 0);
 });
 
-test('low frame rates follow accepted movement on parkland but never across water or missing support', () => {
+void test('low frame rates follow accepted movement on parkland but never across water or missing support', () => {
   for (const mode of ['walk', 'drive']) {
     const { e, nav, fx, step, count } = fixture(mode);
     e.data.roadSurface.sample = () => undefined;
@@ -269,4 +270,39 @@ test('low frame rates follow accepted movement on parkland but never across wate
     assert.equal(count(), marks);
     fx.dispose();
   }
+});
+
+void test('resuming a hidden tab or cached page preserves prints without joining unobserved travel', (t) => {
+  const page = Object.assign(new EventTarget(), {
+    hidden: false,
+    defaultView: new EventTarget(),
+  });
+  const { fx, step, count, e } = fixture('drive', page);
+  t.after(() => fx.dispose());
+  step(0);
+  step(0.5);
+  assert.equal(count(), 2);
+  const { weatherTime, coverage } = fx.mesh.material.uniforms;
+  const before = weatherTime.value;
+  page.hidden = true;
+  page.dispatchEvent(new Event('visibilitychange'));
+  step(0.55, 1);
+  assert.equal(count(), 2);
+  page.hidden = false;
+  page.dispatchEvent(new Event('visibilitychange'));
+  e.season.accumulation = 25;
+  step(0.6, 100);
+  assert.equal(count(), 2);
+  assert.equal(weatherTime.value, before);
+  assert.equal(coverage.value, 0.5);
+  step(0.6);
+  assert.equal(count(), 4);
+  page.defaultView.dispatchEvent(new Event('pagehide'));
+  step(0.65, 2);
+  assert.equal(count(), 4);
+  step(0.5);
+  assert.equal(count(), 6);
+  // A genuine, visible snowstorm still fills in all the tracks.
+  step(0, 60);
+  assert.equal(count(), 0);
 });

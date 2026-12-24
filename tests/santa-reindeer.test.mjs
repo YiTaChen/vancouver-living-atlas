@@ -9,7 +9,7 @@ function at(m, x, y, z) {
   return new T.Vector3(m.x * x - m.y * y + m.z, m.y * x + m.x * y + m.w, z);
 }
 
-test('all sixteen hooves plant on the roof and clear it through takeoff and gallop', () => {
+void test('all sixteen hooves plant on the roof and clear it through takeoff and gallop', () => {
   const team = makeReindeer();
   const [deer, lines, glow] = team.group.children;
   const { position, rig } = deer.geometry.attributes;
@@ -77,7 +77,7 @@ test('all sixteen hooves plant on the roof and clear it through takeoff and gall
   team.dispose();
 });
 
-test('each moving trace connects its exact pair of brass fittings', () => {
+void test('each moving trace connects its exact pair of brass fittings', () => {
   const team = makeReindeer();
   const [deer, lines] = team.group.children;
   const joints = deer.material.uniforms.poses.value;
@@ -113,7 +113,7 @@ test('each moving trace connects its exact pair of brass fittings', () => {
   team.dispose();
 });
 
-test('one body, one trace batch and one glow share the flight without resource churn', () => {
+void test('one body, one trace batch and one glow share the flight without resource churn', () => {
   const team = makeReindeer();
   const scene = new T.Scene();
   scene.add(team.group);

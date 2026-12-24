@@ -25,7 +25,7 @@ function compile(material) {
   return shader;
 }
 
-test('night handoff keeps a single snow and lighting program on early streets and landmarks', (t) => {
+void test('night handoff keeps a single snow and lighting program on early streets and landmarks', (t) => {
   t.mock.method(T.TextureLoader.prototype, 'load', () => new T.Texture());
   const city = {
     clock: { hour: 22 },
@@ -77,7 +77,7 @@ test('night handoff keeps a single snow and lighting program on early streets an
   }
 });
 
-test('later vegetation receives the same uniforms, while water, glass, sheltered rooms and signs stay dry', (t) => {
+void test('later vegetation receives the same uniforms, while water, glass, sheltered rooms and signs stay dry', (t) => {
   const cover = new SnowCover();
   const root = new T.Group();
   const geometry = new T.BoxGeometry();
@@ -126,7 +126,7 @@ test('later vegetation receives the same uniforms, while water, glass, sheltered
   }
 });
 
-test('snowfall density follows quality and shelter without rebuilding particles or changing surface depth', (t) => {
+void test('snowfall density follows quality and shelter without rebuilding particles or changing surface depth', (t) => {
   const snow = new Snowfall();
   t.after(() => snow.dispose());
   const city = {
@@ -161,4 +161,41 @@ test('snowfall density follows quality and shelter without rebuilding particles 
   city.season.accumulation = 100;
   assert.equal(step(), 0);
   assert.equal(flakes.geometry.getAttribute('position'), positions);
+});
+
+void test('leaving the Central Library restores falling snow on the terrace and in the air above it', async (t) => {
+  const { project } = await import(cityModule('geo'));
+  const { CIVIC_LANDMARK_SITES } = await import(
+    cityModule('civic-landmark-sites')
+  );
+  const { libraryFloorY } = await import(
+    cityModule('assets/library-interior-layout')
+  );
+  const site = CIVIC_LANDMARK_SITES['central-library'].placement;
+  const [x, z] = project([site.lon, site.lat]);
+  const snow = new Snowfall();
+  t.after(() => snow.dispose());
+  const city = {
+    season: { snow: true, snowfall: 58, accumulation: 12 },
+    settings: { mode: 'walk', buildings: true, quality: 'balanced' },
+    renderer: { domElement: { height: 900 } },
+  };
+  const camera = new T.PerspectiveCamera();
+  const eye = (level) => site.baseY + libraryFloorY(level) + 1.68;
+  function step(localZ, y) {
+    camera.position.set(
+      x + localZ * Math.sin(site.yaw),
+      y,
+      z + localZ * Math.cos(site.yaw),
+    );
+    snow.update(city, camera, 500, 0);
+    return snow.flakes.visible;
+  }
+  assert.equal(step(0, eye(2)), false);
+  assert.equal(step(0, eye(9)), true);
+  assert.equal(step(-17, eye(9)), false);
+  city.settings.mode = 'flight';
+  assert.equal(step(-17, 175), true);
+  city.settings.mode = 'orbit';
+  assert.equal(step(0, 1900), true);
 });

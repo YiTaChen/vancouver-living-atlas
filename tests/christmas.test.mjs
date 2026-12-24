@@ -18,7 +18,7 @@ function cityForChristmas() {
   };
 }
 
-test('Christmas keeps its plazas through handoff and only decorates nearby, intact poles', () => {
+void test('Christmas keeps its plazas through handoff and only decorates nearby, intact poles', () => {
   const opening = new T.Scene();
   const city = cityForChristmas();
   const layer = new ChristmasLayer(city, opening);
@@ -91,7 +91,7 @@ test('Christmas keeps its plazas through handoff and only decorates nearby, inta
   }
 });
 
-test('a promenade cable follows the grade between two aligned, nearby, intact poles', () => {
+void test('a promenade cable follows the grade between two aligned, nearby, intact poles', () => {
   const city = cityForChristmas();
   const layer = new ChristmasLayer(city);
   const { lamps, lightCaps } = streetLampInstances(2);
@@ -172,7 +172,7 @@ test('a promenade cable follows the grade between two aligned, nearby, intact po
   }
 });
 
-test('waterfront sculpture retries on re-entry and never appears from a stale camera sample', async () => {
+void test('waterfront sculpture retries on re-entry and never appears from a stale camera sample', async () => {
   const city = cityForChristmas();
   const stag = new T.Group();
   const second = Promise.withResolvers();

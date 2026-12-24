@@ -199,10 +199,20 @@ export class SnowTracks {
   private trafficTimer = 0;
   private nearby = new Map<string, Axle>();
   private disposed = false;
+  private readonly page?: Document;
+  private restart = false;
+  private readonly interrupt = () => {
+    this.restart = true;
+  };
 
   constructor(private readonly engine: CityEngine) {
     this.buffer = new SnowTrackBuffer(engine.snowCover.night);
     engine.scene.add(this.mesh);
+    // RAF normally stops while hidden. Listen at the source so even a
+    // short gap with no intervening update breaks an in-progress stroke.
+    this.page = engine.renderer?.domElement?.ownerDocument;
+    this.page?.addEventListener('visibilitychange', this.interrupt);
+    this.page?.defaultView?.addEventListener('pagehide', this.interrupt);
   }
 
   get mesh() {
@@ -355,6 +365,23 @@ export class SnowTracks {
       return;
     }
     if (!Number.isFinite(dt) || dt < 0) return;
+    if (
+      this.page?.hidden ||
+      this.engine.pageSuspended ||
+      this.engine.cabinDisplayActive
+    ) {
+      this.restart = true;
+      return;
+    }
+    if (this.restart) {
+      // The first returned frame's wall-clock delta includes the entire
+      // suspension. Preserve prior prints and seed the new contact poses.
+      this.restart = false;
+      dt = 0;
+      this.follow('');
+      this.nearby.clear();
+      this.trafficTimer = 0;
+    }
     this.buffer.update(dt, snowfall, accumulation);
     // Controllers cap their simulation steps. A slow GPU or a scenery upload
     // can stretch one display frame well past the simulated movement interval.
@@ -370,6 +397,8 @@ export class SnowTracks {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.page?.removeEventListener('visibilitychange', this.interrupt);
+    this.page?.defaultView?.removeEventListener('pagehide', this.interrupt);
     this.nearby.clear();
     this.buffer.dispose();
   }

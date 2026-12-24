@@ -7,6 +7,7 @@ import {
 import type { CityEngine } from './engine';
 
 const size = 160;
+type Tree = { x: number; y: number; z: number };
 const tones: Record<District, number> = {
   gastown: 0xff953d,
   robson: 0xffce87,
@@ -31,7 +32,11 @@ export function makeSpill(e: CityEngine) {
   const uv = field.bounds.value;
   field.map.value = map;
   const c = new T.Color();
+  // The tree layer reuses its array across quality and near-pool changes.
+  // Keep the last bounded selection, independent of camera movement.
+  const selected = new Set<Tree>();
   let revision = -1,
+    poleCount = -1,
     trees = false,
     roads = false,
     buildings = false;
@@ -73,11 +78,7 @@ export function makeSpill(e: CityEngine) {
       }
     }
   }
-  function update(
-    camera: T.Camera,
-    active: boolean,
-    lit: readonly { x: number; y: number; z: number }[],
-  ) {
+  function update(camera: T.Camera, active: boolean, lit: readonly Tree[]) {
     const pos = camera.position;
     uv.w = active ? e.snowCover.night.value : 0;
     if (!uv.w) return;
@@ -85,27 +86,31 @@ export function makeSpill(e: CityEngine) {
     const version =
       poles.instanceMatrix.version + 100000 * (e.vehicleImpacts?.revision ?? 0);
     const hasTrees = e.settings.trees && e.vegetation.visible;
-    const hasRoads = e.roads.visible && poles.visible;
+    const count = e.roads.visible && poles.visible ? poles.count : 0;
     if (
       revision === version &&
+      poleCount === count &&
       trees === hasTrees &&
-      roads === hasRoads &&
+      roads === e.roads.visible &&
       buildings === e.settings.buildings &&
       Math.abs(pos.x - left - size / 2) < 9 &&
-      Math.abs(pos.z - top - size / 2) < 9
+      Math.abs(pos.z - top - size / 2) < 9 &&
+      (!hasTrees ||
+        (selected.size === lit.length && lit.every((t) => selected.has(t))))
     )
       return;
     trees = hasTrees;
-    roads = hasRoads;
+    roads = e.roads.visible;
+    poleCount = count;
     buildings = e.settings.buildings;
     revision = version;
     left = Math.floor(pos.x) - size / 2;
     top = Math.floor(pos.z) - size / 2;
     uv.set(left, top, 1 / size, uv.w);
     bytes.fill(0);
-    if (roads) {
+    if (count) {
       const a = poles.instanceMatrix.array;
-      for (let i = 0; i < poles.count * 16; i += 16) {
+      for (let i = 0; i < count * 16; i += 16) {
         const x = a[i + 12],
           z = a[i + 14];
         if (!a[i + 5] || Math.abs(x - pos.x) > 94 || Math.abs(z - pos.z) > 94)
@@ -115,8 +120,10 @@ export function makeSpill(e: CityEngine) {
         glow(x, a[i + 13], z, 11, 142 * intensity, tones[districtAt(x, z)]);
       }
     }
+    selected.clear();
     if (trees)
       for (const t of lit) {
+        selected.add(t);
         glow(t.x, t.y, t.z, 7, 136, tones[districtAt(t.x, t.z)]);
       }
     if (buildings) {
@@ -126,11 +133,12 @@ export function makeSpill(e: CityEngine) {
         if (s > 0.58) glow(x, e.elevation(x, z) + 1.18, z, 6, 67 * s, 0xffb451);
       }
       glow(1405, 6.8, 174.77, 7, 133, 0xffad50);
-      // Granville Island's municipal lamp survey stops at the approach.
-      if (Math.abs(pos.x + 505) < 235 && Math.abs(pos.z - 1570) < 230)
-        for (let k = -48; k < 188; k += 12)
-          glow(-556 + 0.637 * k, 3.6, 1506 + 0.771 * k, 10, 133, 0xffb544);
     }
+    // Johnston Street arches belong to the roads layer. Granville Island's
+    // municipal lamp survey stops at the approach.
+    if (roads && Math.abs(pos.x + 505) < 235 && Math.abs(pos.z - 1570) < 230)
+      for (let k = -48; k < 188; k += 12)
+        glow(-556 + 0.637 * k, 3.6, 1506 + 0.771 * k, 10, 133, 0xffb544);
     map.needsUpdate = true;
   }
   return {

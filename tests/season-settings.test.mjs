@@ -36,7 +36,7 @@ const defaults = {
   accumulation: 78,
 };
 
-test('all four layer combinations and independent snow amounts survive reloads and later visits', (t) => {
+void test('all four layer combinations and independent snow amounts survive reloads and later visits', (t) => {
   assert.deepEqual(readSeasonSettings(), defaults);
   const page = browser(t);
   assert.deepEqual(readSeasonSettings(), defaults);
@@ -58,7 +58,7 @@ test('all four layer combinations and independent snow amounts survive reloads a
   }
 });
 
-test('a shared link overrides only valid flags and percentages without changing stored choices', (t) => {
+void test('a shared link overrides only valid flags and percentages without changing stored choices', (t) => {
   const page = browser(t);
   const saved = {
     snow: false,
@@ -80,7 +80,7 @@ test('a shared link overrides only valid flags and percentages without changing 
   assert.deepEqual(readSeasonSettings(), saved);
 });
 
-test('season changes work with private storage or history blocked', (t) => {
+void test('season changes work with private storage or history blocked', (t) => {
   const page = browser(t);
   Object.defineProperty(page, 'localStorage', {
     get() {
@@ -94,4 +94,34 @@ test('season changes work with private storage or history blocked', (t) => {
     throw new Error('disabled');
   };
   assert.doesNotThrow(() => saveSeasonSettings(defaults));
+});
+
+void test('switching holiday destinations replaces stale presets without turning a shared link into saved preferences', async (t) => {
+  const page = browser(t);
+  const { shareChristmasView } = await import(cityModule('season-settings'));
+  const weather = { ...defaults, snowfall: 0, accumulation: 95 };
+  page.location.search = '?street=robson&trip=drive&quality=high';
+  for (const [view, hour, expected] of [
+    [{ street: 'gastown', trip: 'walk' }, 22, 'street=gastown&trip=walk'],
+    ['santa', 22, 'santa=1'],
+    ['market', 22, 'plaza=market'],
+    ['stag', 22, 'plaza=stag'],
+    ['gallery', 13, 'plaza=day'],
+    ['gallery', 22, 'plaza=night'],
+    ['walkGallery', 13, 'plaza=walk'],
+    [{ street: 'island', trip: 'drive' }, 22, 'street=island&trip=drive'],
+  ]) {
+    shareChristmasView(weather, view, hour);
+    assert.equal(page.location.hash, '#park');
+    const params = new URLSearchParams(page.location.search);
+    assert.equal(params.get('quality'), 'high');
+    assert.deepEqual(readSeasonSettings(), weather);
+    for (const key of ['quality', ...Object.keys(weather)]) params.delete(key);
+    assert.equal(params.toString(), expected);
+    assert.equal(page.localStorage.getItem('vancouver-atlas-season'), null);
+  }
+  page.history.replaceState = () => {
+    throw new Error('restricted');
+  };
+  assert.doesNotThrow(() => shareChristmasView(weather, 'market', 22));
 });

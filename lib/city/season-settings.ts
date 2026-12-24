@@ -1,3 +1,5 @@
+import type { ChristmasView } from './season-views';
+
 export interface SeasonSettings {
   snow: boolean;
   christmas: boolean;
@@ -39,21 +41,55 @@ export function readSeasonSettings(): SeasonSettings {
   return settings;
 }
 
-export function saveSeasonSettings(settings: SeasonSettings) {
-  if (typeof window === 'undefined') return;
-  const params = new URLSearchParams({
+function seasonParams(settings: SeasonSettings) {
+  return new URLSearchParams({
     snow: settings.snow ? '1' : '0',
     christmas: settings.christmas ? '1' : '0',
     snowfall: String(settings.snowfall),
     accumulation: String(settings.accumulation),
   });
+}
+
+export function saveSeasonSettings(settings: SeasonSettings) {
+  if (typeof window === 'undefined') return;
+  const params = seasonParams(settings);
   try {
     window.localStorage.setItem(STORAGE_KEY, params.toString());
   } catch {
     // The URL can still preserve the current selection on reload.
   }
+  updateLink(params);
+}
+
+// Only a successful destination change should replace another preset. Keep
+// the live weather in the link without saving a shared preset as a preference.
+export function shareChristmasView(
+  settings: SeasonSettings,
+  site: ChristmasView,
+  hour: number,
+) {
+  updateLink(seasonParams(settings), site, hour);
+}
+
+function updateLink(params: URLSearchParams, site?: ChristmasView, hour = 22) {
+  if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
+    if (site) {
+      for (const name of ['santa', 'plaza', 'street', 'trip'])
+        url.searchParams.delete(name);
+      if (typeof site === 'object') {
+        params.set('street', site.street);
+        params.set('trip', site.trip);
+      } else if (site === 'santa') params.set('santa', '1');
+      else {
+        const gallery = hour >= 7 && hour < 17 ? 'day' : 'night';
+        params.set(
+          'plaza',
+          site === 'gallery' ? gallery : site === 'walkGallery' ? 'walk' : site,
+        );
+      }
+    }
     params.forEach((value, key) => url.searchParams.set(key, value));
     window.history.replaceState(window.history.state, '', url);
   } catch {

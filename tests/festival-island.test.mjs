@@ -49,7 +49,7 @@ function scene() {
   };
 }
 
-test('Johnston Street arches clear the road and attach to unoccupied ground', () => {
+void test('Johnston Street arches clear the road and attach to unoccupied ground', () => {
   const e = scene();
   const display = makeIsland(e);
   display.update(e.camera);
@@ -118,7 +118,7 @@ test('Johnston Street arches clear the road and attach to unoccupied ground', ()
   assert.equal(group.children.length, 0);
 });
 
-test('A low bridge or closed road suppresses the display without invisible barriers', () => {
+void test('A low bridge or closed road suppresses the display without invisible barriers', () => {
   const e = scene();
   e.data.bridgeSurfaces = [
     { a: [-650, 1390], b: [-380, 1715], width: 48, h0: 10, h1: 10 },

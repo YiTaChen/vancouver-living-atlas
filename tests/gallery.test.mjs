@@ -31,7 +31,7 @@ function fixture() {
   return city;
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
-test('plaza detail loads only on approach, follows live weather, and returns the old shell and lights on exit', async (t) => {
+void test('plaza detail loads only on approach, follows live weather, and returns the old shell and lights on exit', async (t) => {
   const city = fixture();
   let requests = 0;
   const layer = new ChristmasLayer(city, city.scene, undefined, async () => {
@@ -107,7 +107,7 @@ test('plaza detail loads only on approach, follows live weather, and returns the
   assert.equal(city.uniforms.gallery.value, 0);
   assert.equal(city.uniforms.festival.value, 0);
 });
-test('walking shortcut checks a clear arrival before entering and leaves weather and time alone', () => {
+void test('walking shortcut checks a clear arrival before entering and leaves weather and time alone', () => {
   const city = fixture();
   city.clock = { hour: 19 };
   city.completeLocalMapTransition = () => {};
@@ -133,7 +133,7 @@ test('walking shortcut checks a clear arrival before entering and leaves weather
   assert.equal(city.season.christmas, true);
   city.snowCover.dispose();
 });
-test('a late arrival cannot recreate a disposed Christmas layer', async () => {
+void test('a late arrival cannot recreate a disposed Christmas layer', async () => {
   const city = fixture(),
     pending = Promise.withResolvers();
   const layer = new ChristmasLayer(
@@ -157,7 +157,7 @@ test('a late arrival cannot recreate a disposed Christmas layer', async () => {
   city.snowCover.dispose();
 });
 
-test('night bounce uses the sampled coat and can be removed after changing a walker model', () => {
+void test('night bounce uses the sampled coat and can be removed after changing a walker model', () => {
   const city = fixture();
   const layer = new ChristmasLayer(city);
   const group = new T.Group();

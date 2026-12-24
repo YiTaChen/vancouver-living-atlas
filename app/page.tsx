@@ -91,8 +91,8 @@ import type { DiscoveryRoute } from '@/lib/city/discovery-routes';
 import { placeDiscoveryStart } from '@/lib/city/discovery-runtime';
 import { placeLightLabStart } from '@/lib/city/light-lab-runtime';
 import { SkyControls } from '@/components/sky-controls';
-import { streetLink } from '@/lib/city/festival-routes';
-import { DEFAULT_SEASON } from '@/lib/city/season-settings';
+import { streetLink, type StreetId } from '@/lib/city/festival-routes';
+import { DEFAULT_SEASON, shareChristmasView } from '@/lib/city/season-settings';
 import {
   focusChristmasView,
   type ChristmasView,
@@ -378,6 +378,10 @@ function Home() {
     [view, setView] = useState('overview'),
     [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS),
     [season, setSeason] = useState(DEFAULT_SEASON),
+    [holidayMusic, setHolidayMusic] = useState<
+      CityEngine['holidayMusic'] | null
+    >(null),
+    [holidayStreet, setHolidayStreet] = useState<StreetId>('gastown'),
     [panel, setPanel] = useState<'layers' | 'time' | null>(null),
     [skySettings, setSkySettings] = useState<SkySettings>({ ...DEFAULT_SKY }),
     [atmosphere, setAtmosphere] = useState<AtmosphereMode>('clear'),
@@ -581,6 +585,7 @@ function Home() {
             },
           );
           setSeason(engine.current.season);
+          setHolidayMusic(engine.current.holidayMusic);
           engine.current.onOpeningState = (phase) => {
             if (stopped) return;
             setOpeningPhase(phase);
@@ -1286,11 +1291,13 @@ function Home() {
     setOpeningTrip(id);
     if (id) performance.mark('atlas.select.' + id);
   };
-  const visitDisplay = (site: ChristmasView) => {
+  const visitDisplay = (site: ChristmasView, shared = false) => {
     const city = engine.current;
     if (!city) return;
     const district = focusChristmasView(city, site);
-    if (!district) return;
+    if (!district) return false;
+    if (typeof site === 'object') setHolidayStreet(site.street);
+    if (!shared) shareChristmasView(city.season, site, city.clock.hour);
     closeOpeningPanels();
     setLocalOrbit(false);
     setView(district);
@@ -1301,6 +1308,7 @@ function Home() {
         autoRotate: false,
       });
     city.renderer.domElement.focus({ preventScroll: true });
+    return true;
   };
   const plazaLink = useEffectEvent(() => {
     const params = new URLSearchParams(location.search);
@@ -1316,29 +1324,22 @@ function Home() {
       city.settings.mode !== 'orbit' ||
       (!santa &&
         !street &&
-        !['night', 'day', 'walk', 'market'].includes(preset ?? ''))
+        !['night', 'day', 'walk', 'market', 'stag'].includes(preset ?? ''))
     )
       return;
-    if (santa) {
-      visitDisplay('santa');
-      city.setClock({ hour: 22, running: false });
-      setHudHidden(true);
-      return;
-    }
-    if (street) {
-      visitDisplay(street);
-      city.setClock({ hour: 22, running: false });
-      return;
-    }
-    visitDisplay(
+    const plaza =
       preset === 'walk'
         ? 'walkGallery'
-        : preset === 'market'
-          ? 'market'
-          : 'gallery',
-    );
-    if (preset !== 'walk') setHudHidden(true);
-    city.setClock({ hour: preset === 'day' ? 13 : 22, running: false });
+        : preset === 'market' || preset === 'stag'
+          ? preset
+          : 'gallery';
+    const site = santa ? 'santa' : (street ?? plaza);
+    if (!visitDisplay(site, true)) return;
+    if (typeof site === 'string' && site !== 'walkGallery') setHudHidden(true);
+    city.setClock({
+      hour: site === 'gallery' && preset === 'day' ? 13 : 22,
+      running: false,
+    });
   });
   useEffect(() => {
     if (!ready) return;
@@ -2938,11 +2939,13 @@ function Home() {
             soundscape={engine.current?.soundscape ?? null}
             locale={locale}
           />
-          {season.christmas && engine.current?.holidayMusic && (
-            <HolidayMusicControls player={engine.current.holidayMusic} tr={tr} />
+          {season.christmas && holidayMusic && (
+            <HolidayMusicControls player={holidayMusic} tr={tr} />
           )}
           <SeasonControls
             value={season}
+            street={holidayStreet}
+            selectStreet={setHolidayStreet}
             tr={tr}
             onVisit={
               ready &&

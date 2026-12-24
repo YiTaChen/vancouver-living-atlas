@@ -66,7 +66,7 @@ function fixture(trees) {
   return { camera, engine, layer, points, broken };
 }
 
-test('festival trees follow the survey, lighting districts, tree setting, distance and damage', () => {
+void test('festival trees follow the survey, lighting districts, tree setting, distance and damage', () => {
   const gastown = location('gastown'),
     robson = location('robson');
   const f = fixture([gastown, robson]);
@@ -115,7 +115,7 @@ test('festival trees follow the survey, lighting districts, tree setting, distan
   assert.equal(layer.group.children.length, 0);
 });
 
-test('active tree detail swaps move lights onto the original trunk and limbs', () => {
+void test('active tree detail swaps move lights onto the original trunk and limbs', () => {
   const t = location('gastown');
   const { engine, camera, layer, points } = fixture([t]);
   layer.update(camera);
@@ -153,7 +153,7 @@ test('active tree detail swaps move lights onto the original trunk and limbs', (
   layer.dispose();
 });
 
-test('a dense street shares one capped instanced light batch and wire batch', () => {
+void test('a dense street shares one capped instanced light batch and wire batch', () => {
   const t = location('robson');
   const { engine, camera, layer, points } = fixture(
     Array.from({ length: 100 }, (_, i) => ({
@@ -172,7 +172,7 @@ test('a dense street shares one capped instanced light batch and wire batch', ()
   layer.dispose();
 });
 
-test('lights remain attached to the imported maple and alder after detail admission', async () => {
+void test('lights remain attached to the imported maple and alder after detail admission', async () => {
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const {
     extractMatureTree,
@@ -236,7 +236,7 @@ test('lights remain attached to the imported maple and alder after detail admiss
   layer.dispose();
 });
 
-test('winter masks restore on exit, preserve conifers and never overwrite reassigned or damaged trees', () => {
+void test('winter masks restore on exit, preserve conifers and never overwrite reassigned or damaged trees', () => {
   const t = location('gastown');
   const { layer, engine, camera, broken } = fixture([
     t,

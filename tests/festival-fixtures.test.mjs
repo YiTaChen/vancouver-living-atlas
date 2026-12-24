@@ -33,7 +33,7 @@ function street(poles) {
   return { e, camera, art, lamps, halo, visible };
 }
 
-test('District decorations match each street lamp’s position and heading', () => {
+void test('District decorations match each street lamp’s position and heading', () => {
   const { art, camera, e, lamps, visible, halo } = street([
     [1410, 210, 0.82],
     [15, -60, -1.1],
@@ -83,7 +83,7 @@ test('District decorations match each street lamp’s position and heading', () 
   art.dispose();
 });
 
-test('A crash removes the lights on just that pole even with a stationary camera', () => {
+void test('A crash removes the lights on just that pole even with a stationary camera', () => {
   const { art, camera, e, lamps, visible, halo } = street([
     [1350, 200],
     [1350, 180],
@@ -116,7 +116,7 @@ test('A crash removes the lights on just that pole even with a stationary camera
   art.dispose();
 });
 
-test('The nearest visible lamps win over remote ones and the overview stays clear', () => {
+void test('The nearest visible lamps win over remote ones and the overview stays clear', () => {
   const poles = Array.from({ length: 64 }, (_, i) => [1370, 148 + i * 1.5]);
   const { art, camera, lamps, halo, visible } = street(poles);
   camera.position.set(1370, 10, 265);

@@ -12,11 +12,14 @@ Use **Layers** in the right toolbar. Snow and Christmas are independent, includi
 | Gallery at night | `?christmas=1&snow=1&plaza=night` |
 | Gallery in daylight | `?christmas=1&snow=1&plaza=day` |
 | Arrive on foot | `?christmas=1&snow=1&plaza=walk` |
+| Illuminated harbour stag | `?christmas=1&snow=1&plaza=stag` |
 | Harbour market | `?christmas=1&snow=1&plaza=market` |
 | Gastown on foot | `?christmas=1&snow=1&street=gastown&trip=walk` |
 | Drive along Robson | `?christmas=1&snow=1&street=robson&trip=drive` |
 | Granville Island after dark | `?christmas=1&snow=0&street=island&trip=walk` |
 | Original | `?snow=0&christmas=0` |
+
+A successful holiday shortcut updates the address with the chosen starting point and weather. Reopening it starts the trip again. The link does not save your progress or start music. You can return to Orbit and reopen Layers to find your last street still selected.
 
 ## Where to look
 

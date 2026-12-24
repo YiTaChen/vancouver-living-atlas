@@ -120,9 +120,11 @@ function course(
         r = clamp(v + 1.6 / length);
       const dy = (height(r) - height(l)) / ((r - l) * length);
       const turn = Math.sin(curve(r).yaw - curve(l).yaw);
+      // Measure each ramp relative to its own deck. On a stepped skyline
+      // the team can be airborne well below the other roof's elevation.
       const clearance = Math.min(
-        start.air ? 99 : y - start.y,
-        end.air ? 99 : y - end.y,
+        start.air ? 99 : climb(length * v),
+        end.air ? 99 : climb(length * (1 - v)),
       );
       const flight = ease(clearance / 3.5);
       const pitch = Math.max(-0.31, Math.min(0.31, Math.atan(dy) * 0.57));

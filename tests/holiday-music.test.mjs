@@ -48,7 +48,7 @@ function rig() {
     },
   };
 }
-test('opening and changing settings never loads music; play streams just one local track', async () => {
+void test('opening and changing settings never loads music; play streams just one local track', async () => {
   const r = rig(),
     { player, audio, events } = r;
   assert.equal(player.snapshot().requested, false);
@@ -81,7 +81,7 @@ test('opening and changing settings never loads music; play streams just one loc
   assert.equal(r.creates, 1);
   player.dispose();
 });
-test('two songs alternate on natural end without stacking media, and mute is independent', async () => {
+void test('two songs alternate on natural end without stacking media, and mute is independent', async () => {
   const r = rig(),
     { player, audio } = r;
   await player.play();
@@ -110,7 +110,7 @@ test('two songs alternate on natural end without stacking media, and mute is ind
   assert.deepEqual(r.events.slice(-2), ['release src', 'load']);
   assert.equal(r.events.filter((e) => e === 'load').length, 1);
 });
-test('superseded promises do not turn music back on after manual pause, next, hide, or shutdown', async () => {
+void test('superseded promises do not turn music back on after manual pause, next, hide, or shutdown', async () => {
   for (const action of ['pause', 'hide', 'destroy', 'next']) {
     const { player, audio } = rig();
     let reject;
@@ -132,7 +132,7 @@ test('superseded promises do not turn music back on after manual pause, next, hi
     player.dispose();
   }
 });
-test('blocked playback stays silent and a later gesture can retry', async () => {
+void test('blocked playback stays silent and a later gesture can retry', async () => {
   const { player, audio } = rig();
   const saved = audio.play.bind(audio);
   audio.play = () => Promise.reject(new Error('blocked'));
@@ -147,7 +147,7 @@ test('blocked playback stays silent and a later gesture can retry', async () => 
   assert.equal(player.snapshot().status, 'error');
   player.dispose();
 });
-test('packaged track bytes match the reviewed local masters in the rights record', () => {
+void test('packaged track bytes match the reviewed local masters in the rights record', () => {
   const record = readFileSync('docs/WINTER_MUSIC.md', 'utf8');
   for (const { url } of winterAlbum) {
     assert.match(url, /^\/audio\/winter\/[a-z-]+\.mp3$/i);

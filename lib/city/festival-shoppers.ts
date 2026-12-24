@@ -55,6 +55,7 @@ export function makeShoppers(e: CityEngine) {
   shade.raycast = () => {};
   group.add(shade);
   let previous: Fronts | undefined;
+  let budget = 0;
   const nearby: T.Vector3[] = [];
   const last = new T.Vector3(Infinity, Infinity, Infinity);
   function update(camera: T.Camera, selected: Fronts) {
@@ -66,14 +67,20 @@ export function makeShoppers(e: CityEngine) {
       previous = undefined;
       return;
     }
-    if (previous === selected && last.distanceToSquared(pos) < 7 ** 2) return;
+    const max = e.settings.quality === 'balanced' ? 11 : limit;
+    if (
+      previous === selected &&
+      budget === max &&
+      last.distanceToSquared(pos) < 7 ** 2
+    )
+      return;
     last.copy(pos);
     previous = selected;
+    budget = max;
     for (const mesh of people) mesh.count = 0;
     shade.count = 0;
     nearby.length = 0;
     const nav = e.navigation!;
-    const max = e.settings.quality === 'balanced' ? 11 : limit;
     for (const f of selected) {
       const { nx, nz, seed } = f;
       if (

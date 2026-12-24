@@ -121,6 +121,7 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
   const gifts: ReturnType<typeof parcel>[] = [];
   let dropped = -1;
   let following = false;
+  let fadeIn = true;
   const expected = new T.Vector3();
   const expectedTarget = new T.Vector3();
   function stopWatching() {
@@ -159,6 +160,9 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
   }
   function begin(route: Leg[]) {
     legs = route;
+    // Releasing the camera during the first seconds must not shrink a
+    // team that has already appeared at full size.
+    fadeIn = !following;
     elapsed = 0;
     duration = route.reduce(
       (sum, leg) => sum + leg.duration + (leg.end.air ? 0 : stopSeconds),
@@ -179,7 +183,6 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
     const at = offset(site, p.x - centre, p.y, p.z);
     model.position.set(at.x, at.y + 0.018, at.z);
     model.rotation.set(p.roll, p.yaw + site.yaw, p.pitch, 'YZX');
-    model.visible = true;
     pool.visible = age > 0.89;
     pool.position.y = -p.y;
     gifts[gifts.length - 1].landed = age >= 1.12;
@@ -198,6 +201,9 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
       if (!map) return;
     }
     const night = e.snowCover.night.value;
+    advance(dt, map, night);
+    // Use the final camera and parcel positions, including on frames
+    // that release a gift, interrupt a delivery or hide its roof.
     for (const { model, site, pool } of gifts) {
       model.visible =
         !!site &&
@@ -206,6 +212,8 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
         model.position.distanceToSquared(e.camera.position) < 315 ** 2;
       pool.material.uniforms.light.value = night;
     }
+  }
+  function advance(dt: number, map: RoofMap, night: number) {
     if (!legs.length) {
       countDown -= dt;
       if (countDown > 0) return;
@@ -248,7 +256,7 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
       !state ||
       (!legs[0].end.air &&
         (!e.settings.buildings ||
-          legs.some((l) => !l.end.air && !map!.intact(l.end.source ?? l.end))))
+          legs.some((l) => !l.end.air && !map.intact(l.end.source ?? l.end))))
     ) {
       stopWatching();
       reset();
@@ -282,7 +290,7 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
     // A little extra scale from the panorama keeps the silhouette legible.
     // Fade in/out high in the air, never on the roof.
     const fade =
-      (following ? 1 : ease(time / 1.6)) * ease((duration - time) / 2.3);
+      (fadeIn ? ease(time / 1.6) : 1) * ease((duration - time) / 2.3);
     const scale =
       (1 +
         1.45 *
