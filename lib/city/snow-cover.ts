@@ -25,10 +25,24 @@ function powder() {
 const header = /* glsl */ `
 varying vec3 snowRelative;
 uniform sampler2D snowPowder;
+uniform vec4 streetBounds;
+uniform sampler2D streetGlow;
+uniform float snowTree;
+vec3 seasonalLight(vec3 base) {
+  if(streetBounds.w<=0.)return vec3(0.);
+  vec3 world=snowRelative+cameraPosition;
+  vec2 offset=(world.xz-streetBounds.xy)*streetBounds.z;
+  float radius=distance(offset,vec2(.5));
+  if(radius>=.48)return vec3(0.);
+  vec4 light=texture2D(streetGlow, offset);
+  float height=world.y-(light.a*127.5-6.);
+  float falloff=1.-smoothstep(1.65,8.,abs(height-1.5));
+  return (1.-.935*snowTree)*(.028+sqrt(max(base,vec3(0.)))*.37)*light.rgb*streetBounds.w*
+    falloff*(1.-smoothstep(.28,.48,radius));
+}
 uniform float snowDepth;
 uniform float snowNight;
 uniform float snowRoad;
-uniform float snowTree;
 uniform float snowTerrain;
 float snowCoat(inout vec3 albedo, vec3 lightTint) {
   if (snowDepth <= 0.) return 0.;
@@ -70,6 +84,10 @@ float snowCoat(inout vec3 albedo, vec3 lightTint) {
 export class SnowCover {
   readonly depth = { value: 0 };
   readonly night = { value: 0 };
+  readonly streetLight = {
+    map: { value: null as T.Texture | null },
+    bounds: { value: new T.Vector4(0, 0, 0, 0) },
+  };
   private field = { value: powder() };
   private materials = new WeakSet<T.Material>();
   private watched = new WeakSet<T.Object3D>();
@@ -126,6 +144,8 @@ export class SnowCover {
       previous(shader, renderer);
       if (shader.uniforms.snowDepth) return;
       Object.assign(shader.uniforms, {
+        streetGlow: this.streetLight.map,
+        streetBounds: this.streetLight.bounds,
         snowDepth: this.depth,
         snowNight: this.night,
         snowPowder: this.field,
@@ -157,6 +177,11 @@ export class SnowCover {
           metalnessFactor *= 1.-coverAmount;
           #include <lights_physical_fragment>`,
             ));
+      if (!basic && kind !== 'terrain')
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          'outgoingLight += seasonalLight(diffuseColor.rgb);\n#include <opaque_fragment>',
+        );
     };
     material.needsUpdate = true;
   }

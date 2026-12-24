@@ -1,6 +1,7 @@
 import type { CityEngine } from './engine';
 import { unproject } from './geo';
 import { gallerySite, galleryYaw, plazaWorld } from './gallery-site';
+import { streets, type StreetVisit } from './festival-routes';
 import { VIEWS } from './types';
 
 // Targets are absolute world positions in metres, including the height
@@ -35,7 +36,10 @@ const CHRISTMAS_VIEWS = {
   },
 };
 
-export type ChristmasView = keyof typeof CHRISTMAS_VIEWS | 'walkGallery';
+export type ChristmasView =
+  | keyof typeof CHRISTMAS_VIEWS
+  | 'walkGallery'
+  | StreetVisit;
 
 export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   if (
@@ -50,6 +54,64 @@ export function focusChristmasView(city: CityEngine, site: ChristmasView) {
   )
     return;
 
+  if (typeof site === 'object') {
+    const { trip, street } = site;
+    const [name, cx, cz, tx, tz, side, view] = streets[street];
+    const nav = city.navigation;
+    const length = Math.hypot(tx, tz);
+    const dx = tx / length,
+      dz = tz / length;
+    const lane =
+      street === 'island'
+        ? 1.35
+        : street === 'gastown' || street === 'village'
+          ? 2
+          : 2.8;
+    const offset = trip === 'walk' ? side : lane;
+    const starts =
+      trip === 'walk'
+        ? [offset, offset - Math.sign(offset) * 1.25, -offset]
+        : [offset, offset * 0.62];
+    for (const along of [0, -3, 4, -6, 9, 14]) {
+      for (const normal of starts) {
+        const x = cx + dx * along - dz * normal,
+          z = cz + dz * along + dx * normal;
+        // Leave space in front for the first steps or a car pulling away.
+        if (
+          ![-1, 0, 1.5, 3, 5].every((t) =>
+            nav.clearGround(x + t * dx, z + t * dz, trip),
+          ) ||
+          city.christmas?.blocked(x, z, trip === 'walk' ? 0.45 : 1.4)
+        )
+          continue;
+        city.completeLocalMapTransition();
+        const y = nav.groundHeight(x, z) + 0.02;
+        if (
+          !nav.startAt(trip, {
+            name,
+            x,
+            z,
+            y,
+            yaw: Math.atan2(dx, dz),
+            surface: 'ground',
+            snappedDistance: 0,
+          })
+        )
+          return;
+        city.applySettings({ ...city.settings, mode: trip, autoRotate: false });
+        nav.pitch =
+          trip === 'walk'
+            ? -0.12
+            : nav.cameraView.perspective === 'first'
+              ? -0.025
+              : -0.157;
+        nav.snapCamera = true;
+        nav.update(0);
+        return view;
+      }
+    }
+    return;
+  }
   if (site === 'walkGallery') {
     const nav = city.navigation;
     // Approach from Georgia, looking past the café tables towards the star.

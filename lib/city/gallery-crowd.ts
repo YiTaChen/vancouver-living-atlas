@@ -261,7 +261,7 @@ function reach(arm: T.Object3D, side: number, target: T.Vector3) {
 
 // The same detailed faces, profile shoes and joints as street navigation.
 // Bake clothing and poses once, then instance them across the plaza.
-function visitorModel(pose: Pose, compact: boolean) {
+export function visitorModel(pose: Pose, compact: boolean) {
   const female = pose === 'cocoa' || pose === 'watch' || pose === 'shop';
   const { group } = makeWalker(female && !compact ? 'female' : 'male');
   const body = group.getObjectByName('Jacket, shoulders and backpack')!;
@@ -584,23 +584,7 @@ function walkingFabric(fabric: T.MeshStandardMaterial) {
   return walking;
 }
 
-export function makeVisitors(layout?: 'market' | boolean): T.Group {
-  const market = layout === 'market';
-  const compact =
-    typeof layout === 'boolean'
-      ? layout
-      : typeof matchMedia === 'function' &&
-        matchMedia('(pointer:coarse)').matches;
-  const guests = market ? marketGuests : galleryGuests;
-  const group = new T.Group();
-  group.name = market ? 'Harbour market shoppers' : 'Gallery visitors';
-  const visitors = guests.map(([, x, z, yaw, size]) => {
-    const anchor = new T.Object3D();
-    anchor.position.set(x, 0, z);
-    anchor.rotation.y = (yaw * Math.PI) / 180;
-    anchor.scale.setScalar(size);
-    return anchor;
-  });
+export function visitorFabric() {
   const fabric = new T.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.88,
@@ -638,6 +622,27 @@ export function makeVisitors(layout?: 'market' | boolean): T.Group {
         totalEmissiveRadiance+=guestGlow*diffuseColor.rgb*vec3(1.,.78,.58)*(.56+.44*abs(normal.z));`,
       );
   };
+  return { fabric, time, glow };
+}
+
+export function makeVisitors(layout?: 'market' | boolean): T.Group {
+  const market = layout === 'market';
+  const compact =
+    typeof layout === 'boolean'
+      ? layout
+      : typeof matchMedia === 'function' &&
+        matchMedia('(pointer:coarse)').matches;
+  const guests = market ? marketGuests : galleryGuests;
+  const group = new T.Group();
+  group.name = market ? 'Harbour market shoppers' : 'Gallery visitors';
+  const visitors = guests.map(([, x, z, yaw, size]) => {
+    const anchor = new T.Object3D();
+    anchor.position.set(x, 0, z);
+    anchor.rotation.y = (yaw * Math.PI) / 180;
+    anchor.scale.setScalar(size);
+    return anchor;
+  });
+  const { fabric, time, glow } = visitorFabric();
   const poses = new Set(guests.map(([type]) => type));
   const batches = [...poses].map((pose) => {
     const slots = guests.flatMap(([type], i) => (type === pose ? [i] : []));

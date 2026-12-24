@@ -90,6 +90,7 @@ import type { DiscoveryRoute } from '@/lib/city/discovery-routes';
 import { placeDiscoveryStart } from '@/lib/city/discovery-runtime';
 import { placeLightLabStart } from '@/lib/city/light-lab-runtime';
 import { SkyControls } from '@/components/sky-controls';
+import { streetLink } from '@/lib/city/festival-routes';
 import { DEFAULT_SEASON } from '@/lib/city/season-settings';
 import {
   focusChristmasView,
@@ -1287,12 +1288,18 @@ function Home() {
     closeOpeningPanels();
     setLocalOrbit(false);
     setView(district);
-    if (site === 'walkGallery')
-      setSettings({ ...city.settings, mode: 'walk', autoRotate: false });
+    if (site === 'walkGallery' || typeof site === 'object')
+      setSettings({
+        ...city.settings,
+        mode: site === 'walkGallery' ? 'walk' : site.trip,
+        autoRotate: false,
+      });
     city.renderer.domElement.focus({ preventScroll: true });
   };
   const plazaLink = useEffectEvent(() => {
-    const preset = new URLSearchParams(location.search).get('plaza');
+    const params = new URLSearchParams(location.search);
+    const preset = params.get('plaza');
+    const street = streetLink(params);
     const city = engine.current;
     if (
       !city ||
@@ -1300,9 +1307,14 @@ function Home() {
       openingTrip ||
       openingAction ||
       city.settings.mode !== 'orbit' ||
-      !['night', 'day', 'walk', 'market'].includes(preset ?? '')
+      (!street && !['night', 'day', 'walk', 'market'].includes(preset ?? ''))
     )
       return;
+    if (street) {
+      visitDisplay(street);
+      city.setClock({ hour: 22, running: false });
+      return;
+    }
     visitDisplay(
       preset === 'walk'
         ? 'walkGallery'

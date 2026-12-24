@@ -1,7 +1,8 @@
 'use client';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import {
   ArrowUpRight,
+  Car,
   Footprints,
   Snowflake,
   Store,
@@ -11,6 +12,7 @@ import {
   saveSeasonSettings,
   type SeasonSettings,
 } from '@/lib/city/season-settings';
+import { streets, type StreetId } from '@/lib/city/festival-routes';
 import type { ChristmasView } from '@/lib/city/season-views';
 import type { MessageKey } from '@/lib/i18n';
 import { Slider } from './ui/slider';
@@ -29,6 +31,7 @@ export function SeasonControls({
   tr: (key: MessageKey) => string;
 }) {
   const id = useId();
+  const [street, selectStreet] = useState<StreetId>('gastown');
   const change = (patch: Partial<SeasonSettings>, commit = true) => {
     const next = { ...value, ...patch };
     onChange(next);
@@ -91,6 +94,31 @@ export function SeasonControls({
           </button>
           <button type="button" onClick={() => onVisit('market')}>
             {tr('visitHarbourMarket')} <Store aria-hidden size={14} />
+          </button>
+          <label className="season-route">
+            <span>{tr('holidayStreets')}</span>
+            <select
+              value={street}
+              onChange={(evt) => selectStreet(evt.target.value as StreetId)}
+            >
+              {Object.entries(streets).map(([key, [name]]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => onVisit({ street, trip: 'walk' })}
+          >
+            {tr('walk')} <Footprints aria-hidden size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onVisit({ street, trip: 'drive' })}
+          >
+            {tr('drive')} <Car aria-hidden size={14} />
           </button>
         </div>
       )}

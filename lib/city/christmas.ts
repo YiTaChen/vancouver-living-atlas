@@ -145,6 +145,10 @@ export class ChristmasLayer {
   private readonly glow = fairyGlow();
   private readonly pools = new Map<T.Group, T.Mesh<T.PlaneGeometry>>();
   private readonly bounce: T.ShaderMaterial;
+  private sails?: ReturnType<typeof import('./festival-sails').makeSails>;
+  private sailsRequested = false;
+  private streets?: ReturnType<typeof import('./festival-streets').makeStreets>;
+  private streetsRequest: 'idle' | 'pending' | 'failed' = 'idle';
   private readonly tree = makeChristmasTree();
   private readonly wreath = makeChristmasWreath();
   private readonly greens = new T.InstancedMesh(
@@ -225,6 +229,8 @@ export class ChristmasLayer {
   }
 
   blocked(x: number, z: number, radius: number) {
+    if (this.streets?.group.visible && this.streets.blocked(x, z, radius))
+      return true;
     if (this.market?.blocked(x, z, radius)) return true;
     if (
       this.stag?.visible &&
@@ -253,6 +259,23 @@ export class ChristmasLayer {
     if (this.disposed) return;
     const navigation = this.e.navigation;
     const night = this.e.snowCover.night.value;
+    if (this.sails) this.sails.update(camera);
+    else if (
+      !this.sailsRequested &&
+      night > 0.07 &&
+      this.e.landmarks &&
+      camera.position.y < 4300
+    ) {
+      this.sailsRequested = true;
+      void import('./festival-sails')
+        .then(({ makeSails }) => {
+          if (!this.disposed) this.sails = makeSails(this.e);
+        })
+        .catch((error) => {
+          if (!this.disposed)
+            console.warn('Harbour projection unavailable', error);
+        });
+    }
     this.glow.opacity = 0.26 + 0.68 * night;
     this.body.emissive.setRGB(0.063 * night, 0.019 * night, 0.004 * night);
     this.lights.color.setScalar(1 + night * 0.52);
@@ -331,8 +354,40 @@ export class ChristmasLayer {
         });
     }
     if (navigation?.groundSurface) this.grounded = true;
-    this.lightWalker(night);
-    this.updateWreaths(camera.position);
+    if (this.streets) {
+      this.streets.update(camera);
+    } else {
+      this.updateWreaths(camera.position);
+      if (camera.position.y > 190) {
+        if (this.streetsRequest === 'failed') this.streetsRequest = 'idle';
+      } else if (
+        this.streetsRequest === 'idle' &&
+        this.group.parent === this.e.scene &&
+        navigation?.groundSurface &&
+        this.e.data?.roads?.features &&
+        this.e.traffic?.lampPoles
+      ) {
+        this.streetsRequest = 'pending';
+        void import('./festival-streets')
+          .then(({ makeStreets }) => {
+            if (this.disposed) return;
+            this.streets = makeStreets(this.e);
+            this.group.add(this.streets.group);
+            this.greens.count = this.bulbs.count = this.spans.count = 0;
+            this.greens.visible =
+              this.bulbs.visible =
+              this.spans.visible =
+                false;
+          })
+          .catch((error) => {
+            if (!this.disposed) {
+              this.streetsRequest = 'failed';
+              console.warn('Street lights unavailable', error);
+            }
+          });
+      }
+    }
+    this.lightTraveller(night);
     const { x, y, z } = stagSite;
     const nearPier =
       (camera.position.x - x) ** 2 +
@@ -389,10 +444,15 @@ export class ChristmasLayer {
     }
   }
 
-  private lightWalker(night: number) {
+  private lightTraveller(night: number) {
     const nav = this.e.navigation;
     let glow = 0;
     if (nav?.mode === 'walk' && night > 0 && nav.walker?.group.visible) {
+      if (this.streets?.group.visible && this.e.roads.visible)
+        glow =
+          night *
+          0.31 *
+          this.streets.festivalIntensity(nav.position.x, nav.position.z);
       for (const tree of this.trees) {
         const d = nav.position.distanceToSquared(tree.position);
         glow = Math.max(
@@ -413,14 +473,26 @@ export class ChristmasLayer {
               )),
         );
     }
+    const driving = nav?.mode === 'drive';
+    if (
+      driving &&
+      nav?.car.visible &&
+      this.streets?.group.visible &&
+      this.e.roads.visible
+    ) {
+      glow =
+        night *
+        0.43 *
+        this.streets.festivalIntensity(nav.position.x, nav.position.z);
+    }
     this.walkerGlow.value = glow;
-    const root = nav?.walker?.group;
+    const root = driving ? nav?.car : nav?.walker?.group;
     const model = root?.children[0];
     if (!glow || !model || this.litModel === model) return;
 
     this.releaseWalker();
     this.litModel = model;
-    // The rigged citizen stores fabric, skin and shoe colour in its PBR
+    // The car uses separate paint and trim. The citizen uses a fabric PBR
     // atlas. Tint the fully sampled albedo, including character overrides.
     // The temporary procedural walker may be replaced while in the plaza.
     root.traverse((child) => {
@@ -597,6 +669,8 @@ export class ChristmasLayer {
     if (this.e.uniforms?.festival) this.e.uniforms.festival.value = 0;
     this.walkerGlow.value = 0;
     this.releaseWalker();
+    this.sails?.dispose();
+    this.streets?.dispose();
     this.nearbyFir?.dispose();
     this.gallery?.dispose();
     this.market?.dispose();
