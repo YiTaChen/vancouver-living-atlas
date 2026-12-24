@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
 import { GroundSurfaceIndex } from './ground-surface';
-import { StreetNavigation } from './navigation';
+import { StreamingStreetNavigation } from './navigation-ground';
 import { MapPlacement } from './placement';
 import { FlightController } from './flight-controller';
 import { runSteps } from './startup-steps';
@@ -299,6 +299,7 @@ export class StartupTravel {
         },
       );
       if (collision) performance.mark('atlas.travel-collision');
+      Object.defineProperty(local, 'christmas', { get: () => city.christmas });
       local.waterWorld = waterWorld;
       // Lake hits use horizontal proxies solely for ray picking.
       local.data.waterMeshes = local.waterWorld.surfaces.flatMap((surface) => {
@@ -319,7 +320,7 @@ export class StartupTravel {
       });
       // The shared sky and lights also illuminate preview actors. Attaching
       // fill lights here would brighten the whole coast after idle warmup.
-      local.navigation = new StreetNavigation(local);
+      local.navigation = new StreamingStreetNavigation(local);
       this.scene.add(local.scene);
       this.local = local;
     }

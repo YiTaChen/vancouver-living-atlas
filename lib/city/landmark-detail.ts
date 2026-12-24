@@ -118,6 +118,9 @@ export class LandmarkDetail {
   static prepareNightGeometry(city: CityEngine, group: THREE.Group) {
     if (group.userData.nightGeometryPrepared) return;
     group.userData.nightGeometryPrepared = true;
+    // Snow belongs inside the temporary lighting hook: handoff removes that
+    // hook and installs a single live field around the same outdoor surface.
+    city.snowCover?.watch(group);
     const lighting = districtLighting(city);
     if (lighting && !city.traffic)
       group.traverse((object) => {

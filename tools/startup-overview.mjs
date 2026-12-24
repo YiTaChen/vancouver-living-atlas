@@ -140,7 +140,9 @@ export function saveOverview(
             Math.round(pt.y * 8),
             Math.round(pt.z * scale),
           );
-          colors.push(color.getHex() | ((2 * owner + Number(wall)) << 24));
+          // Ground has no window bands. Reserve its low bit for open water.
+          const flag = root === e.terrain ? Boolean(m.userData.waterId) : wall;
+          colors.push(color.getHex() | ((2 * owner + Number(flag)) << 24));
         }
       }
     }

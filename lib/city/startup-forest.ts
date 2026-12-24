@@ -21,6 +21,7 @@ export class StartupForest {
     private invalidate: () => void,
   ) {
     scene.add(this.near);
+    city.snowCover?.watch(this.near, 'forest');
   }
   set visible(value: boolean) {
     this.near.visible = value;
@@ -65,6 +66,7 @@ export class StartupForest {
       this.shapes ??= createForestShapes();
       finishSteps(forestSteps(group, trees, (t) => t.y, this.shapes));
     }
+    this.city.snowCover?.watch(group, 'forest');
     return { group, trees };
   }
   show(cells: ForestCell[]) {

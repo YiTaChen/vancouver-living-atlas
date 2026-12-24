@@ -44,7 +44,7 @@ const code = ts
     `
   import { startupErrorMessageKey } from ${JSON.stringify(cityModule('startup-error'))};
   const Mountain = () => null;
-  export function start({ host, engine, importEngine, setReady, setError, setLoadProgress }) {
+  export function start({ host, engine, importEngine, setReady, setError, setLoadProgress, setSeason }) {
     const noop = () => {};
     const setOverview = noop, setStats = noop, setSettings = noop, go = noop;
     const setRocketController = noop, setTeslaController = noop;
@@ -75,17 +75,19 @@ const settle = () => new Promise(setImmediate);
 function fixture(importEngine) {
   const errors = [],
     ready = [],
+    season = [],
     progress = [];
   const engine = { current: null };
   const stop = start({
     host: { current: {} },
     engine,
     importEngine,
+    setSeason: (value) => season.push(value),
     setReady: (value) => ready.push(value),
     setError: (value) => errors.push(value),
     setLoadProgress: (value) => progress.push(value),
   });
-  return { errors, ready, progress, engine, stop };
+  return { errors, ready, progress, season, engine, stop };
 }
 
 test('only typed renderer errors and the existing context-loss sentinel get graphics guidance', () => {
@@ -145,6 +147,20 @@ test('page classifies constructor and import rejections before losing their erro
       f.stop();
     }
   }
+});
+
+test('layer controls adopt the saved weather at engine construction, before the first map', async () => {
+  const saved = { snow: false, christmas: true, snowfall: 0, accumulation: 85 };
+  const f = fixture(async () => ({
+    CityEngine: class {
+      season = saved;
+      destroy() {}
+    },
+  }));
+  await settle();
+  assert.deepEqual(f.season, [saved]);
+  assert.deepEqual(f.errors, [null]);
+  f.stop();
 });
 
 test('page preserves callback errors and ignores results after cleanup', async () => {

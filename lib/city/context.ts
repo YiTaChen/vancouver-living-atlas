@@ -141,5 +141,6 @@ export function makeContext(e: CityEngine) {
     }),
   );
   mesh.receiveShadow = true;
+  e.snowCover?.watch(mesh, 'terrain');
   e.scene.add(mesh);
 }

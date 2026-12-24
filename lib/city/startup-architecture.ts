@@ -162,8 +162,10 @@ export class StartupArchitecture {
       ),
       [],
     );
-    for (const material of Object.values(details.materials))
+    for (const material of Object.values(details.materials)) {
+      city.snowCover?.coat(material);
       districtLighting(city)?.wrapMaterial(material);
+    }
     // A completed plan can still be outside the frustum. Count the first
     // colour draw of each district, excluding shadow and normal passes.
     details.root.addEventListener('childadded', ({ child }) => {

@@ -19,6 +19,11 @@ import { LibraryVisit } from './library-visit';
 import { trimLibraryTerrainTriangle } from './library-excavation';
 import { isMobileGraphics, supportsHDRTarget } from './graphics-profile';
 import { SkyEffects } from './sky-effects';
+import { readSeasonSettings, type SeasonSettings } from './season-settings';
+import { SnowCover } from './snow-cover';
+import { Snowfall } from './snowfall';
+import { SnowTracks } from './snow-tracks';
+import { ChristmasLayer } from './christmas';
 import {
   AtmosphereEnvironment,
   applyAtmosphereSky,
@@ -193,6 +198,12 @@ export class CityEngine {
   };
   locale: Locale = DEFAULT_LOCALE;
   scene = new THREE.Scene();
+  season = readSeasonSettings();
+  readonly snowCover = new SnowCover();
+  private snowfall?: Snowfall;
+  private snowTracks?: SnowTracks;
+  christmas?: ChristmasLayer;
+  private seasonTime = 0;
   environmentTarget: THREE.WebGLRenderTarget | null = null;
   private environmentCache: AtmosphereEnvironment | null = null;
   atmosphere: AtmosphereMode = 'clear';
@@ -464,6 +475,14 @@ export class CityEngine {
       );
       this.scene.add(this.sky);
       this.skyEffects = new SkyEffects(this.scene);
+      for (const root of [
+        this.terrain,
+        this.roads,
+        this.buildings,
+        this.landmarks,
+      ])
+        this.snowCover.watch(root);
+      this.snowCover.watch(this.vegetation, 'forest');
       if (process.env.VANCOUVER_VISUAL_QA === '1') {
         this.startupQA?.end('constructor.renderer-controls');
         this.startupQA?.begin('constructor.environment-pmrem');
@@ -979,6 +998,9 @@ export class CityEngine {
     }
     if (!(await checkpoint())) return;
     this.harbour = createHarbour(this);
+    if (this.data.harbourDockMesh)
+      this.snowCover.watch(this.data.harbourDockMesh);
+    this.snowCover.watch(this.railway.group);
     if (!(await advance(88))) return;
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.phase('controller.navigation');
@@ -1190,6 +1212,7 @@ export class CityEngine {
     this.openingHandoff = this.overview?.travel.handoff() ?? false;
     // Keep the submitted elevated station until its live owner publishes.
     if (this.startupStation) this.scene.attach(this.startupStation);
+    this.moveSeasonLayers(this.scene);
     this.overview?.dispose();
     this.overview = null;
     this.onProgress(100);
@@ -1537,6 +1560,7 @@ export class CityEngine {
     this.streetShowcase?.update();
     this.streetscapeKit?.update();
     this.streetFurniture?.update();
+    this.renderSeason?.(this.scene, performance.now());
     this.siwashRock?.update();
     this.landmarkWorker?.beginFrame();
     if (this.runtimePerformance)
@@ -2338,6 +2362,54 @@ export class CityEngine {
     this.stats.clock = this.clock.snapshot();
     this.onStats({ ...this.stats });
   }
+  setSeason(next: SeasonSettings) {
+    if (this.disposed || this.contextLost) return;
+    const weather =
+      next.snow !== this.season.snow ||
+      (next.snow && next.snowfall !== this.season.snowfall);
+    this.season = { ...next };
+    if (weather) this.updateLighting();
+    else this.overview?.settingsChanged(this.uniforms.night.value);
+    if (!next.christmas) {
+      this.christmas?.dispose();
+      this.christmas = undefined;
+    }
+    if (!next.snow || !next.accumulation) this.snowTracks?.update(0, false);
+  }
+
+  // The opening map, early travel and full simulation share these objects.
+  // Move them before releasing temporary geometry, including live tyre ribbons.
+  private moveSeasonLayers(scene: THREE.Scene) {
+    for (const object of [
+      this.snowfall?.flakes,
+      this.snowTracks?.mesh,
+      this.christmas?.group,
+    ])
+      if (object && object.parent !== scene) scene.add(object);
+  }
+  renderSeason(
+    scene: THREE.Scene,
+    time: number,
+    world: CityEngine = this,
+    night = this.uniforms.night.value,
+  ) {
+    const { snow, snowfall, accumulation, christmas } = this.season;
+    const dt = this.seasonTime
+      ? Math.max(0, (time - this.seasonTime) / 1000)
+      : 0;
+    this.seasonTime = time;
+    this.snowCover.depth.value = snow ? accumulation / 100 : 0;
+    this.snowCover.night.value = night;
+    if (snow && snowfall) this.snowfall ??= new Snowfall();
+    if (christmas) this.christmas ??= new ChristmasLayer(this, scene);
+    const tracks = snow && accumulation > 0;
+    if (tracks && world.navigation) this.snowTracks ??= new SnowTracks(this);
+    this.moveSeasonLayers(scene);
+    this.snowfall?.update(this, world.camera, time, night);
+    this.snowTracks?.update(dt, tracks, world);
+    this.christmas?.update(world.camera);
+  }
+
   setAtmosphere(mode: AtmosphereMode) {
     const next = normalizeAtmosphere(mode);
     if (next === this.atmosphere || this.disposed || this.contextLost) return;
@@ -2385,6 +2457,19 @@ export class CityEngine {
     this.lastLightUpdate = time;
     const lighting = sampleAtmosphere(hour, this.atmosphere),
       { angle: a, night } = lighting;
+    // Keep the requested time and base sky. Powder in the air diffuses
+    // daylight and softens the distance without creating new environment maps.
+    const snow = this.season?.snow ? this.season.snowfall / 100 : 0;
+    if (snow) {
+      lighting.fogDensity += snow * 0.000024;
+      lighting.zenith.lerp(lighting.horizon, 0.35 * snow);
+      lighting.skyMix += (1 - lighting.skyMix) * 0.48 * snow;
+      lighting.cloudCoverage += (1 - lighting.cloudCoverage) * 0.6 * snow;
+      lighting.cloudDensity += (1 - lighting.cloudDensity) * 0.58 * snow;
+      lighting.sunIntensity *= 1 - 0.26 * snow;
+      lighting.ambientIntensity *= 1 + 0.09 * snow;
+      lighting.celestialVisibility *= 1 - 0.76 * snow;
+    }
     this.pilotBaseLighting = lighting;
     this.uniforms.night.value = night;
     this.overview?.settingsChanged(night);
@@ -2838,6 +2923,10 @@ export class CityEngine {
     this.runtimePerformance?.dispose();
     this.soundscape?.dispose();
     this.soundscapeWorld = null;
+    this.christmas?.dispose();
+    this.snowfall?.dispose();
+    this.snowTracks?.dispose();
+    this.snowCover?.dispose();
     this.loadAbort.abort();
     this.overview?.dispose();
     this.overview = null;

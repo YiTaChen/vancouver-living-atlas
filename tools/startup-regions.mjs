@@ -70,6 +70,7 @@ export function saveRegions(
       opacity: mat.transparent ? mat.opacity : undefined,
       depthWrite: mat.depthWrite ? undefined : false,
       wetland: mesh.userData.wetlandBounds,
+      water: mesh.userData.waterId ? true : undefined,
       basic: !!mat.isMeshBasicMaterial,
       roughness: mat.roughness ?? 1,
       metalness: mat.metalness ?? 0,

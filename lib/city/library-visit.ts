@@ -108,6 +108,7 @@ export class LibraryVisit {
       const model = this.interior.createLibraryInterior();
       model.position.set(x, placement.baseY, z);
       model.rotation.y = placement.yaw;
+      model.userData.sheltered = true;
       this.city.landmarks.add(model);
       model.updateMatrixWorld(true);
       this.group = model;

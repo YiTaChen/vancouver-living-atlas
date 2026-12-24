@@ -12,6 +12,7 @@ import {
 } from './startup-architecture';
 
 type Surface = {
+  water?: boolean;
   track?: boolean;
   station?: boolean;
   interior?: LandmarkInterior['id'];
@@ -84,6 +85,7 @@ export class RegionMeshes {
     this.camera = city.camera;
     this.landmarks = new StartupLandmarks(city, invalidate);
     this.architecture = new StartupArchitecture(city, invalidate);
+    city.snowCover?.watch(this.architecture.root);
   }
 
   setLandmarks(entries: unknown) {
@@ -165,6 +167,7 @@ export class RegionMeshes {
         };
         m.customProgramCacheKey = () => 'interior-coloured-ambient-v1';
       }
+      if (!surface.interior && !surface.water) this.city.snowCover?.coat(m);
       if (surface.track) {
         m.visible = this.city.settings.trains;
         this.tracks.add(m);
@@ -250,6 +253,7 @@ export class RegionMeshes {
             throw Error('Invalid station layer');
           // The group may outlive the district until the transit owner arrives.
           mesh.material = mesh.material.clone();
+          this.city.snowCover?.coat(mesh.material);
           mesh.material.visible = true;
           station.install(mesh);
         } else if (surface.interior) {

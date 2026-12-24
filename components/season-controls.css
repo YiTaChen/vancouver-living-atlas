@@ -1,0 +1,73 @@
+.season-controls {
+  padding-bottom: 5px;
+  border-bottom: 1px solid #ffffff24;
+}
+.season-controls .layer-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  min-height: 40px;
+  margin: 0;
+  cursor: pointer;
+}
+.season-controls .layer-row svg {
+  color: #b3dbed;
+}
+.season-controls .layer-row:last-of-type svg {
+  color: #dce7a2;
+}
+.season-amount {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding: 4px 0 0 24px;
+  font-size: 12px;
+  color: #b5c9cc;
+  font-variant-numeric: tabular-nums;
+}
+.season-amount > span + span {
+  color: #d9edf5;
+}
+.season-amount [data-slot='slider'] {
+  grid-column: 1 / -1;
+}
+.season-amount [data-slot='slider'] > div {
+  height: 28px;
+}
+.season-amount [data-slot='slider-track'] {
+  background: #ffffff21;
+}
+.season-amount [data-slot='slider-range'] {
+  background: #b3dbed;
+}
+.season-views {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.season-views button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 6px 7px;
+  min-height: 34px;
+  border: 1px solid #e8ce823b;
+  border-radius: 8px;
+  background: #f9d6680c;
+  color: #f2dda7;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.season-views button:hover {
+  background: #f9d6681c;
+}
+@media (pointer: coarse) {
+  .season-views button,
+  .season-controls .layer-row,
+  .season-amount [data-slot='slider'] > div {
+    min-height: 44px;
+  }
+}

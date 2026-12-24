@@ -61,6 +61,7 @@ import {
   FlyingCarIcon,
 } from '@/components/tesla-controls';
 import { VehicleConditionPanel } from '@/components/vehicle-condition-panel';
+import { SeasonControls } from '@/components/season-controls';
 import { CitySoundControls } from '@/components/city-sound-controls';
 import { PanelToggle, panelText } from '@/components/panel-toggle';
 import { HudDock } from '@/components/hud-dock';
@@ -89,6 +90,11 @@ import type { DiscoveryRoute } from '@/lib/city/discovery-routes';
 import { placeDiscoveryStart } from '@/lib/city/discovery-runtime';
 import { placeLightLabStart } from '@/lib/city/light-lab-runtime';
 import { SkyControls } from '@/components/sky-controls';
+import { DEFAULT_SEASON } from '@/lib/city/season-settings';
+import {
+  focusChristmasView,
+  type ChristmasView,
+} from '@/lib/city/season-views';
 import type { AtmosphereMode } from '@/lib/city/atmosphere';
 import {
   DEFAULT_SKY,
@@ -369,6 +375,7 @@ function Home() {
     > | null>(null),
     [view, setView] = useState('overview'),
     [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS),
+    [season, setSeason] = useState(DEFAULT_SEASON),
     [panel, setPanel] = useState<'layers' | 'time' | null>(null),
     [skySettings, setSkySettings] = useState<SkySettings>({ ...DEFAULT_SKY }),
     [atmosphere, setAtmosphere] = useState<AtmosphereMode>('clear'),
@@ -571,6 +578,7 @@ function Home() {
               setOverview(true);
             },
           );
+          setSeason(engine.current.season);
           engine.current.onOpeningState = (phase) => {
             if (stopped) return;
             setOpeningPhase(phase);
@@ -824,6 +832,7 @@ function Home() {
           name: viewText(localeRef.current, v.id, 'name'),
         })),
         settings: settingsRef.current,
+        season: engine.current?.season,
         clock: engine.current?.clock.snapshot(),
         language: localeRef.current,
       }),
@@ -1269,6 +1278,16 @@ function Home() {
     engine.current?.prioritizeTrip(id, event);
     setOpeningTrip(id);
     if (id) performance.mark('atlas.select.' + id);
+  };
+  const visitDisplay = (site: ChristmasView) => {
+    const city = engine.current;
+    if (!city) return;
+    const district = focusChristmasView(city, site);
+    if (!district) return;
+    closeOpeningPanels();
+    setLocalOrbit(false);
+    setView(district);
+    city.renderer.domElement.focus({ preventScroll: true });
   };
   const shortcut = (mode: OpeningTrip) => {
     closeOpeningPanels();
@@ -2862,6 +2881,23 @@ function Home() {
           <CitySoundControls
             soundscape={engine.current?.soundscape ?? null}
             locale={locale}
+          />
+          <SeasonControls
+            value={season}
+            tr={tr}
+            onVisit={
+              ready &&
+              selectedMode === 'orbit' &&
+              !skyTrainActive &&
+              !stats.busVisit?.aboard &&
+              !teslaPreparing
+                ? visitDisplay
+                : undefined
+            }
+            onChange={(next) => {
+              engine.current?.setSeason(next);
+              setSeason(next);
+            }}
           />
           {[
             { key: 'buildings', label: tr('buildingsLayer') },
