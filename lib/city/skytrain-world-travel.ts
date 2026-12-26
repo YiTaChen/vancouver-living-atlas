@@ -701,7 +701,8 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   // lights are used only on foot. Another exclusive mode can borrow one
   // for a single pass without invalidating every lit city material.
   get vehicleLight() {
-    return this.city.settings.mode === 'rocket' ? this.lightPool[0] : null;
+    const mode = this.city.settings.mode;
+    return mode === 'rocket' || mode === 'orbit' ? this.lightPool[0] : null;
   }
   private updateTransitLights() {
     for (const light of this.lightPool) light.intensity = 0;

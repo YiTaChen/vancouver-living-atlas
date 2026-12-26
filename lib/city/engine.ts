@@ -2757,15 +2757,18 @@ export class CityEngine {
         this.renderer.domElement.dataset.busVisit = JSON.stringify(
           this.stats.busVisit ?? null,
         );
+        const rocket = this.rocket?.snapshot;
         this.renderer.domElement.dataset.rocket = JSON.stringify(
-          this.rocket?.snapshot ?? null,
+          rocket ?? null,
         );
         this.renderer.domElement.dataset.busAssets = JSON.stringify(
           this.traffic?.busAssets.stats() ?? null,
         );
         this.stats.speed = Math.round(
           (this.rocket?.active
-            ? (this.rocket.state?.speed ?? 0)
+            ? rocket?.phase === 'returning'
+              ? rocket.speed
+              : (this.rocket.state?.speed ?? 0)
             : this.busVisit?.aboard
               ? this.busVisit.speedMps
               : this.skyTrainTravel?.active
@@ -2790,7 +2793,9 @@ export class CityEngine {
           this.settings.mode === 'orbit'
             ? this.elevation(this.controls.target.x, this.controls.target.z)
             : this.rocket?.active
-              ? (this.rocket.state?.position.y ?? 0)
+              ? rocket?.phase === 'returning'
+                ? rocket.altitude
+                : (this.rocket.state?.position.y ?? 0)
               : this.tesla?.active
                 ? (this.tesla.state?.position[1] ?? 0)
                 : this.flight?.attached

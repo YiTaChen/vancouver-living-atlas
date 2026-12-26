@@ -132,6 +132,7 @@ function setup(patch = {}, extra = {}, browser = {}) {
     locale: 'en',
     touch: false,
     onChoose: (...args) => calls.push(['choose', ...args]),
+    onReturnToEarth: () => calls.push(['returnToEarth']),
     onCloseChoosing: () => calls.push(['closeChoosing']),
     ...extra,
   };
@@ -505,6 +506,147 @@ test('space immediately exposes four observation targets and camera/city actions
       );
       host.unmount();
     }
+});
+
+test('Earth return works from the expanded or docked space panel without triggering the city shortcut', () => {
+  for (const touch of [false, true]) {
+    const { host, props, calls } = setup(
+      { phase: 'space', altitude: 100000 },
+      { touch, minimal: touch, panelVisible: !touch },
+    );
+    for (const docked of [false, true]) {
+      const actions = findClass(
+        host,
+        docked ? 'rocket-minimized-actions' : 'rocket-space-actions',
+      );
+      const returns = all(
+        host.tree,
+        (node) => node.props.className === 'rocket-return-earth',
+      );
+      assert.equal(returns.length, 1);
+      const [action] = returns;
+      assert(all(actions, (node) => node === action).length);
+      assert.equal(action.type, 'button');
+      assert.equal(action.props['aria-keyshortcuts'], 'Enter');
+      assert.equal(action.props['aria-label'], 'Return to Earth');
+      action.props.onClick();
+      assert.deepEqual(calls.at(-1), ['returnToEarth']);
+      panelButton(host, 'space').props.onClick();
+      host.render();
+    }
+    assert.equal(
+      calls.some(([name]) => name === 'returnToCity'),
+      false,
+    );
+    host.render({ ...props, hidden: true });
+    assert.equal(host.tree, null);
+    host.render({ ...props, snapshot: { ...props.snapshot, phase: 'flight' } });
+    assert.equal(findClass(host, 'rocket-return-earth'), undefined);
+    host.unmount();
+  }
+});
+
+test('rocket recovery replaces flight controls with live phase, altitude, speed, progress and an immediate city exit', () => {
+  const { host, props, calls } = setup(
+    {
+      phase: 'returning',
+      altitude: 413.3,
+      speed: 71.6,
+      auto: false,
+      fuel: 0.05,
+    },
+    { touch: true, minimal: true, panelVisible: false },
+  );
+  const phases = {
+    booster: 'Replay · Booster catch',
+    turn: 'Deorbit burn',
+    coast: 'Coasting',
+    entry: 'Atmospheric entry',
+    approach: 'Final approach',
+    landing: 'Flip & landing burn',
+    landed: 'Captured by tower',
+  };
+  for (const [index, [recoveryPhase, label]] of Object.entries(
+    phases,
+  ).entries()) {
+    const recoveryProgress = index / 6;
+    host.render({
+      ...props,
+      snapshot: { ...props.snapshot, recoveryPhase, recoveryProgress },
+    });
+    const strip = findClass(host, 'rocket-recovery');
+    assert.equal(strip.props['data-recovery-phase'], recoveryPhase);
+    assert.equal(text(all(strip, (node) => node.type === 'output')[0]), label);
+    assert.equal(
+      all(strip, (node) => node.type === 'progress')[0].props.value,
+      recoveryProgress,
+    );
+    assert.match(text(strip), /413\s*m\s*·\s*72\s*m\/s/);
+    assert.equal(all(host.tree, (node) => node.type === 'button').length, 1);
+    assert.equal(findClass(host, 'rocket-throttle'), undefined);
+    assert.equal(findClass(host, 'rocket-panel'), undefined);
+    assert.equal(findClass(host, 'rocket-space-panel'), undefined);
+    assert.equal(findClass(host, 'rocket-telemetry'), undefined);
+  }
+  button(host, 'City view').props.onClick();
+  assert.deepEqual(calls.at(-1), ['returnToCity']);
+  host.render(props);
+  button(host, 'Skip to city view').props.onClick();
+  assert.deepEqual(calls.at(-1), ['returnToCity']);
+  host.render({ ...props, minimal: false });
+  assert.equal(host.tree, null);
+  host.render({ ...props, snapshot: { ...props.snapshot, active: false } });
+  assert.equal(host.tree, null);
+  host.unmount();
+});
+
+test('Earth return, seven recovery steps and shortcuts have local labels in all interface languages', () => {
+  const { host, props } = setup({ phase: 'space' });
+  const labels = {
+    en: 'Return to Earth',
+    fr: 'Retour sur Terre',
+    es: 'Volver a la Tierra',
+    'zh-Hant': '返回地球',
+    'zh-Hans': '返回地球',
+    de: 'Zurück zur Erde',
+    ja: '地球に帰還',
+    ko: '지구로 귀환',
+    uk: 'На Землю',
+    ru: 'На Землю',
+  };
+  for (const [locale, label] of Object.entries(labels)) {
+    host.render({ ...props, locale });
+    assert.equal(
+      findClass(host, 'rocket-return-earth').props['aria-label'],
+      label,
+    );
+    const seen = new Set();
+    for (const recoveryPhase of [
+      'booster',
+      'turn',
+      'coast',
+      'entry',
+      'approach',
+      'landing',
+      'landed',
+    ]) {
+      host.render({
+        ...props,
+        locale,
+        snapshot: { ...props.snapshot, phase: 'returning', recoveryPhase },
+      });
+      const strip = findClass(host, 'rocket-recovery');
+      assert.equal(strip.props['aria-label'], label);
+      assert(
+        all(strip, (node) => node.type === 'button')[0].props['aria-label'],
+      );
+      const phase = text(all(strip, (node) => node.type === 'output')[0]);
+      assert(phase);
+      seen.add(phase);
+    }
+    assert.equal(seen.size, 7);
+  }
+  host.unmount();
 });
 
 test('mission details remain collapsed by default and reset for a new mission id', () => {

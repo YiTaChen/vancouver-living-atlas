@@ -1159,8 +1159,8 @@ function substep(s: RocketState, input: RocketInput, dt: number) {
   }
   if (s.phase === 'space') {
     // Success cuts the engine without deleting momentum. Gravity transitions
-    // gently into a continuing observation coast; returning to Earth is outside
-    // this mission. The first seconds retain the real post-cutoff trajectory.
+    // gently into an observation coast until the player requests recovery.
+    // The first seconds retain the real post-cutoff trajectory.
     s.stageElapsed += dt;
     const gravity = 9.80665 * (6_371_000 / (6_371_000 + s.altitude)) ** 2;
     s.acceleration = {

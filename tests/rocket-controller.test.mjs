@@ -6,7 +6,7 @@ import ts from 'typescript';
 import * as THREE from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
 
-// Execute the actual controller. Only the two lazy resource imports are
+// Execute the actual controller. Only the lazy resource imports are
 // substituted so lifecycle failures and delayed completions are reproducible
 // without a browser, WebGL context, AudioContext or canvas texture factory.
 const source = readFileSync(
@@ -31,6 +31,10 @@ code = code.replace(
 code = code.replace(
   /import\(['"]\.\/rocket-space['"]\)/g,
   'globalThis.__rocketSpaceLoad()',
+);
+code = code.replace(
+  /import\(['"]\.\/rocket-return['"]\)/g,
+  `import('${cityModule('rocket-return')}')`,
 );
 const { RocketController } = await import(
   'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
@@ -1903,11 +1907,11 @@ test('moving landmark triangles supply barycentric surface velocity and each lat
 });
 
 test('city rendering borrows the unused transit light for one pass without changing the visible point-light count', async (t) => {
-  const {controller: c, engine: e} = setup(t);
+  const { controller: c, engine: e } = setup(t);
   const slot = new THREE.PointLight(0xffffff, 0);
   e.scene.add(slot);
-  e.skyTrainTravel = {vehicleLight: slot};
-  c.start('small', 12, 2, 15, {kind:'ground'});
+  e.skyTrainTravel = { vehicleLight: slot };
+  c.start('small', 12, 2, 15, { kind: 'ground' });
   await tick();
   const light = c.model.light;
   light.intensity = 11;
@@ -1933,4 +1937,168 @@ test('city rendering borrows the unused transit light for one pass without chang
   assert.equal(light.visible, true);
   c.returnToCity();
   assert.equal(visibleLights(), 1);
+});
+
+test('all three orbital missions replay a core catch, fly the upper back, transfer load to the rails and release city controls', async (t) => {
+  const { controller: c, engine: e, resources, document } = setup(t);
+  const pose = e.camera.position.clone();
+  const target = e.controls.target.clone();
+  const cases = [
+    ['small', false, 16 / 9],
+    ['large', true, 390 / 844],
+    ['super-heavy', true, 16 / 9],
+  ];
+  for (const [kind, snow, aspect] of cases) {
+    e.camera.aspect = aspect;
+    e.season = { snow, snowfall: 42, accumulation: 82, christmas: snow };
+    e.uniforms = { night: { value: snow ? 1 : 0 } };
+    const season = { ...e.season };
+    c.start(kind, 0, 0, 0, { kind: 'ground' });
+    await tick();
+    c.returnToEarth();
+    assert.equal(c.recovery, null);
+    readyFlight(c, 100001, { kind: 'ground' }, kind);
+    c.state.boosterAttached = false;
+    c.state.stage = 'coast';
+    c.state.phase = 'space';
+    c.setView('first');
+    c.update(1 / 60);
+    c.setSpaceFocus('moon');
+    let prevented = false;
+    c.keyDown({
+      code: 'Enter',
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+    const mission = c.recovery,
+      hardware = mission.hardware;
+    assert.equal(c.snapshot.phase, 'returning');
+    assert.equal(c.cabin.visible, false);
+    assert.equal(c.snapshot.spaceFocus, 'rocket');
+    c.returnToEarth();
+    assert.equal(c.recovery, mission);
+    document.hidden = true;
+    c.update(3);
+    document.hidden = false;
+    assert.equal(c.snapshot.recoveryProgress, 0);
+    const phases = new Set();
+    let last = 0;
+    const caught = new Set();
+    for (let i = 0; i < 920 && c.active; i++) {
+      c.update(0.05);
+      if (!c.active) break;
+      const f = mission.frame;
+      phases.add(f.phase);
+      assert(f.progress > last);
+      last = f.progress;
+      assert.equal(c.renderSpace(), f.inSpace);
+      assert.equal(c.model.group.parent, f.inSpace ? c.space.scene : e.scene);
+      assert.equal(c.model.upper.visible, !f.booster);
+      assert.equal(hardware.ship.visible, !f.inSpace);
+      const cam = f.inSpace ? c.space.camera : e.camera;
+      const h = c.model.height;
+      for (const fraction of f.booster ? [0.01, 0.45] : [0.43, 0.98]) {
+        const point = c.model.group
+          .localToWorld(new THREE.Vector3(0, h * fraction, 0))
+          .project(cam);
+        assert(
+          Number.isFinite(point.x) && Math.abs(point.x) < 1.01,
+          kind + ' x ' + point.x + ' at ' + f.time,
+        );
+        assert(
+          Number.isFinite(point.y) && Math.abs(point.y) < 1.01,
+          kind + ' y ' + point.y + ' at ' + f.time,
+        );
+      }
+      if (f.load > 0) {
+        const lug = f.booster ? hardware.boosterLugY : hardware.lugY;
+        const at = c.model.group.localToWorld(new THREE.Vector3(0, lug, 0));
+        const rail = hardware.ship.localToWorld(
+          new THREE.Vector3(0, hardware.catchY - f.load * hardware.stroke, 0),
+        );
+        assert(
+          at.distanceTo(rail) < 1e-6,
+          kind + ' suspended on its actual pins',
+        );
+        assert.equal(f.arms, 1);
+        caught.add(f.booster);
+      }
+    }
+    assert.deepEqual([...caught], [true, false]);
+    assert.deepEqual(
+      [...phases],
+      ['booster', 'turn', 'coast', 'entry', 'approach', 'landing', 'landed'],
+    );
+    assert(!c.active);
+    assert.equal(e.controls.enabled, true);
+    assert.equal(e.settings.mode, 'orbit');
+    assert.deepEqual(e.season, season);
+    assert(e.camera.position.equals(pose));
+    assert(e.controls.target.equals(target));
+    assert.equal(hardware.ship.parent, null);
+    assert.equal(hardware.vehicle.parent, null);
+    assert.equal(hardware.booster.parent, null);
+    assert.equal(c.cabin.parent, e.camera);
+    assert.equal(resources.space.at(-1).disposed, 1);
+    assert.equal(c.recovery, null);
+  }
+});
+
+test('skipping recovery hands off the repair view once and lets the player leave before the work is finished', async (t) => {
+  const { controller: c, engine: e, resources } = setup(t);
+  c.start('small', 0, 0, 0, { kind: 'ground' });
+  await tick();
+  readyFlight(c, 104000);
+  c.state.phase = 'space';
+  c.state.stage = 'coast';
+  c.state.boosterAttached = false;
+  c.update(1 / 60);
+  c.returnToEarth();
+  for (let i = 0; i < 57; i++) c.update(0.1);
+  const hardware = c.recovery.hardware;
+  const fx = resources.effects[0];
+  e.controls.minDistance = 28;
+  fx.repairFocus = new THREE.Vector3(3, 1, 0);
+  fx.repairView = new THREE.Vector3(3, 3, 9);
+  fx.beginRepairs = () => (fx.repairing = true);
+  let steps = 0;
+  fx.update = (_dt, state) => {
+    assert.equal(state, null);
+    if (++steps === 2) fx.repairing = false;
+  };
+  c.keyDown({ code: 'Escape' });
+  assert.equal(c.recovery, null);
+  assert.equal(hardware.ship.parent, null);
+  assert.equal(c.renderSpace(), false);
+  assert.equal(fx.disposed, 0);
+  assert(e.camera.position.equals(fx.repairView));
+  assert(Math.abs(e.camera.position.distanceTo(e.controls.target) - 28) < 1e-6);
+  assert(!c.active && e.controls.enabled);
+  const lamp = new THREE.PointLight(0xffffff, 0);
+  e.skyTrainTravel = { vehicleLight: lamp };
+  e.uniforms = { night: { value: 1 } };
+  fx.workLight = new THREE.Vector3(0, 3, 0);
+  assert(c.snapshot.repairing);
+  c.beforeRender();
+  assert(lamp.position.equals(fx.workLight));
+  assert(lamp.intensity > 0);
+  c.afterRender();
+  assert.equal(lamp.intensity, 0);
+  e.settings.mode = 'walk';
+  e.camera.position.set(400, 2, 11);
+  c.update(0.05);
+  c.beforeRender();
+  c.afterRender();
+  assert.equal(fx.before, 2);
+  assert.equal(fx.after, 2);
+  assert.equal(lamp.intensity, 0);
+  c.update(0.05);
+  c.update(0.05);
+  assert.equal(steps, 2);
+  assert.equal(fx.disposed, 1);
+  assert.equal(c.effects, null);
+  assert.equal(e.settings.mode, 'walk');
+  assert.deepEqual(e.camera.position.toArray(), [400, 2, 11]);
 });

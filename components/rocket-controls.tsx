@@ -25,11 +25,13 @@ import {
   Orbit,
   MapPin,
   Square,
+  Earth,
+  CornerDownLeft,
 } from 'lucide-react';
 import { TravelJoystick } from './travel-joystick';
 import { HudDockItem, restoreHudFocus } from './hud-dock';
 import type { RocketController } from '@/lib/city/rocket-controller';
-import type { RocketSnapshot } from '@/lib/city/rocket-snapshot';
+import type { RecoveryPhase, RocketSnapshot } from '@/lib/city/rocket-snapshot';
 import type { RocketKind } from '@/lib/city/rocket-state';
 import type { Locale } from '@/lib/i18n';
 import './rocket-controls.css';
@@ -153,7 +155,6 @@ const en = {
   unstable: 'High tilt · reduce steering input',
   supportLost: 'Foundation collapsing',
   sound: 'Launch sound',
-  returnHint: 'Returning to Vancouver restores the city after this launch.',
   autoShort: 'Auto',
   manualShort: 'Manual',
   cityShort: 'City view',
@@ -329,7 +330,6 @@ const zh: Record<RocketTextKey, string> = {
   unstable: '傾斜過大 · 請減少轉向操作',
   supportLost: '地基正在垮塌',
   sound: '發射音效',
-  returnHint: '返回溫哥華時，會重置這次發射對城市造成的影響。',
   autoShort: '自動',
   manualShort: '手動',
   cityShort: '城市視角',
@@ -509,6 +509,162 @@ const panelLabels: Record<Locale, { collapse: string; expand: string }> = {
   ru: { collapse: 'Свернуть панель', expand: 'Развернуть панель' },
 };
 
+const recoveryLabels: Record<
+  Locale,
+  Record<
+    RecoveryPhase | 'action' | 'city' | 'skip' | 'repairs' | 'hint',
+    string
+  >
+> = {
+  en: {
+    action: 'Return to Earth',
+    city: 'City view',
+    repairs:
+      'After you return, crews rebuild damaged buildings and replant trees.',
+    skip: 'Skip to city view',
+    hint: 'Choose Return to Earth to watch the tower catch the rocket, or City view to skip the return.',
+    booster: 'Replay · Booster catch',
+    turn: 'Deorbit burn',
+    coast: 'Coasting',
+    entry: 'Atmospheric entry',
+    approach: 'Final approach',
+    landing: 'Flip & landing burn',
+    landed: 'Captured by tower',
+  },
+  fr: {
+    action: 'Retour sur Terre',
+    city: 'Vue de la ville',
+    repairs:
+      'À votre retour, les équipes reconstruisent les bâtiments endommagés et replantent les arbres.',
+    skip: 'Passer à la vue de la ville',
+    hint: 'Choisissez Retour sur Terre pour suivre l’atterrissage ou Vue de la ville pour le passer.',
+    booster: 'Reprise · Récupération du propulseur',
+    turn: 'Désorbitation',
+    coast: 'Vol balistique',
+    entry: 'Rentrée atmosphérique',
+    approach: 'Approche finale',
+    landing: 'Bascule et freinage',
+    landed: 'Capture par la tour',
+  },
+  es: {
+    action: 'Volver a la Tierra',
+    city: 'Vista de la ciudad',
+    repairs:
+      'Al volver, las cuadrillas reconstruyen los edificios dañados y replantan los árboles.',
+    skip: 'Saltar a la vista de la ciudad',
+    hint: 'Elige Volver a la Tierra para ver el aterrizaje o Vista de la ciudad para omitirlo.',
+    booster: 'Repetición · Captura del propulsor',
+    turn: 'Salida de órbita',
+    coast: 'Vuelo por inercia',
+    entry: 'Reentrada atmosférica',
+    approach: 'Aproximación final',
+    landing: 'Giro y frenado',
+    landed: 'Captura en la torre',
+  },
+  'zh-Hant': {
+    action: '返回地球',
+    city: '城市視角',
+    repairs: '返回城市後，工人會重建受損的建築並補種樹木。',
+    skip: '跳過降落，切換到城市視角',
+    hint: '選擇「返回地球」觀看塔架機械臂回收火箭，或選擇「城市視角」直接回到溫哥華。',
+    booster: '回放 · 助推器回收',
+    turn: '點火離軌',
+    coast: '無動力飛行',
+    entry: '重返大氣層',
+    approach: '最後進場',
+    landing: '翻轉與著陸點火',
+    landed: '塔架機械臂已接住火箭',
+  },
+  'zh-Hans': {
+    action: '返回地球',
+    city: '城市视角',
+    repairs: '返回城市后，工人会重建受损的建筑并补种树木。',
+    skip: '跳过降落，切换到城市视角',
+    hint: '选择“返回地球”观看塔架机械臂回收火箭，或选择“城市视角”直接回到温哥华。',
+    booster: '回放 · 助推器回收',
+    turn: '点火离轨',
+    coast: '无动力飞行',
+    entry: '重返大气层',
+    approach: '最后进近',
+    landing: '翻转与着陆点火',
+    landed: '塔架机械臂已接住火箭',
+  },
+  de: {
+    action: 'Zurück zur Erde',
+    city: 'Stadtansicht',
+    repairs:
+      'Nach deiner Rückkehr werden beschädigte Gebäude wieder aufgebaut und Bäume nachgepflanzt.',
+    skip: 'Direkt zur Stadtansicht',
+    hint: 'Wähle „Zurück zur Erde“, um die Landung zu sehen, oder „Stadtansicht“, um sie zu überspringen.',
+    booster: 'Rückblick · Boosterfang',
+    turn: 'Bremsmanöver',
+    coast: 'Antriebsloser Flug',
+    entry: 'Wiedereintritt',
+    approach: 'Endanflug',
+    landing: 'Drehung und Bremsung',
+    landed: 'Vom Turm aufgefangen',
+  },
+  ja: {
+    action: '地球に帰還',
+    city: '街の眺め',
+    repairs: '街に戻ると、作業員が被害を受けた建物を再建し、木を植え直します。',
+    skip: '着陸をスキップして街に戻る',
+    hint: '「地球に帰還」で着陸を見届けるか、「街の眺め」ですぐにバンクーバーに戻れます。',
+    booster: '再生 · ブースター回収',
+    turn: '軌道離脱噴射',
+    coast: '慣性飛行',
+    entry: '大気圏再突入',
+    approach: '最終進入',
+    landing: '反転・着陸噴射',
+    landed: 'タワーで捕捉完了',
+  },
+  ko: {
+    action: '지구로 귀환',
+    city: '도시 보기',
+    repairs:
+      '도시로 돌아오면 작업자들이 파손된 건물을 복구하고 나무를 다시 심습니다.',
+    skip: '착륙을 건너뛰고 도시 보기',
+    hint: '착륙을 보려면 ‘지구로 귀환’을, 바로 돌아가려면 ‘도시 보기’를 선택하세요.',
+    booster: '다시 보기 · 부스터 회수',
+    turn: '궤도 이탈 점화',
+    coast: '관성 비행',
+    entry: '대기권 재진입',
+    approach: '최종 접근',
+    landing: '회전 및 착륙 역추진',
+    landed: '타워 포획 완료',
+  },
+  uk: {
+    action: 'На Землю',
+    city: 'Огляд міста',
+    repairs:
+      'Після повернення бригади відбудують пошкоджені будинки й висадять дерева.',
+    skip: 'Перейти до огляду міста',
+    hint: 'Виберіть «На Землю», щоб побачити посадку, або «Огляд міста», щоб пропустити її.',
+    booster: 'Повтор · Захоплення прискорювача',
+    turn: 'Схід з орбіти',
+    coast: 'Політ за інерцією',
+    entry: 'Вхід в атмосферу',
+    approach: 'Захід на посадку',
+    landing: 'Переворот і гальмування',
+    landed: 'Вежа захопила ракету',
+  },
+  ru: {
+    action: 'На Землю',
+    city: 'Обзор города',
+    repairs:
+      'После возвращения рабочие восстановят повреждённые здания и посадят деревья.',
+    skip: 'Перейти к обзору города',
+    hint: 'Выберите «На Землю», чтобы увидеть посадку, или «Обзор города», чтобы пропустить её.',
+    booster: 'Повтор · Захват ускорителя',
+    turn: 'Сход с орбиты',
+    coast: 'Полёт по инерции',
+    entry: 'Вход в атмосферу',
+    approach: 'Заход на посадку',
+    landing: 'Разворот и торможение',
+    landed: 'Башня поймала ракету',
+  },
+};
+
 /** Other new rocket strings retain the existing English fallback. */
 export function rocketText(locale: Locale, key: RocketTextKey): string {
   if (key === 'collapse' || key === 'expand') return panelLabels[locale][key];
@@ -560,6 +716,7 @@ export function RocketControls({
   touch,
   choosing = false,
   onChoose,
+  onReturnToEarth,
   onCloseChoosing,
   controlsEnabled = true,
   panelVisible = true,
@@ -574,6 +731,7 @@ export function RocketControls({
   touch: boolean;
   choosing?: boolean;
   onChoose: (kind: RocketKind) => void;
+  onReturnToEarth: () => void;
   onCloseChoosing: () => void;
   controlsEnabled?: boolean;
   panelVisible?: boolean;
@@ -663,6 +821,50 @@ export function RocketControls({
     return () => controller?.setInputEnabled(false);
   }, [controller, canInput, state.active, state.placing]);
   if (!controller || hidden) return null;
+  const recovery = recoveryLabels[locale];
+  const altitude =
+    state.altitude >= 1000
+      ? (state.altitude / 1000).toFixed(1)
+      : Math.round(state.altitude).toLocaleString(locale);
+  const altitudeUnit = state.altitude >= 1000 ? 'km' : 'm';
+  if (state.phase === 'returning') {
+    if (!state.active || choosing || (!panelVisible && !minimal)) return null;
+    const phase = state.recoveryPhase ?? 'turn';
+    const exitLabel = phase === 'landed' ? recovery.city : recovery.skip;
+    return (
+      <section
+        className="rocket-recovery glass ui-chrome"
+        aria-label={recovery.action}
+        data-recovery-phase={phase}
+      >
+        {phase === 'landed' ? (
+          <CircleCheck size={20} aria-hidden="true" />
+        ) : (
+          <Earth size={20} aria-hidden="true" />
+        )}
+        <div>
+          <output>{recovery[phase]}</output>
+          <small>
+            {altitude} {altitudeUnit} ·{' '}
+            {Math.round(state.speed).toLocaleString(locale)} m/s
+          </small>
+        </div>
+        <button
+          type="button"
+          aria-label={exitLabel}
+          title={exitLabel}
+          onClick={() => controller.returnToCity()}
+        >
+          <Map size={17} aria-hidden="true" />
+        </button>
+        <progress
+          aria-label={recovery.action}
+          max={1}
+          value={Math.min(1, Math.max(0, state.recoveryProgress ?? 0))}
+        />
+      </section>
+    );
+  }
   const preflight = ['building', 'ready', 'countdown'].includes(state.phase);
   const stageLabel: RocketTextKey = (
     {
@@ -784,11 +986,24 @@ export function RocketControls({
     roll = state.roll ?? 0;
   const signed = (value: number) =>
     `${value >= 0 ? '+' : ''}${Math.round(value)}`;
-  const altitude =
-    state.altitude >= 1000
-      ? (state.altitude / 1000).toFixed(1)
-      : Math.round(state.altitude).toLocaleString(locale);
-  const altitudeUnit = state.altitude >= 1000 ? 'km' : 'm';
+  const returnAction = state.phase === 'space' && (
+    <button
+      type="button"
+      className="rocket-return-earth"
+      aria-label={recovery.action}
+      aria-keyshortcuts="Enter"
+      title={touch ? recovery.action : `${recovery.action} (Enter)`}
+      onClick={onReturnToEarth}
+    >
+      <Earth size={17} aria-hidden="true" />
+      <span>{recovery.action}</span>
+      {!touch && !collapsedPanels.space && (
+        <kbd aria-hidden="true">
+          <CornerDownLeft size={12} />
+        </kbd>
+      )}
+    </button>
+  );
   const showPanel =
     !observingAccident &&
     state.active &&
@@ -1110,7 +1325,7 @@ export function RocketControls({
                   {t('abort')}
                 </button>
               )}
-              <small className="rocket-return-hint">{t('returnHint')}</small>
+              <small className="rocket-return-hint">{recovery.repairs}</small>
               <div className="rocket-panel-actions">
                 {failed && (
                   <button type="button" onClick={rebuild}>
@@ -1228,7 +1443,10 @@ export function RocketControls({
               <Rocket size={15} />
               {t('newRocket')}
             </button>
-            {(state.damaged > 0 || state.burning > 0 || state.debris > 0) && (
+            {(state.repairing ||
+              state.damaged > 0 ||
+              state.burning > 0 ||
+              state.debris > 0) && (
               <button
                 type="button"
                 title={t('resetHint')}
@@ -1635,9 +1853,10 @@ export function RocketControls({
                 <header>
                   <CircleCheck size={19} />
                   <div>
-                    <strong>{t('complete')}</strong>
+                    <strong>{t('space')}</strong>
                     <small>
-                      {altitude} {altitudeUnit} · {t('spaceObservation')}
+                      {altitude} {altitudeUnit}
+                      <span> · {t('spaceObservation')}</span>
                     </small>
                   </div>
                   {!collapsedPanels.space && (
@@ -1691,6 +1910,7 @@ export function RocketControls({
                     <button
                       type="button"
                       data-rocket-space-view
+                      title={`${t('view')} · ${t(state.view)}`}
                       aria-label={`${t('view')} · ${t(state.view)}`}
                       onClick={() =>
                         controller.setView(
@@ -1698,16 +1918,20 @@ export function RocketControls({
                         )
                       }
                     >
-                      <Camera size={14} />
-                      {t(state.view)}
+                      <Camera size={16} aria-hidden="true" />
+                      <span>{state.view === 'first' ? '1P' : '3P'}</span>
                     </button>
                     <button
                       type="button"
+                      className="rocket-space-city"
+                      aria-label={recovery.city}
+                      title={recovery.city}
                       onClick={() => controller.returnToCity()}
                     >
-                      <Map size={14} />
-                      {t('cityShort')}
+                      <Map size={16} aria-hidden="true" />
+                      <span>{recovery.city}</span>
                     </button>
+                    {!collapsedPanels.space && returnAction}
                   </div>
                   {detailsOpen && (
                     <div className="rocket-mission-details">
@@ -1732,7 +1956,7 @@ export function RocketControls({
                         </div>
                       </div>
                       <p>{t('completeHint')}</p>
-                      <small>{t('returnHint')}</small>
+                      <small>{recovery.hint}</small>
                       <button type="button" onClick={() => choose(state.kind)}>
                         <Rocket size={14} />
                         {t('newRocket')}
@@ -1744,13 +1968,15 @@ export function RocketControls({
                   <div className="rocket-minimized-actions">
                     <button
                       type="button"
-                      aria-label={t('cityShort')}
-                      title={t('cityShort')}
+                      className="rocket-space-city"
+                      aria-label={recovery.city}
+                      title={recovery.city}
                       onClick={() => controller.returnToCity()}
                     >
                       <Map size={14} />
-                      <span>{t('cityShort')}</span>
+                      <span>{recovery.city}</span>
                     </button>
+                    {returnAction}
                   </div>
                 )}
               </section>,

@@ -8,6 +8,11 @@ import {
   type RocketState,
 } from './rocket-state';
 import { disposeRocketObject } from './assets/rocket';
+import {
+  RocketRepairCrews,
+  plantingSite,
+  scaffoldSite,
+} from './rocket-repair-crews';
 import type { ForestTree } from './detailed-trees';
 import type { RocketCityContact } from './rocket-controller';
 
@@ -36,6 +41,7 @@ type DamagedPart = {
   contactNormal?: THREE.Vector3;
   contactRadius?: number;
   contactDent?: number;
+  contactFade?: number;
 };
 type ContactMark = {
   key: string;
@@ -95,6 +101,22 @@ type BurntTree = {
   fromBase: THREE.Matrix4;
   mesh: THREE.Mesh;
   charred: THREE.Group;
+};
+type RepairJob = {
+  site: ReturnType<typeof plantingSite> | null;
+  start: number;
+  duration: number;
+  advance: (progress: number) => void;
+};
+type RepairSession = {
+  elapsed: number;
+  nextFrame: number;
+  end: number;
+  scorch: number;
+  jobs: RepairJob[];
+  crews: RocketRepairCrews;
+  focus: THREE.Vector3 | null;
+  view: THREE.Vector3 | null;
 };
 type BuildingFragment = {
   p: THREE.Vector3;
@@ -289,6 +311,7 @@ export class RocketEffects {
   private shockAge = 99;
   private shockPower = 1;
   private savedGround: THREE.Vector3;
+  private repairs: RepairSession | null = null;
   private lastState: RocketState;
   private fragmentTransform = new THREE.Object3D();
   private vehicleAnchor = new THREE.Vector3();
@@ -1141,7 +1164,234 @@ export class RocketEffects {
     this.groundOutwash.count = this.groundContactCount * 8;
     this.groundOutwash.instanceMatrix.needsUpdate = true;
   }
-  update(dt: number, s: RocketState, vehicleAnchor?: THREE.Vector3 | null) {
+  get repairFocus() {
+    return this.repairs?.focus ?? null;
+  }
+  get repairView() {
+    return this.repairs?.view ?? null;
+  }
+  get workLight() {
+    return this.repairs?.crews.workLight ?? null;
+  }
+  get repairing() {
+    return this.repairs !== null;
+  }
+  /** Retain the measured damage only. Traffic, fires and flight particles must
+   * relinquish city-owned slots before walking/driving resumes. */
+  beginRepairs(): boolean {
+    if (this.repairs) return true;
+    this.afterRender();
+    const jobs: RepairJob[] = [],
+      sites: ReturnType<typeof plantingSite>[] = [];
+    const ground = this.e.navigation?.groundHeight?.bind(this.e.navigation);
+    for (const d of [...this.parts, ...this.contactParts]) {
+      const { exposure, collapse, contactDent } = d;
+      if (!exposure && !collapse && !contactDent) continue;
+      const phase = rand(jobs.length + 5);
+      const site =
+        exposure > 0.04 || collapse || contactDent
+          ? scaffoldSite(
+              d.part,
+              d.bounds,
+              d.contact ?? this.savedGround,
+              phase * 6.28,
+              ground,
+            )
+          : null;
+      if (site) sites.push(site);
+      jobs.push({
+        site,
+        start: sites.length > 1 ? phase * 5 : 0,
+        duration: 14 + collapse * 12 + phase * 3,
+        advance(p) {
+          // Raise one storey at a time. Re-sample each point from its pristine
+          // coordinates in beforeRender, then clean the facade after framing.
+          const floors = Math.min(
+              9,
+              Math.max(
+                2,
+                Math.ceil(((d.part.maxY - d.part.minY) * collapse) / 3.4),
+              ),
+            ),
+            level = unit((p - 0.08) / 0.74) * floors,
+            fraction = level - Math.floor(level),
+            built =
+              (Math.floor(level) + THREE.MathUtils.smoothstep(fraction, 0, 1)) /
+              floors;
+          d.collapse = collapse * (1 - built);
+          if (contactDent) {
+            d.contactDent = contactDent * (1 - built);
+            d.contactFade = 1 - THREE.MathUtils.smoothstep(p, 0.28, 0.94);
+          }
+          d.exposure =
+            exposure * (1 - THREE.MathUtils.smoothstep(p, 0.14, 0.94));
+          if (collapse || contactDent) d.dirtyPosition = true;
+          d.dirtyColor = true;
+          if (site) {
+            site.progress = p;
+            site.lift =
+              Math.max(
+                0.17,
+                Math.min(
+                  buildingTop(d.part, d.collapse) -
+                    site.frame.elements[13] -
+                    1.65,
+                  Math.min(32, site.height - 1.65) *
+                    THREE.MathUtils.smoothstep(p, 0, 0.82),
+                ),
+              ) *
+              (1 - THREE.MathUtils.smoothstep(p, 0.87, 0.99));
+          }
+        },
+      });
+    }
+    const buildingSites = sites.length;
+    for (const t of this.trees) {
+      t.mesh.visible = false;
+      if (!t.charred.visible && t.pressure <= 0.01 && t.heat <= 0.13) continue;
+      const charred = t.charred.visible,
+        replant = charred || t.fall > 1,
+        fallen = t.bend.clone(),
+        tilt = t.charred.rotation.clone(),
+        phase = rand(t.x + t.z * 3),
+        site = plantingSite(
+          t.x,
+          t.y,
+          t.z,
+          Math.atan2(t.x - this.savedGround.x, t.z - this.savedGround.z),
+        );
+      site.phase = phase * Math.PI * 2;
+      sites.push(site);
+      jobs.push({
+        site,
+        start: sites.length === buildingSites + 1 ? 0 : phase * 4,
+        duration: (replant ? 21 : 13) + phase * 5,
+        advance(p) {
+          site.progress = p;
+          // A felled tree is cleared before the actual city species appears as
+          // a new sapling. A wind-bent survivor is braced upright instead.
+          t.pressure = p < 1 ? 1 : 0;
+          t.charred.visible = charred && p < 0.22;
+          if (replant && p < 0.22) {
+            const shrink = 1 - THREE.MathUtils.smoothstep(p, 0.04, 0.22);
+            if (charred) t.charred.scale.setScalar(shrink);
+            else
+              t.bend
+                .makeScale(shrink, shrink, shrink)
+                .setPosition(t.x, t.y, t.z)
+                .multiply(t.fromBase)
+                .multiply(fallen);
+          } else if (replant) {
+            const size = Math.min(0.32, 1.4 / Math.max(2, t.h)),
+              growth = THREE.MathUtils.smoothstep(p, 0.42, 0.99),
+              scale =
+                size * THREE.MathUtils.smoothstep(p, 0.22, 0.32) +
+                (1 - size) * growth;
+            t.bend
+              .makeScale(scale, scale, scale)
+              .setPosition(t.x, t.y, t.z)
+              .multiply(t.fromBase);
+          } else {
+            const lean = 1 - THREE.MathUtils.smoothstep(p, 0.12, 0.9);
+            t.charred.rotation.set(tilt.x * lean, 0, tilt.z * lean);
+            t.charred.updateMatrix();
+            t.bend.copy(t.charred.matrix).multiply(t.fromBase);
+          }
+        },
+      });
+    }
+    if (!jobs.length) return false;
+    this.flying.length = this.contactMarks.length = this.contactMesh.count = 0;
+    this.debris = this.fragments.length;
+    this.burning = 0;
+    this.alphas.fill(0);
+    this.smoke.geometry.attributes.aLife.needsUpdate = true;
+    if (this.groundOutwash) this.groundOutwash.count = 0;
+    (this.shock.material as THREE.MeshBasicMaterial).opacity = 0;
+    const crews = new RocketRepairCrews(sites);
+    this.group.add(crews.group);
+    // The controller takes one opening view. It never follows a moving worker
+    // or changes the user's orbit after the camera is handed back.
+    const { focus, view, subject } = crews.openingView(
+      (x, z) => this.e.navigation?.clearGround?.(x, z, 'walk') ?? true,
+    );
+    // Match the orbit camera's terrain floor before computing its sightline.
+    // Otherwise the next city frame raises the eye and crops the planting crew.
+    if (view)
+      view.y = Math.max(
+        view.y,
+        (ground?.(view.x, view.z) ?? -Infinity) + 2,
+        (this.e.elevation?.(view.x, view.z) ?? -Infinity) + 4,
+      );
+    const openingJob = subject && jobs.find((job) => job.site === subject);
+    if (openingJob) openingJob.start = 0;
+    this.repairs = {
+      jobs,
+      crews,
+      focus,
+      view,
+      elapsed: 0,
+      nextFrame: 0,
+      end: Math.max(...jobs.map((job) => job.start + job.duration)),
+      scorch: (this.scorch.material as THREE.MeshBasicMaterial).opacity,
+    };
+    return true;
+  }
+  private updateRepairs(dt: number, session: RepairSession) {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    this.time += dt;
+    session.elapsed += dt;
+    const elapsed = session.elapsed;
+    if (elapsed >= session.end) {
+      this.reset();
+      return;
+    }
+    if (elapsed < session.nextFrame) return;
+    const camera = this.e.camera?.position ?? this.savedGround;
+    session.nextFrame =
+      elapsed + (camera.distanceTo(this.savedGround) > 350 ? 0.25 : 1 / 24);
+    for (let i = session.jobs.length - 1; i >= 0; i--) {
+      const job = session.jobs[i];
+      if (elapsed < job.start) continue;
+      const p = unit((elapsed - job.start) / job.duration);
+      job.advance(p);
+      if (p === 1) session.jobs.splice(i, 1);
+    }
+    this.damaged =
+      this.parts.filter((d) => d.exposure > 0.12).length +
+      this.contactParts.filter((d) => d.exposure > 0.12).length;
+    this.debris = this.rubble.count = Math.ceil(
+      this.fragments.length * (1 - THREE.MathUtils.smoothstep(elapsed, 0, 6)),
+    );
+    if (this.rubble.count) {
+      // If the pilot returned mid-impact, finish settling the fragments
+      // instead of leaving them suspended above the cleanup crew.
+      const transform = this.fragmentTransform;
+      for (let i = 0; i < this.rubble.count; i++) {
+        const p = this.fragments[i];
+        transform.position.copy(p.p);
+        transform.position.y = Math.max(
+          p.ground,
+          p.p.y + Math.min(0, p.v.y) * elapsed - 4.905 * elapsed * elapsed,
+        );
+        transform.rotation.copy(p.rotation);
+        transform.scale.copy(p.size);
+        transform.updateMatrix();
+        this.rubble.setMatrixAt(i, transform.matrix);
+      }
+      this.rubble.instanceMatrix.needsUpdate = true;
+    }
+    (this.scorch.material as THREE.MeshBasicMaterial).opacity =
+      session.scorch * (1 - THREE.MathUtils.smoothstep(elapsed, 0, 7));
+    session.crews.draw(camera, elapsed, this.e.uniforms?.night.value);
+  }
+  update(
+    dt: number,
+    s: RocketState | null,
+    vehicleAnchor?: THREE.Vector3 | null,
+  ) {
+    if (this.repairs) return this.updateRepairs(dt, this.repairs);
+    if (!s) return;
     this.lastState = s;
     const contactOpacity = this.contactMesh.geometry.getAttribute(
       'aContactOpacity',
@@ -1837,7 +2087,10 @@ export class RocketEffects {
     return cached;
   }
   private pointDamage(d: DamagedPart, x: number, y: number, z: number) {
-    return Math.min(1, d.exposure + this.contactWeight(d, x, y, z) * 0.45);
+    return Math.min(
+      1,
+      d.exposure + this.contactWeight(d, x, y, z) * 0.45 * (d.contactFade ?? 1),
+    );
   }
   private applyBuildingSurfaces() {
     const areas = [...this.parts, ...this.contactParts],
@@ -2133,6 +2386,7 @@ export class RocketEffects {
     }
     this.applyBuildingSurfaces();
     if (
+      !this.repairs &&
       f.groundExposure > 0.12 &&
       this.time - this.scanAt > 0.3 &&
       this.flying.length < this.profile.flying
@@ -2216,34 +2470,61 @@ export class RocketEffects {
             this.overrideSlot(slot.mesh, slot.index, hidden);
           else this.bendTreeSlot(t, slot.mesh, slot.index);
         }
-    // Near-camera detailed-tree slots are recycled by their owner. Resolve the
-    // current spatial match for this draw instead of retaining a stale LOD slot.
-    if (affectedTrees.length)
-      this.e.detailedTrees?.group.traverse((object) => {
-        if (!(object instanceof THREE.InstancedMesh) || !object.visible) return;
+    // Both near pools are recycled. Match current Float32 world coordinates
+    // exactly so two adjacent maples never inherit one another's work order.
+    const near = this.e.detailedTrees?.group;
+    if (
+      near &&
+      affectedTrees.length &&
+      (!this.repairs ||
+        !this.e.camera ||
+        this.e.camera.position.distanceTo(this.savedGround) < 500)
+    ) {
+      const columns = new Map<number, BurntTree[]>();
+      for (const tree of affectedTrees) {
+        const x = Math.fround(tree.x);
+        const column = columns.get(x);
+        if (column) column.push(tree);
+        else columns.set(x, [tree]);
+      }
+      const matrix = new THREE.Matrix4(),
+        point = new THREE.Vector3();
+      const visit = (object: THREE.Object3D) => {
+        if (!(object instanceof THREE.InstancedMesh)) return;
         object.updateWorldMatrix(true, false);
-        const matrix = new THREE.Matrix4(),
-          point = new THREE.Vector3();
         for (let i = 0; i < object.count; i++) {
-          if (this.restoredKeys.has(object.uuid + ':' + i)) continue;
           object.getMatrixAt(i, matrix);
-          if (Math.abs(matrix.determinant()) < 1e-9) continue;
           point.setFromMatrixPosition(matrix).applyMatrix4(object.matrixWorld);
-          const tree = affectedTrees.find(
-            (t) =>
-              Math.hypot(t.x - point.x, t.z - point.z) <
-                Math.max(1.5, t.h * 0.17) &&
-              point.y >= t.y - 2 &&
-              point.y < t.y + t.h + 5,
-          );
-          if (tree) {
-            if (tree.charred.visible) this.overrideSlot(object, i, hidden);
-            else this.bendTreeSlot(tree, object, i);
-          }
+          const tree = columns
+            .get(Math.fround(point.x))
+            ?.find(
+              (t) =>
+                Math.fround(t.z) === Math.fround(point.z) &&
+                point.y >= t.y - 2 &&
+                point.y < t.y + t.h + 5,
+            );
+          if (
+            !tree ||
+            this.restoredKeys.has(object.uuid + ':' + i) ||
+            Math.abs(matrix.determinant()) < 1e-9
+          )
+            continue;
+          if (tree.charred.visible) this.overrideSlot(object, i, hidden);
+          else this.bendTreeSlot(tree, object, i);
         }
-      });
+      };
+      near.traverseVisible(visit);
+      // The Ultra Blender pool is a sibling, not a child of the standard LOD.
+      near.parent?.children
+        .find(
+          (child) =>
+            child.name === 'Blender mature trees: source-preserving near pool',
+        )
+        ?.traverseVisible(visit);
+    }
     if (
       (shadowChanged ||
+        (this.repairs && affectedTrees.length > 0) ||
         (f.groundExposure > 0.12 &&
           (this.flying.length > 0 || affectedTrees.length > 0))) &&
       this.time - this.shadowAt > 0.35
@@ -2272,13 +2553,22 @@ export class RocketEffects {
   }
   reset() {
     this.afterRender();
+    this.repairs?.crews.dispose();
+    this.repairs = null;
     if (this.body) {
       const pos = this.body.geometry.getAttribute(
           'position',
         ) as THREE.BufferAttribute,
         col = this.body.geometry.getAttribute('color') as THREE.BufferAttribute;
       for (const d of this.parts)
-        if (d.exposure > 0 || d.collapse > 0) {
+        if (
+          d.exposure > 0 ||
+          d.collapse > 0 ||
+          d.dirtyPosition ||
+          d.dirtyColor ||
+          d.contact ||
+          d.collapseElapsed >= 0
+        ) {
           for (let i = 0; i < d.part.count; i++) {
             const j = i * 3;
             pos.setXYZ(
@@ -2303,7 +2593,7 @@ export class RocketEffects {
           d.fragmentsStage = 0;
           d.contact = undefined;
           d.contactNormal = undefined;
-          d.contactRadius = d.contactDent = undefined;
+          d.contactRadius = d.contactDent = d.contactFade = undefined;
         }
     }
     this.fragments.length = 0;
@@ -2335,6 +2625,8 @@ export class RocketEffects {
     for (const t of this.trees) {
       t.heat = t.pressure = t.fall = 0;
       t.bend.identity();
+      t.charred.scale.setScalar(1);
+      t.charred.rotation.set(0, 0, 0);
       t.mesh.visible = t.charred.visible = false;
     }
     for (const p of this.particles) p.age = p.life;

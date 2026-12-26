@@ -7,6 +7,14 @@ import type {
 
 export type RocketView = 'first' | 'chase';
 export type RocketSpaceFocus = 'rocket' | 'earth' | 'sun' | 'moon';
+export type RecoveryPhase =
+  | 'booster'
+  | 'turn'
+  | 'coast'
+  | 'entry'
+  | 'approach'
+  | 'landing'
+  | 'landed';
 export interface RocketSnapshot {
   missionId: number;
   exists: boolean;
@@ -21,9 +29,13 @@ export interface RocketSnapshot {
     | 'flight'
     | 'falling'
     | 'space'
+    | 'returning'
     | 'sinking'
     | 'crashed'
     | 'aborted';
+  recoveryPhase?: RecoveryPhase;
+  recoveryProgress?: number;
+  repairing?: boolean;
   buildProgress: number;
   loaded: boolean;
   loadError: boolean;

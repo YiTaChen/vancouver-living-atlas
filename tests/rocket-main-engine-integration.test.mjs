@@ -362,3 +362,21 @@ test('input clearing and idempotent destruction retain both rocket and new main 
   assert(order.indexOf('bus-world-dispose') < order.indexOf('bus-dispose'));
   assert(order.indexOf('rocket-destroy') < order.indexOf('renderer-dispose'));
 });
+
+test('recovery replaces stale coast telemetry in both the city status bar and the renderer', (t) => {
+  const { e } = fixture(t);
+  e.rocket.snapshot = {
+    active: true,
+    phase: 'returning',
+    recoveryPhase: 'landing',
+    altitude: 67,
+    speed: 25,
+  };
+  e.animate(2016);
+  assert.equal(e.stats.speed, 90);
+  assert.equal(e.stats.elevation, 67);
+  assert.deepEqual(
+    JSON.parse(e.renderer.domElement.dataset.rocket),
+    e.rocket.snapshot,
+  );
+});

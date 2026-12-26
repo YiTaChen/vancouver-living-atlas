@@ -38,6 +38,7 @@ import {
 } from './assets/rocket';
 import type { RocketEffects, RocketAudio } from './rocket-effects';
 import type { RocketSpace } from './rocket-space';
+import type { RocketReturn } from './rocket-return';
 
 /** Exact rocket-only contact; city effects must damage this surface, not the launch origin. */
 export type RocketCityContact = {
@@ -103,6 +104,8 @@ export class RocketController {
   private effects: RocketEffects | null = null;
   private audio: RocketAudio | null = null;
   private space: RocketSpace | null = null;
+  private ReturnDirector?: typeof RocketReturn;
+  private recovery: RocketReturn | null = null;
   private world: FlightWorld | null = null;
   private missionHit: FlightWorld['hit'] | null = null;
   private supportVolumes: { bounds: THREE.Box3; originalTop: number }[] = [];
@@ -206,6 +209,7 @@ export class RocketController {
   }
   get snapshot(): RocketSnapshot {
     const s = this.state;
+    const returning = this.recovery?.frame;
     return {
       ...EMPTY_ROCKET,
       missionId: this.missionId,
@@ -213,13 +217,16 @@ export class RocketController {
       active: this.active,
       placing: this.placing,
       kind: this.kind,
-      phase: s?.phase ?? 'building',
+      phase: returning ? 'returning' : (s?.phase ?? 'building'),
+      recoveryPhase: returning?.phase,
+      recoveryProgress: returning?.progress,
+      repairing: this.effects?.repairing ?? false,
       buildProgress: s?.buildProgress ?? 0,
       loaded: this.loaded,
       loadError: this.loadError,
       countdown: s?.countdown ?? 0,
-      altitude: s?.altitude ?? 0,
-      speed: s?.speed ?? 0,
+      altitude: returning?.altitude ?? s?.altitude ?? 0,
+      speed: returning?.speed ?? s?.speed ?? 0,
       fuel: s ? s.fuel / ROCKET_CONFIGS[s.kind].fuelMass : 1,
       stage: s?.stage ?? 'boost',
       stageFuel: s
@@ -246,7 +253,8 @@ export class RocketController {
             : 0
         : 0,
       spaceFocus: this.spaceFocus,
-      throttle: this.auto ? (s?.throttle ?? 0) : this.throttle,
+      throttle:
+        returning?.burn ?? (this.auto ? (s?.throttle ?? 0) : this.throttle),
       tilt: s
         ? (Math.acos(
             THREE.MathUtils.clamp(rocketDirection(s.attitude).y, -1, 1),
@@ -257,7 +265,7 @@ export class RocketController {
       wind: s ? Math.hypot(s.wind.x, s.wind.z) : 0,
       pitch: s ? THREE.MathUtils.radToDeg(s.attitude.pitch) : 0,
       roll: s ? THREE.MathUtils.radToDeg(s.attitude.roll) : 0,
-      verticalSpeed: s?.velocity.y ?? 0,
+      verticalSpeed: returning?.verticalSpeed ?? s?.velocity.y ?? 0,
       auto: this.auto,
       stabilize: this.stabilize,
       support: this.placing
@@ -611,15 +619,16 @@ export class RocketController {
     this.notify();
   }
   async retryLoad() {
-    if (!this.active || !this.state || this.disposed) return;
+    if (!this.active || !this.state || this.disposed || this.recovery) return;
     this.loadError = false;
     this.loaded = false;
     const generation = ++this.generation;
     this.notify();
     try {
-      const [fx, sky] = await Promise.all([
+      const [fx, sky, recovery] = await Promise.all([
         import('./rocket-effects'),
         import('./rocket-space'),
+        import('./rocket-return'),
       ]);
       if (
         generation !== this.generation ||
@@ -644,6 +653,7 @@ export class RocketController {
       this.effects = new fx.RocketEffects(this.e, this.state);
       this.audio = new fx.RocketAudio();
       this.space = new sky.RocketSpace();
+      this.ReturnDirector = recovery.RocketReturn;
       this.world = new FlightWorld(this.e);
       this.prepareCollisionSurfaces();
       this.supportVolumes = [];
@@ -732,6 +742,30 @@ export class RocketController {
       });
     this.notify();
   }
+  returnToEarth() {
+    if (
+      !this.active ||
+      this.state?.phase !== 'space' ||
+      !this.loaded ||
+      this.recovery ||
+      !this.ReturnDirector ||
+      !this.model ||
+      !this.space
+    )
+      return;
+    this.clearInput();
+    this.spaceFocus = 'rocket';
+    this.view = 'chase';
+    this.cabin.visible = false;
+    this.recovery = new this.ReturnDirector(
+      this.e,
+      this.space,
+      this.model,
+      this.state,
+    );
+    this.wasSpace = this.recovery.frame.inSpace;
+    this.notify();
+  }
   returnToCity() {
     if (!this.active && !this.placing) return;
     const wasActive = this.active;
@@ -740,10 +774,14 @@ export class RocketController {
     this.audio?.update(0, true);
     this.clearInput();
     ++this.generation;
-    // A mission owns transient city-instance overrides. Retire them before
-    // normal traffic/LOD pools resume and recycle those slots for new actors.
-    this.effects?.dispose();
-    this.effects = null;
+    this.recovery?.dispose();
+    this.recovery = null;
+    // Hand off static damage only. Dynamic traffic slots must be released
+    // before the normal city starts recycling them again.
+    if (!this.effects?.beginRepairs?.()) {
+      this.effects?.dispose();
+      this.effects = null;
+    }
     this.audio?.dispose();
     this.audio = null;
     if (this.model) {
@@ -777,6 +815,16 @@ export class RocketController {
       this.e.camera.near = this.saved.near;
       this.e.camera.far = this.saved.far;
       this.e.camera.fov = this.saved.fov;
+      if (this.effects?.repairFocus && this.effects.repairView) {
+        this.e.controls.target.copy(this.effects.repairFocus);
+        this.e.camera.position.copy(this.effects.repairView);
+        // Extend the line of sight through the workers to preserve orbit's
+        // minimum distance without moving the eye behind another building.
+        const ray = this.e.controls.target.clone().sub(this.e.camera.position);
+        const extra = this.e.controls.minDistance - ray.length();
+        if (extra > 0)
+          this.e.controls.target.addScaledVector(ray.normalize(), extra);
+      }
       this.e.camera.updateProjectionMatrix();
     }
     this.saved = null;
@@ -1599,13 +1647,40 @@ export class RocketController {
     }
   }
   update(rawDt: number) {
-    if (!this.active || !this.state || !this.model || document.hidden) return;
+    if (document.hidden || !this.state || !this.model) return;
     const dt = THREE.MathUtils.clamp(
       Number.isFinite(rawDt) ? rawDt : 0,
       0,
       0.1,
     );
+    if (!this.active) {
+      if (this.effects?.repairing) {
+        this.effects.update(dt, null);
+        if (!this.effects.repairing) {
+          this.effects.dispose();
+          this.effects = null;
+          this.notify();
+        }
+      }
+      return;
+    }
     this.clock += dt;
+    if (this.recovery) {
+      const previous = this.recovery.frame.phase;
+      const frame = this.recovery.update(dt);
+      this.wasSpace = frame.inSpace;
+      this.effects?.update(dt, this.state);
+      this.audio?.update(
+        frame.burn * (frame.inSpace ? 0.06 : 0.8),
+        this.muted || !this.inputEnabled,
+      );
+      if (frame.progress === 1) this.returnToCity();
+      else if (previous !== frame.phase || this.clock - this.published >= 0.1) {
+        this.published = this.clock;
+        this.notify();
+      }
+      return;
+    }
     this.accumulator += dt;
     const held = (key: string) =>
       this.inputEnabled && this.keys.has(key) ? 1 : 0;
@@ -2086,6 +2161,23 @@ export class RocketController {
     this.effects?.beforeRender();
     const emitter = this.model?.light;
     const slot = this.e.skyTrainTravel?.vehicleLight;
+    if (
+      !this.active &&
+      slot &&
+      this.e.settings.mode === 'orbit' &&
+      this.effects?.workLight
+    ) {
+      const night = this.e.uniforms.night.value;
+      if (night > 0.04) {
+        slot.position.copy(this.effects.workLight);
+        slot.color.setHex(0xffe4bc);
+        slot.distance = 12;
+        slot.decay = 2;
+        slot.intensity = 24 * night;
+        this.borrowedLight = slot;
+      }
+      return;
+    }
     if (!slot || !emitter?.visible || !this.active || this.wasSpace) return;
     // Preserve the emitter's world position and photometry. Adding even
     // one zero-intensity point light recompiles all city shader variants.
@@ -2102,7 +2194,7 @@ export class RocketController {
     if (this.borrowedLight) {
       this.borrowedLight.intensity = 0;
       this.borrowedLight = null;
-      if (this.model) this.model.light.visible = true;
+      if (this.active && this.model) this.model.light.visible = true;
     }
     this.effects?.afterRender();
   }
@@ -2211,7 +2303,12 @@ export class RocketController {
       else this.returnToCity();
       return;
     }
-    if (!this.active) return;
+    if (!this.active || this.recovery) return;
+    if (ev.code === 'Enter' && !ev.repeat && this.state?.phase === 'space') {
+      ev.preventDefault();
+      this.returnToEarth();
+      return;
+    }
     if (
       [
         'KeyW',
