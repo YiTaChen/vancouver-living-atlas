@@ -121,7 +121,11 @@ void test('a late station doorway clears the window and its shoppers without a c
   const face = shop.selected[0];
   // The end of the bay overlaps even though its midpoint is well off the door.
   const x = face.x + face.pitch * face.count * 0.5;
-  const owner = { streetEntrances: () => [{ threshold: [x, 0.5, 138] }] };
+  const owner = {
+    geometryData: {},
+    terrainOpenings: () => [],
+    streetEntrances: () => [{ threshold: [x, 0.5, 138] }],
+  };
   e.skyTrainTravel = { stations: { ownerCount: 1, owners: [owner] } };
   step();
   assert.equal(shop.selected.length, 0);
@@ -131,6 +135,35 @@ void test('a late station doorway clears the window and its shoppers without a c
   step();
   assert.equal(shop.selected.length, 1);
   shop.dispose();
+});
+
+void test('rotated station passages clear the window at eye height but retain shops above a tunnel', () => {
+  for (const [y, visible] of [
+    [0, false],
+    [-9, true],
+  ]) {
+    const { e, shop, step } = fixture([body('passage', 1510, 136)]);
+    const owner = {
+      geometryData: {},
+      streetEntrances: () => [],
+      terrainOpenings: () => [
+        {
+          polygon: [
+            [1505, y, 131],
+            [1515, y, 141],
+            [1517, y, 139],
+            [1507, y, 129],
+          ],
+          minY: y - 0.1,
+          maxY: y + 3.3,
+        },
+      ],
+    };
+    e.skyTrainTravel = { stations: { ownerCount: 1, owners: [owner] } };
+    step(30);
+    assert.equal(shop.group.visible, visible);
+    shop.dispose();
+  }
 });
 
 void test('a removed frontage stops carrying its decorations until the wall returns', () => {
