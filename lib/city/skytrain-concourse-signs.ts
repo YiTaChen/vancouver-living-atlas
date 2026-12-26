@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { RuntimeStationData, StationFloor } from './skytrain-stations';
 import { triangleHeight } from './skytrain-station-floor';
-import { buildWalkingSignMesh, walkingSignAt } from './skytrain-walking-signs';
+import {
+  buildWalkingSignMesh,
+  stationSignSupports,
+  walkingSignAt,
+} from './skytrain-walking-signs';
 
 type Axis = '+x' | '-x' | '+z' | '-z';
 type Heading = Axis | [number, number];
@@ -68,7 +72,14 @@ const banks: Partial<Record<RuntimeStationData['id'], SignBank[]>> = {
         ),
         landing('waterfront-canada-south-approach-0', 0.49, 0.25, '-z', '-x'),
       ],
-      platforms: [{ floor: 'waterfront-canada', exitX: 0.94, exitZ: 0.68, span: [0.5, 1] }],
+      platforms: [
+        {
+          floor: 'waterfront-canada',
+          exitX: 0.94,
+          exitZ: 0.68,
+          span: [0.5, 1],
+        },
+      ],
     },
     {
       line: 'Canada Line',
@@ -76,17 +87,78 @@ const banks: Partial<Record<RuntimeStationData['id'], SignBank[]>> = {
       landings: [
         // The north stairs lead under Cordova to the heritage lobby. Pass
         // through the middle gate opening into the angled passage beside it.
-        landing('waterfront-canada-north-concourse', 0.14, 0.47, [1, 0.24], [1, 0.24]),
-        landing('waterfront-canada-north-concourse', 0.56, 0.6, [1, 0.24], [1, 0.32]),
-        landing('waterfront-under-cordova-passage-3', 0.50, 0.50, [1, 0.27], [1, 0.27]),
-        landing('waterfront-under-cordova-passage-2', 0.50, 0.50, [1, 0.33], [1, 0.33]),
-        landing('waterfront-under-cordova-passage-1', 0.21, 0.25, [-0.26, 1], [1, 0.60]),
-        landing('waterfront-under-cordova-passage-0', 0.50, 0.50, [-0.26, 1], [-0.26, 1]),
-        landing('waterfront-canada-lobby-full-bank-lower-landing', 0.50, 0.50, [-0.28, 1], [-0.28, 1]),
-        landing('waterfront-heritage-hall', 0.50, 0.92, [-0.72, 0.7], [-0.28, 1]),
-        landing('waterfront-heritage-hall', 0.68, 0.77, [-1, 0.1], [-0.72, 0.7]),
+        landing(
+          'waterfront-canada-north-concourse',
+          0.14,
+          0.47,
+          [1, 0.24],
+          [1, 0.24],
+        ),
+        landing(
+          'waterfront-canada-north-concourse',
+          0.56,
+          0.6,
+          [1, 0.24],
+          [1, 0.32],
+        ),
+        landing(
+          'waterfront-under-cordova-passage-3',
+          0.5,
+          0.5,
+          [1, 0.27],
+          [1, 0.27],
+        ),
+        landing(
+          'waterfront-under-cordova-passage-2',
+          0.5,
+          0.5,
+          [1, 0.33],
+          [1, 0.33],
+        ),
+        landing(
+          'waterfront-under-cordova-passage-1',
+          0.21,
+          0.25,
+          [-0.26, 1],
+          [1, 0.6],
+        ),
+        landing(
+          'waterfront-under-cordova-passage-0',
+          0.5,
+          0.5,
+          [-0.26, 1],
+          [-0.26, 1],
+        ),
+        landing(
+          'waterfront-canada-lobby-full-bank-lower-landing',
+          0.5,
+          0.5,
+          [-0.28, 1],
+          [-0.28, 1],
+        ),
+        landing(
+          'waterfront-heritage-hall',
+          0.5,
+          0.92,
+          [-0.72, 0.7],
+          [-0.28, 1],
+        ),
+        landing(
+          'waterfront-heritage-hall',
+          0.68,
+          0.77,
+          [-1, 0.1],
+          [-0.72, 0.7],
+        ),
       ],
-      platforms: [{ floor: 'waterfront-canada', exitX: 0.04, exitZ: 0.33, span: [0, 0.5] }],
+      platforms: [
+        {
+          floor: 'waterfront-canada',
+          exitX: 0.04,
+          exitZ: 0.33,
+          span: [0, 0.5],
+        },
+      ],
     },
   ],
   burrard: [
@@ -236,6 +308,10 @@ export function concourseSignLayouts(data: RuntimeStationData) {
         if (fraction < span[0] || fraction >= span[1]) continue;
         const at = centre.clone();
         at[along] = b.min[along] + size[along] * fraction;
+        // At the centre of Yaletown the permanent Davie Street sign already
+        // spans the stair mouth. Leave it clear of the alighting face pair.
+        if (floor === 'yaletown-canada' && Math.abs(at.z - centre.z) < 1)
+          continue;
         const towardExit = new THREE.Vector3();
         if (Math.abs(exit[along] - at[along]) > 3)
           towardExit[along] = Math.sign(exit[along] - at[along]);
@@ -248,7 +324,7 @@ export function concourseSignLayouts(data: RuntimeStationData) {
           approach[across] = side;
           signs.push(
             walkingSignAt(
-              at.clone().addScaledVector(approach, -0.24),
+              at.clone().addScaledVector(approach, -1.02),
               approach,
               towardExit,
               true,
@@ -257,7 +333,15 @@ export function concourseSignLayouts(data: RuntimeStationData) {
           );
         }
         if (Math.abs(towardExit[along]) > 0.9)
-          signs.push(walkingSignAt(at, towardExit, towardExit, true, false));
+          signs.push(
+            walkingSignAt(
+              at.clone().addScaledVector(towardExit, -1.02),
+              towardExit,
+              towardExit,
+              true,
+              false,
+            ),
+          );
       }
     }
     return { line: bank.line, street: bank.street, signs };
@@ -268,7 +352,8 @@ export function buildConcourseSigns(
   data: RuntimeStationData,
   cutaway: THREE.Plane,
 ) {
+  const support = stationSignSupports(data);
   return concourseSignLayouts(data).map((layout) =>
-    buildWalkingSignMesh(layout, cutaway),
+    buildWalkingSignMesh(layout, cutaway, support),
   );
 }

@@ -86,8 +86,8 @@ export class SkyTrainCabinRenderer {
       releaseRoom();
       releasePMREM();
       this.scene.add(
-        new THREE.AmbientLight(0xffffff, 0.25),
-        new THREE.HemisphereLight(0xffffff, 0xdfe5ea, 0.9),
+        new THREE.AmbientLight(0xffffff, 0.18),
+        new THREE.HemisphereLight(0xffffff, 0xdfe5ea, 0.66),
       );
       const daylight = new THREE.DirectionalLight(0xffffff, 1.5);
       daylight.position.set(-3, 6, 8);
@@ -167,6 +167,14 @@ export class SkyTrainCabinRenderer {
       const owner = await this.assets.open(id, level);
       if (!owner || this.disposed || generation !== this.generation) return;
       this.owner = owner;
+      // Exhibit-only fill under the coves. In service the moving train uses
+      // the city's own pooled lights. Both views keep the same car-local datum.
+      const y = id === 'canada-line' ? 3.18 : 2.04;
+      for (const z of [-4, 4]) {
+        const light = new THREE.PointLight(0xf8fbff, 9, 12, 1.5);
+        light.position.set(0, y, z);
+        owner.group.add(light);
+      }
       this.scene.add(owner.group);
       this.selectViewpoint(owner.descriptor.defaultViewpoint);
       this.canvas.dataset.cabinHashes = owner.resources

@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SkyTrain prints · Vancouver Living Atlas</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 1550px;
+      padding: clamp(18px, 4vw, 68px);
+      background: #091a25;
+      color: #fff9e7;
+      font:
+        16px system-ui,
+        sans-serif;
+    }
+    header,
+    figcaption {
+      display: flex;
+      align-items: center;
+      gap: 1em;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    header {
+      border-top: 3px solid #f9cc65;
+      margin-bottom: 2rem;
+      padding-top: 1.3rem;
+    }
+    h1,
+    p,
+    figure {
+      margin: 0;
+    }
+    p {
+      text-transform: uppercase;
+      font-size: 0.72rem;
+      letter-spacing: 0.16em;
+      font-weight: 750;
+      color: #f9cc65;
+    }
+    h1 {
+      font-size: clamp(1.8rem, 3vw, 3rem);
+      letter-spacing: -0.04em;
+      margin-top: 0.2em;
+    }
+    select {
+      font: inherit;
+      padding: 0.58em 0.9em;
+      color: inherit;
+      background: #173445;
+      border: 1px solid #4f6974;
+      border-radius: 4px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: repeat(
+        auto-fit,
+        minmax(min(var(--size), 100%), 1fr)
+      );
+      gap: 2.25rem 1.35rem;
+    }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      outline: 1px solid #ffffff25;
+    }
+    figcaption {
+      margin-top: 0.7rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    a {
+      color: #91e2de;
+      font-weight: 500;
+      text-underline-offset: 0.28em;
+    }
+  </style>
+  <header>
+    <div>
+      <p>Vancouver Living Atlas</p>
+      <h1>SkyTrain prints</h1>
+    </div>
+    <select aria-label="Print format">
+      <option value="poster">Station lightbox</option>
+      <option value="panel">Platform panel</option>
+      <option value="card">Interior card</option>
+    </select>
+  </header>
+  <main></main>
+  <script type="module">
+    import { campaigns, drawCampaign } from '../../lib/city/atlas-campaigns.ts';
+    const format = document.querySelector('select');
+    const gallery = document.querySelector('main');
+    const sizes = {
+      poster: [600, 870, 240],
+      panel: [820, 640, 320],
+      card: [1320, 415, 470],
+    };
+    const render = () => {
+      const [w, h, size] = sizes[format.value];
+      gallery.style.setProperty('--size', size + 'px');
+      gallery.replaceChildren();
+      for (const campaign of campaigns) {
+        const figure = document.createElement('figure');
+        const canvas = document.createElement('canvas');
+        const caption = document.createElement('figcaption');
+        const save = document.createElement('a');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.setAttribute('aria-label', campaign.caption);
+        drawCampaign(canvas.getContext('2d'), campaign, 0, 0, w, h);
+        save.download = 'atlas-' + campaign.id + '-' + format.value + '.png';
+        save.textContent = 'Save PNG';
+        save.href = '#';
+        save.addEventListener('click', () => {
+          save.href = canvas.toDataURL();
+        });
+        caption.append(campaign.title.join(' '), save);
+        figure.append(canvas, caption);
+        gallery.append(figure);
+      }
+    };
+    format.addEventListener('change', render);
+    render();
+  </script>
+</html>

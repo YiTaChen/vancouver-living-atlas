@@ -8,6 +8,10 @@ import { OBB } from 'three/addons/math/OBB.js';
 import { project } from './geo';
 import { triangleHeight } from './skytrain-station-floor';
 import { buildConcourseSigns } from './skytrain-concourse-signs';
+import { buildStationAdvertising } from './skytrain-advertising';
+import { waterfrontArcade } from './skytrain-waterfront-arcade';
+import { buildPassageFinishes } from './skytrain-passage-finishes';
+import { applyStationFinish, buildCanadaPlatformLighting } from './skytrain-station-finishes';
 import { buildStationWalkingSigns } from './skytrain-walking-signs';
 import {
   drawHoweSign,
@@ -815,6 +819,8 @@ export class SkyTrainStationOwner {
     new THREE.MeshBasicMaterial({ color: 0xb8c5cb }),
   );
   private passengerSigns: NonNullable<ReturnType<typeof buildStationWalkingSigns>>[] | null = null;
+  private readonly passageDetails: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
+  private posterWalls: StationPart[] = [];
   private readonly boardingMarker = new THREE.Group();
   private disposed = false;
   private benchSeatCache: readonly StationSeat[] | null = null;
@@ -946,16 +952,35 @@ export class SkyTrainStationOwner {
     this.buildBoardingMarker();
     this.group.updateMatrixWorld(true);
   }
-  /** Generate passenger-scale signs on approach; distant city stations keep no extra atlas textures. */
+  /** Allocate near details only while approaching or using this station. */
   showPassengerSigns(visible: boolean) {
-    if (!this.streetAccess || visible === (this.passengerSigns !== null)) return;
+    if ((visible && this.disposed) || visible === (this.passengerSigns !== null)) return;
     if (visible) {
       const banks = this.geometryData.authoredInterior
         ? buildConcourseSigns(this.geometryData, this.cutawayPlane)
-        : [buildStationWalkingSigns(this.streetAccess, this.cutawayPlane)];
+        : this.streetAccess
+          ? [buildStationWalkingSigns(this.streetAccess, this.cutawayPlane)]
+          : [];
       this.passengerSigns = banks.filter((bank) => bank !== null);
+      const arcade = waterfrontArcade(this.geometryData, this.cutawayPlane);
+      if (arcade) this.passengerSigns.push(arcade);
+      this.passengerSigns.push(
+        ...buildStationAdvertising(this.geometryData, this.cutawayPlane, this.posterWalls),
+      );
       for (const bank of this.passengerSigns) this.group.add(bank.mesh);
+      for (const build of [buildPassageFinishes, buildCanadaPlatformLighting]) {
+        const mesh = build(this.geometryData, this.cutawayPlane);
+        if (!mesh) continue;
+        this.passageDetails.push(mesh);
+        this.group.add(mesh);
+      }
     } else {
+      for (const mesh of this.passageDetails) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      this.passageDetails.length = 0;
       for (const bank of this.passengerSigns ?? []) {
         bank.mesh.removeFromParent();
         bank.geometry.dispose();
@@ -1813,6 +1838,15 @@ export class SkyTrainStationOwner {
       return;
     }
     const front = new THREE.PlaneGeometry(width, height);
+    // Canada Line name boards are centred on the structural pier in
+    // the packet. Mount each face on the outer skin so the type stays visible.
+    if (
+      this.data.id === 'waterfront' && text === 'Waterfront' &&
+      this.geometryData.parts.some((part) =>
+        /^waterfront-canada-column-\d+$/.test(part.id) &&
+        Math.hypot(part.position[0] - position[0], part.position[2] - position[2]) < 0.1,
+      )
+    ) front.translate(0, 0, 0.285);
     let geometry: THREE.BufferGeometry = front;
     if (!layout) {
       const back = front.clone().rotateY(Math.PI);
@@ -1904,6 +1938,7 @@ export class SkyTrainStationOwner {
               });
       this.resources.add(material);
       if (finish) this.resources.add(finish.texture);
+      else applyStationFinish(this.geometryData, name, material, this.resources);
       if (
         finish ||
         items.some((part) => part.renderFloorSurfaceId !== undefined)
@@ -2160,6 +2195,7 @@ export class SkyTrainStationOwner {
         mesh.name = 'geographic-entrance-and-concourse-support';
         this.resources.add(geometry);
         this.resources.add(material);
+        applyStationFinish(this.geometryData, 'floor', material, this.resources);
         this.group.add(mesh);
       }
     }
@@ -2801,6 +2837,11 @@ export class SkyTrainStationOwner {
         '#224e60',
       );
     }
+    // Use the final cut wall segments, after preserving every staircase and portal.
+    this.posterWalls = parts.filter(
+      (p) => p.material === 'wall' &&
+        (p.id.startsWith('platform-enclosure-') || p.id.startsWith('underground-') && p.id.includes('-side-')),
+    );
     const groups = new Map<string, StationPart[]>();
     for (const p of parts) {
       const list = groups.get(p.material) ?? [];
@@ -2827,6 +2868,7 @@ export class SkyTrainStationOwner {
               emissiveIntensity: name === 'glass' ? 0.3 : 0.25,
             });
       this.resources.add(material);
+      applyStationFinish(this.geometryData, name, material, this.resources);
       const mesh = new THREE.InstancedMesh(geometry, material, items.length);
       mesh.name = `station-instanced-${name}`;
       mesh.userData.stationPartIds = items.map((p) => p.id);
@@ -2914,6 +2956,7 @@ export class SkyTrainStationOwner {
     if (this.disposed) return;
     this.disposed = true;
     this.showPassengerSigns(false);
+    this.posterWalls = [];
     this.boardingDoorCache.clear();
     this.group.removeFromParent();
     this.group.traverse((o) => {
