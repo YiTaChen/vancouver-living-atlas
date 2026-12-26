@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { CityEngine } from './engine';
+import { walkMotion } from './walk-motion';
+import { safeTouchAxis } from './touch-input';
 import type { CityBusAssets } from './bus-assets';
 import type { BusRoute } from './city-buses';
 import type { PlacementPoint } from './placement-geometry';
@@ -33,6 +35,11 @@ import {
   type BusVisitPolicy,
   type BusVisitProfile,
 } from './bus-visit-policy';
+
+const passengerKey = (event: KeyboardEvent) =>
+  /^Key[WASD]$/.test(event.code)
+    ? event.code.slice(3).toLowerCase()
+    : (event.key ?? event.code ?? '').toLowerCase();
 
 const VISITOR = 'city-bus-visitor';
 const VEHICLE = 'parked-city-bus';
@@ -453,11 +460,9 @@ export class BusCabinVisit {
     if (!enabled) this.clearInput();
   }
   setTouchAxes(x: number, y: number) {
-    const axis = (v: number) =>
-      Number.isFinite(v) ? THREE.MathUtils.clamp(v, -1, 1) : 0;
     this.axes =
       this.aboard && this.inputEnabled && !this.passengerSeated
-        ? { x: axis(x), y: axis(y) }
+        ? { x: safeTouchAxis(x), y: safeTouchAxis(y) }
         : { x: 0, y: 0 };
   }
   clearInput = () => {
@@ -1183,38 +1188,41 @@ export class BusCabinVisit {
     );
     this.transfers.expire(this.elapsed);
     if (this.aboard) {
+      let walked = 0;
       if (
         !this.cabinSeat &&
         this.cabinFoot &&
         this.space &&
         this.inputEnabled
       ) {
-        const left = Number(this.keys.has('a') || this.keys.has('arrowleft')),
-          right = Number(this.keys.has('d') || this.keys.has('arrowright'));
-        this.yaw += (left - right - this.axes.x) * 1.65 * h;
-        const forward = THREE.MathUtils.clamp(
+        const forward =
           Number(this.keys.has('w') || this.keys.has('arrowup')) -
-            Number(this.keys.has('s') || this.keys.has('arrowdown')) +
-            this.axes.y,
-          -1,
-          1,
-        );
-        // Moving adopts the direction already visible through free look.
-        if (forward !== 0) {
+          Number(this.keys.has('s') || this.keys.has('arrowdown')) +
+          this.axes.y;
+        const right =
+          Number(this.keys.has('d')) - Number(this.keys.has('a')) + this.axes.x;
+        const turn =
+          Number(this.keys.has('arrowleft')) -
+          Number(this.keys.has('arrowright'));
+        if (forward || right) {
           this.yaw += this.lookYaw;
           this.lookYaw = 0;
         }
+        const { yaw, dx, dz } = walkMotion(
+          this.yaw,
+          forward,
+          right,
+          turn,
+          1.6,
+          h,
+        );
+        this.yaw = yaw;
         const previous = this.cabinFoot;
-        this.cabinFoot = this.space.walk(
-          previous,
-          Math.sin(this.yaw) * forward * 1.6 * h,
-          Math.cos(this.yaw) * forward * 1.6 * h,
-        );
-        this.walkDistance += Math.hypot(
-          ...this.cabinFoot.map((v, i) => v - previous[i]),
-        );
+        this.cabinFoot = this.space.walk(previous, dx, dz);
+        walked = Math.hypot(...this.cabinFoot.map((v, i) => v - previous[i]));
+        this.walkDistance += walked;
       }
-      this.updateCamera();
+      this.updateCamera(walked);
     } else {
       const floor = this.walkingFloor();
       if (floor) this.synchronizeWalkingFloor(floor);
@@ -1714,7 +1722,7 @@ export class BusCabinVisit {
       passengerCapable: !!this.contract?.capabilities.passengerCapable,
     };
   }
-  private updateCamera() {
+  private updateCamera(walked = 0) {
     if (!this.owner || !this.aboard || !this.cabinFoot || !this.space) return;
     const local = this.cabinSeat?.position ?? this.cabinFoot;
     const localEye = new THREE.Vector3(...local);
@@ -1766,11 +1774,7 @@ export class BusCabinVisit {
         this.avatarSeated = this.passengerSeated;
       }
       nav.walker.group.visible = false; // Ordinary first-person self hiding.
-      nav.walker.update?.(
-        this.walkDistance,
-        !this.passengerSeated &&
-          (this.keys.has('w') || this.keys.has('s') || this.axes.y !== 0),
-      );
+      nav.walker.update?.(this.walkDistance, walked > 0.0001);
     }
   }
   private resetPassenger() {
@@ -1916,7 +1920,7 @@ export class BusCabinVisit {
         ))
     )
       return;
-    const key = event.key.toLowerCase();
+    const key = passengerKey(event);
     if (
       key === ' ' &&
       event.target instanceof Element &&
@@ -1943,7 +1947,7 @@ export class BusCabinVisit {
     if (!event.repeat || this.keys.has(key)) this.keys.add(key);
   };
   private keyUp = (event: KeyboardEvent) => {
-    this.keys.delete(event.key.toLowerCase());
+    this.keys.delete(passengerKey(event));
   };
   private blur = () => {
     this.clearInput();

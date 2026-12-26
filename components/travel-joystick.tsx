@@ -243,6 +243,9 @@ export function TravelJoystick({
           if (event.pointerId === pointer.current) releaseStick();
         }}
         onKeyDown={(event) => {
+          // Let the active walking controller track the entire chord, even
+          // when the stick has focus. Arrows shouldn't replace touch input.
+          if (mode === 'walk') return;
           const keys: Record<string, [number, number]> = {
             ArrowUp: [0, 1],
             ArrowDown: [0, -1],
@@ -256,13 +259,18 @@ export function TravelJoystick({
           }
         }}
         onKeyUp={(event) => {
+          if (mode === 'walk') return;
           if (event.key.startsWith('Arrow')) {
             event.preventDefault();
             event.stopPropagation();
             reset();
           }
         }}
-        onBlur={reset}
+        onBlur={() => {
+          // A second finger looking around focuses the canvas. The captured
+          // thumb still owns the stick until release, cancellation or window blur.
+          if (mode !== 'walk' || pointer.current === null) reset();
+        }}
       >
         <span className="stick-cross" aria-hidden="true" />
         <span ref={knob} className="stick-knob" aria-hidden="true" />

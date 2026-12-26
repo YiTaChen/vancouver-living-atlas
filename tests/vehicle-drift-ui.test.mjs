@@ -178,6 +178,49 @@ function drift(h, onHeld, extra = {}) {
   return { wrapper, owner, node: () => owner.tree };
 }
 
+test('walking stick leaves arrow chords to the active controller and retains a pointer when the canvas takes focus', () => {
+  const h = setup(),
+    moves = [];
+  const { TravelJoystick } = h.load('travel-joystick');
+  const host = h.mount(TravelJoystick, {
+    mode: 'walk',
+    label: 'Move',
+    brakeLabel: '',
+    onMove: (x, y) => moves.push([x, y]),
+    onBrake() {},
+  });
+  const { props } = find(
+    host.tree,
+    (node) => node.props.className === 'travel-joystick',
+  );
+  const keyEvent = (key) => ({
+    key,
+    preventDefault: () => assert.fail('navigation must receive ' + key),
+    stopPropagation: () => assert.fail('navigation must receive ' + key),
+  });
+  for (const [first, second] of [
+    ['ArrowUp', 'ArrowRight'],
+    ['ArrowLeft', 'ArrowDown'],
+  ]) {
+    props.onKeyDown?.(keyEvent(first));
+    props.onKeyDown?.(keyEvent(second));
+    props.onKeyUp?.(keyEvent(second));
+    props.onKeyUp?.(keyEvent(first));
+  }
+  assert.equal(moves.length, 0, 'arrow keys never overwrite the analog axes');
+  props.onPointerDown(event(11));
+  assert.ok(moves.at(-1)[1] > 0.9);
+  props.onBlur?.();
+  props.onKeyUp?.(keyEvent('ArrowLeft'));
+  props.onPointerUp(event(22));
+  assert.ok(moves.at(-1)[1] > 0.9, 'the look finger cannot stop forward input');
+  props.onPointerMove(event(11, { clientX: 96 }));
+  assert.ok(moves.at(-1).every((axis) => axis > 0));
+  props.onPointerUp(event(11));
+  assert.deepEqual(moves.at(-1), [0, 0]);
+  host.unmount();
+});
+
 test('mobile steering/throttle stays held while an independent drift pointer is pressed and cancelled', () => {
   const h = setup(),
     moves = [],

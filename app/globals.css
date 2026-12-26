@@ -984,6 +984,31 @@ a {
 .travel-camera-card strong {
   font-weight: 500;
 }
+.walk-look {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  margin-top: 10px;
+  border: 1px solid #dce7a24a;
+  border-radius: 8px;
+  background: #dce7a211;
+  color: #e2edb5;
+  font-size: 12px;
+}
+.walk-look kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.walk-look:hover, .walk-look[aria-pressed='true'] {
+  color: #142d36;
+  background: #dce7a2;
+}
 .travel-camera-card p {
   margin: 8px 0 0;
   color: #a5c0bd;

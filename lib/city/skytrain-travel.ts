@@ -33,6 +33,7 @@ import {
 } from './skytrain-ride-path';
 import type { SkyTrainTravelSnapshot } from './skytrain-travel-types';
 import { safeTouchAxis } from './touch-input';
+import { walkMotion } from './walk-motion';
 import { clampTravelPitch } from './travel-camera-collision';
 import { setMainSkyTrainGuideway } from './skytrain-guideway-clearance';
 import type { InteractionCandidate } from './proximity-interactions';
@@ -923,6 +924,27 @@ export class SkyTrainTravel {
     this.train.group.quaternion.fromArray(world.quaternion);
     this.train.resetCarFrames();
   }
+  /** Input stays in the visible passenger frame, including a moving car.
+   * Looking around at rest must not reorient the seated or standing avatar. */
+  protected passengerMotion(speed: number, dt: number) {
+    const forward =
+      Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) -
+      Number(this.keys.has('KeyS') || this.keys.has('ArrowDown')) +
+      this.axes.y;
+    const right =
+      Number(this.keys.has('KeyD')) -
+      Number(this.keys.has('KeyA')) +
+      this.axes.x;
+    const turn =
+      Number(this.keys.has('ArrowLeft')) - Number(this.keys.has('ArrowRight'));
+    if (forward || right) {
+      this.yaw += this.lookYaw;
+      this.lookYaw = 0;
+    }
+    const motion = walkMotion(this.yaw, forward, right, turn, speed, dt);
+    this.yaw = motion.yaw;
+    return motion;
+  }
   update(dt: number) {
     if (
       !this.active ||
@@ -988,20 +1010,9 @@ export class SkyTrainTravel {
       this.foot &&
       this.inputEnabled
     ) {
-      const left = Number(this.keys.has('KeyA') || this.keys.has('ArrowLeft')),
-        right = Number(this.keys.has('KeyD') || this.keys.has('ArrowRight'));
-      this.yaw += (left - right - this.axes.x) * 1.65 * dt;
-      const forward =
-        Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) -
-        Number(this.keys.has('KeyS') || this.keys.has('ArrowDown')) +
-        this.axes.y;
-      const amount = THREE.MathUtils.clamp(forward, -1, 1) * 2.5 * dt;
+      const { dx, dz } = this.passengerMotion(2.5, dt);
       const before = this.foot.position;
-      this.foot = this.owner.walk(
-        this.foot,
-        Math.sin(this.yaw) * amount,
-        Math.cos(this.yaw) * amount,
-      );
+      this.foot = this.owner.walk(this.foot, dx, dz);
       this.walkDistance += distance(before, this.foot.position);
       const candidates = this.owner.data.platforms.filter(
         (p) => p.surfaceId === this.foot!.surfaceId,
@@ -1034,22 +1045,10 @@ export class SkyTrainTravel {
       !this.passengerSeated &&
       this.inputEnabled
     ) {
-      const left = Number(this.keys.has('KeyA') || this.keys.has('ArrowLeft'));
-      const right = Number(
-        this.keys.has('KeyD') || this.keys.has('ArrowRight'),
-      );
-      this.yaw += (left - right - this.axes.x) * 1.65 * dt;
-      const forward =
-        Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) -
-        Number(this.keys.has('KeyS') || this.keys.has('ArrowDown')) +
-        this.axes.y;
-      const amount = THREE.MathUtils.clamp(forward, -1, 1) * 1.8 * dt;
+      const { dx, dz } = this.passengerMotion(1.8, dt);
       this.cabinFoot =
-        this.train.passengerSpace?.walk(
-          this.cabinFoot,
-          Math.sin(this.yaw) * amount,
-          Math.cos(this.yaw) * amount,
-        ) ?? this.cabinFoot;
+        this.train.passengerSpace?.walk(this.cabinFoot, dx, dz) ??
+        this.cabinFoot;
     }
     this.updateCamera();
   }

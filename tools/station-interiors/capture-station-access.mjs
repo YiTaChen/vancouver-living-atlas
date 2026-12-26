@@ -40,20 +40,10 @@ export async function captureStationEntrances(
         }
         travel.distanceView = 4;
         travel.pitch = -0.2;
-        travel.lookYaw = 0;
-        const heading = Math.atan2(
-          -entry.localDirection[0],
-          -entry.localDirection[2],
-        );
-        for (let count = 0; count < 100; count++) {
-          const turn = Math.atan2(
-            Math.sin(heading - travel.yaw),
-            Math.cos(heading - travel.yaw),
-          );
-          if (Math.abs(turn) < 1e-6) break;
-          travel.setTouchAxes(-Math.sign(turn), 0);
-          travel.update(Math.min(0.1, Math.abs(turn) / 1.65));
-        }
+        // Face out through the doorway before pushing the joystick forward.
+        travel.lookYaw =
+          Math.atan2(-entry.localDirection[0], -entry.localDirection[2]) -
+          travel.yaw;
         let walked = 0,
           maxStep = 0;
         travel.setTouchAxes(0, 1);

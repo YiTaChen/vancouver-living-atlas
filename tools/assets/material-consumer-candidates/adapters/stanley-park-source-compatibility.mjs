@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { projectBeforeWalkControls } from './walk-source-compatibility.mjs';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
 // Navigation's full integrated source and the preceding PR #55 source are both
@@ -12,11 +13,13 @@ const priorHash =
 const label = 'Stanley Park obstacle navigation';
 
 export function projectBeforeStanleyPark(path, source) {
+  const walk = projectBeforeWalkControls(path, source);
+  source = walk.source;
   if (
     path !== 'lib/city/navigation.ts' ||
     !source.includes('StanleyParkObstacleIndex')
   )
-    return { source, reviewed: [] };
+    return walk;
   assert.equal(
     sha(source),
     parkHash,
@@ -39,5 +42,5 @@ export function projectBeforeStanleyPark(path, source) {
     priorHash,
     'Stanley Park projection must restore the exact Central Library release',
   );
-  return { source: projected, reviewed: [label] };
+  return { source: projected, reviewed: [...walk.reviewed, label] };
 }

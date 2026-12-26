@@ -57,23 +57,11 @@ export function walkBusTo(visit, matches, maxNodes = 12000) {
     const point = local(),
       dx = target[0] - point[0],
       dz = target[2] - point[2];
-    const desired = Math.atan2(dx, dz);
-    let delta = Math.atan2(
-      Math.sin(desired - visit.yaw),
-      Math.cos(desired - visit.yaw),
-    );
-    while (Math.abs(delta) > 1e-7) {
-      visit.setTouchAxes(-Math.sign(delta), 0);
-      visit.update(Math.min(0.05, Math.abs(delta) / 1.65));
-      delta = Math.atan2(
-        Math.sin(desired - visit.yaw),
-        Math.cos(desired - visit.yaw),
-      );
-    }
+    const heading = Math.atan2(dx, dz) - visit.yaw - visit.lookYaw;
+    visit.setTouchAxes(-Math.sin(heading), Math.cos(heading));
     let remaining = Math.hypot(dx, dz);
     while (remaining > 1e-7) {
       const dt = Math.min(0.05, remaining / 1.6);
-      visit.setTouchAxes(0, 1);
       visit.update(dt);
       remaining -= dt * 1.6;
     }

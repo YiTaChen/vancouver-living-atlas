@@ -469,6 +469,49 @@ test('boarding enters the physical aisle; nearby sitting uses metadata and look 
   }
 });
 
+test('bus walking keeps diagonal speed and heading while dragging with physical W+D held', async () => {
+  const f = await fixture();
+  try {
+    await f.visit.prepare();
+    open(f.visit);
+    assert(f.visit.board());
+    const send = (type, props) => {
+      const event = new Event(type, { cancelable: true });
+      Object.defineProperty(event, 'target', { value: f.canvas });
+      Object.assign(event, props);
+      f.win.dispatchEvent(event);
+    };
+    const forward = () =>
+      f.city.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+    const start = f.city.navigation.position.clone();
+    send('keydown', { code: 'KeyW', key: 'w' });
+    send('keydown', { code: 'KeyD', key: 'в' });
+    send('pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    send('pointermove', { pointerId: 1, clientX: 35, clientY: 0 });
+    const look = forward();
+    const right = look.clone().cross(new THREE.Vector3(0, 1, 0));
+    f.visit.update(0.04);
+    const step = f.city.navigation.position.clone().sub(start).setY(0);
+    assert(Math.abs(step.length() - 1.6 * 0.04) < 1e-6);
+    assert(step.normalize().dot(look.clone().add(right).normalize()) > 0.99999);
+    assert(look.dot(forward()) > 0.99999);
+    send('keyup', { code: 'KeyD', key: 'd' });
+    send('keyup', { code: 'KeyW', key: 'w' });
+    send('pointerup', { pointerId: 1 });
+    const stopped = f.city.navigation.position.clone();
+    f.visit.setTouchAxes(-1, 0);
+    f.visit.update(0.02);
+    const sidestep = f.city.navigation.position
+      .clone()
+      .sub(stopped)
+      .setY(0);
+    assert(sidestep.normalize().dot(right) < -0.99999);
+    assert(look.dot(forward()) > 0.99999);
+  } finally {
+    f.visit.dispose();
+  }
+});
+
 test('boarding rejects remote, boat, protected floors and actual doorway blockers', async () => {
   const f = await fixture();
   try {

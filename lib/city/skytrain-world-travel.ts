@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { runSteps } from './startup-steps';
 import { SkyTrainTravel } from './skytrain-travel';
+import { walkBodyYaw } from './walk-motion';
 import type { SoundscapeTrain } from './soundscape-policy';
 import type { PlacementPoint } from './placement-geometry';
 import type { CityEngine } from './engine';
@@ -134,6 +135,7 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     frame: THREE.Object3D;
     foot: THREE.Vector3;
     seated: boolean;
+    bodyYaw?: number;
     arm?: number;
     eyeY?: number;
   };
@@ -1645,41 +1647,15 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     if (this.active && this.city.settings.mode === 'walk') {
       if (nav) nav.mode = 'orbit';
       if (!this.passengerSeated && this.inputEnabled) {
-        const turn =
-          Number(this.keys.has('KeyA') || this.keys.has('ArrowLeft')) -
-          Number(this.keys.has('KeyD') || this.keys.has('ArrowRight')) -
-          this.axes.x;
-        this.yaw += turn * 1.65 * dt;
-        const forward = THREE.MathUtils.clamp(
-            Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) -
-              Number(this.keys.has('KeyS') || this.keys.has('ArrowDown')) +
-              this.axes.y,
-            -1,
-            1,
-          ),
-          amount = forward * (this.aboard ? 1.8 : 2.5) * dt;
-        // Free look stays independent at rest. Walking adopts that visible
-        // heading without moving the camera to the opposite side of the body.
-        if (forward !== 0 && this.lookYaw !== 0) {
-          this.yaw += this.lookYaw;
-          this.lookYaw = 0;
-        }
+        const { dx, dz } = this.passengerMotion(this.aboard ? 1.8 : 2.5, dt);
         if (this.aboard && this.cabinFoot) {
           const before = this.cabinFoot;
           this.cabinFoot =
-            this.train.passengerSpace?.walk(
-              this.cabinFoot,
-              Math.sin(this.yaw) * amount,
-              Math.cos(this.yaw) * amount,
-            ) ?? this.cabinFoot;
+            this.train.passengerSpace?.walk(before, dx, dz) ?? before;
           this.walkDistance += separation(before, this.cabinFoot);
         } else if (this.owner && this.foot) {
           const before = this.foot.position;
-          this.foot = this.owner.walk(
-            this.foot,
-            Math.sin(this.yaw) * amount,
-            Math.cos(this.yaw) * amount,
-          );
+          this.foot = this.owner.walk(this.foot, dx, dz);
           this.walkDistance += separation(before, this.foot.position);
           const platform = this.platformAtFoot();
           this.level = platform ? 'platform' : 'concourse';
@@ -1957,10 +1933,23 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     const pose = this.cameraPose,
       movement = foot.clone().sub(pose.foot);
     pose.foot.copy(foot);
+    // Use local foot travel, never the train's motion or the camera arm.
+    // Pointer events redraw at dt=0 between steps without resetting the gait.
+    if (seat || !third) pose.bodyYaw = this.yaw;
+    else if (dt > 0)
+      pose.bodyYaw = walkBodyYaw(
+        pose.bodyYaw ?? this.yaw,
+        this.yaw,
+        movement.x,
+        movement.z,
+        dt,
+      );
     const bodyUp = UP.clone().applyQuaternion(bodyQuaternion),
       avatarQuaternion = bodyQuaternion
         .clone()
-        .multiply(new THREE.Quaternion().setFromAxisAngle(UP, this.yaw)),
+        .multiply(
+          new THREE.Quaternion().setFromAxisAngle(UP, pose.bodyYaw ?? this.yaw),
+        ),
       pivot = feet
         .clone()
         .addScaledVector(bodyUp, seat ? seat.seatHeight + 0.43 : 1.13),
