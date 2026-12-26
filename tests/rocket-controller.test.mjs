@@ -2102,3 +2102,143 @@ test('skipping recovery hands off the repair view once and lets the player leave
   assert.equal(e.settings.mode, 'walk');
   assert.deepEqual(e.camera.position.toArray(), [400, 2, 11]);
 });
+
+test('a single broadcast follows the separated hardware while the upper stage stays in flight, then returns exactly once', async (t) => {
+  const { controller: c, engine: e } = setup(t);
+  const night = { value: 0.5 };
+  e.uniforms = { night };
+  let running = true;
+  e.clock = { snapshot: () => ({ running }) };
+  e.setClock = (patch) => {
+    running = patch.running;
+  };
+  for (const kind of ['small', 'large', 'super-heavy']) {
+    const portrait = kind === 'large';
+    e.camera.aspect = portrait ? 390 / 844 : 16 / 9;
+    e.season = {
+      snow: portrait,
+      snowfall: 62,
+      accumulation: 74,
+      christmas: false,
+    };
+    c.beginPlacement(kind);
+    c.startBroadcast();
+    await tick();
+    assert.equal(c.state.support.kind, 'platform');
+    assert.equal(c.snapshot.broadcast, true);
+    assert.equal(running, false);
+    assert.equal(c.snapshot.loaded, true);
+    assert.equal(c.pad.group.parent, e.scene);
+    advanceUntil(c, () => c.snapshot.phase === 'ready');
+    c.launch();
+    let last = -Infinity;
+    const shots = new Set(),
+      returning = new Set();
+    let startHeight,
+      endHeight,
+      peak = false,
+      deployed = false,
+      contact = false;
+    for (let i = 0; i < 3800 && c.active; i++) {
+      c.update(1 / 24);
+      if (!c.active) break;
+      const s = c.snapshot;
+      const cam = c.wasSpace ? c.space.camera : e.camera;
+      assert(cam.position.toArray().every(Number.isFinite));
+      assert(cam.quaternion.toArray().every(Number.isFinite));
+      assert(
+        s.missionTime >= last - 0.02,
+        kind + ' mission clock ' + s.missionTime + ' after ' + last,
+      );
+      last = s.missionTime;
+      if (s.recoveryPhase) {
+        returning.add(s.recoveryPhase);
+        assert.equal(s.boosterCaught, true);
+        assert.equal(c.recovery.frame.booster, false);
+        continue;
+      }
+      if (s.liveBooster) {
+        startHeight ??= c.state.altitude;
+        endHeight = c.state.altitude;
+        contact ||= c.boosterCut.frame.load > 0;
+        assert.equal(s.phase, 'flight');
+        assert.equal(c.model.upper.visible, false);
+      } else {
+        shots.add(s.shot);
+        peak ||= s.maxQ;
+        if (s.deploying) {
+          deployed ||= c.payload.rig.getObjectByName(
+            'Gold insulated optical bus',
+          ).parent.visible;
+        }
+        if (s.boosterCaught) {
+          assert.equal(c.model.upper.visible, true);
+          assert.equal(c.model.group.parent, c.space.scene);
+          assert.equal(c.model.group.scale.x, 1e-5);
+        }
+      }
+    }
+    assert.equal(c.active, false);
+    assert(peak && contact && deployed);
+    assert(endHeight - startHeight > 15000);
+    for (const shot of [
+      'pad',
+      'engine',
+      'liftoff',
+      'track',
+      'onboard',
+      'staging',
+      'upper',
+      'orbit',
+      'payload',
+    ])
+      assert(shots.has(shot), kind + ' ' + shot);
+    assert.equal(shots.has('sides'), kind === 'super-heavy');
+    assert.deepEqual(
+      [...returning],
+      ['turn', 'coast', 'entry', 'approach', 'landing', 'landed'],
+    );
+    assert.equal(e.settings.mode, 'orbit');
+    assert.equal(e.controls.enabled, true);
+    assert.equal(c.pad, null);
+    assert.equal(c.snapshot.broadcast, false);
+    assert.equal(running, true);
+    assert.equal(e.season.snow, portrait);
+  }
+});
+
+test('leaving coverage mid-catch restores the actual upper stage, inputs and a previously paused city clock', async (t) => {
+  const { controller: c, engine: e } = setup(t);
+  e.clock = { snapshot: () => ({ running: false }) };
+  e.setClock = () => assert.fail('paused clock should stay paused');
+  c.beginPlacement('super-heavy');
+  c.startBroadcast();
+  await tick();
+  advanceUntil(c, () => c.snapshot.phase === 'ready');
+  c.setLens('onboard');
+  c.toggleFeed();
+  assert.equal(c.snapshot.shot, 'onboard');
+  assert(c.snapshot.cleanFeed);
+  c.setLens('director');
+  c.launch();
+  advanceUntil(c, () => c.boosterCut?.frame.time > 5, 75);
+  const rig = c.boosterCut.hardware;
+  c.setBroadcast(false);
+  c.update(1 / 30);
+  assert.equal(rig.ship.parent, null);
+  assert.equal(c.model.upper.visible, true);
+  assert.equal(c.snapshot.phase, 'flight');
+  assert.equal(c.snapshot.liveBooster, false);
+  assert.equal(c.snapshot.cleanFeed, false);
+  assert.equal(c.renderSpace(), true);
+  assert(c.model.strapOns.every((o) => o.parent === c.model.group));
+  advanceUntil(c, () => c.snapshot.phase === 'space', 68);
+  c.returnToEarth();
+  assert.equal(c.snapshot.recoveryPhase, 'booster');
+  const eye = c.space.camera.position.clone();
+  c.zoom(1.25);
+  c.update(0);
+  assert(c.space.camera.position.length() > eye.length() * 1.2);
+  c.returnToCity();
+  assert.equal(c.active, false);
+});

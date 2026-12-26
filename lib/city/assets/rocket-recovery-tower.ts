@@ -14,7 +14,7 @@ const sides = [-1, 1];
 const hinge = -2.66,
   rail = 1.51;
 
-function platform(
+export function platform(
   b: RecoveryParts,
   lights: RecoveryParts,
   snow: RecoveryParts,
@@ -110,7 +110,7 @@ function platform(
   }
 }
 
-function tower(
+export function tower(
   b: RecoveryParts,
   lights: RecoveryParts,
   snow: RecoveryParts,
@@ -204,7 +204,7 @@ function tower(
   beacons.tube(0xff3721, [back, top + 1.68, 0], 0.075, 0.14);
 }
 
-function jaw(
+export function jaw(
   metal: THREE.Material,
   lamps: THREE.Material,
   carriage: THREE.Group,
@@ -250,7 +250,14 @@ function jaw(
   return arm;
 }
 
-export function recoveryTower(parent: THREE.Group, r: number, catchY: number) {
+export const towerRoof = (heightInRadii: number) => heightInRadii * 1.081;
+
+export function recoveryTower(
+  parent: THREE.Group,
+  r: number,
+  catchY: number,
+  height: number,
+) {
   const metal = recoveryMetal(),
     lamps = new THREE.MeshBasicMaterial({
       vertexColors: true,
@@ -271,7 +278,7 @@ export function recoveryTower(parent: THREE.Group, r: number, catchY: number) {
     snow = new RecoveryParts(),
     beacons = new RecoveryParts();
   platform(b, lights, snow, r);
-  tower(b, lights, snow, beacons, catchY / r + 1.9);
+  tower(b, lights, snow, beacons, towerRoof(height / r));
   b.mesh(base, 'Atlas inlet recovery tower and concrete seawall', metal);
   lights.mesh(base, 'Tower and apron lights', lamps);
   beacons.mesh(base, 'Aviation beacons', beacon);
