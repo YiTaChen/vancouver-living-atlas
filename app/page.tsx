@@ -3525,7 +3525,11 @@ function Home() {
         </div>
         {!skyTrainActive && (
           <p>
-            {settings.mode === 'orbit' ? tr('orbitHelp') : tr('escapeHelp')}
+            {settings.mode === 'orbit'
+              ? tr('orbitHelp')
+              : walkLook.locked
+                ? tr('mouseLookActive')
+                : tr('escapeHelp')}
           </p>
         )}
       </footer>

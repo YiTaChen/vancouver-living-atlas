@@ -970,6 +970,35 @@ test('walk keys move relative to the view without steering or gaining diagonal s
     nav.destroy();
   }));
 
+test('a glancing walk keeps only motion parallel to a facade and stops at obstacles', () => {
+  const { nav, e } = navigationFixture();
+  e.data.bridgeSurfaces = [];
+  nav.startAt('walk', { ...cameraPoint(), x: 20, z: 19.95, yaw: 0 });
+  nav.collisions.set('0,0', [[[[10,20],[30,20],[30,30],[10,30],[10,20]]]]);
+  nav.move(0.1, 0.1);
+  assert.equal(nav.position.x, 20.1);
+  assert.equal(nav.position.z, 19.95);
+  const alongWall = nav.position.clone();
+  nav.move(0, 0.15);
+  assert(nav.position.equals(alongWall));
+  e.streetFurniture = { blocked: (x) => x > 20.15 };
+  nav.move(0.1, 0.1);
+  assert(nav.position.equals(alongWall));
+  nav.destroy();
+});
+
+test('a walk against a diagonal building follows the wall instead of a world axis', () => {
+  const { nav, e } = navigationFixture();
+  e.data.bridgeSurfaces = [];
+  nav.startAt('walk', { ...cameraPoint(), x: 20, z: 19.95, yaw: 0 });
+  nav.collisions.set('0,0', [[[[10,10],[30,30],[10,30],[10,10]]]]);
+  nav.move(0, 0.2);
+  assert(Math.abs(nav.position.x - 20.1) < 1e-8);
+  assert(Math.abs(nav.position.z - 20.05) < 1e-8);
+  assert(nav.clearGround(nav.position.x, nav.position.z));
+  nav.destroy();
+});
+
 test('turn while advancing follows the same arc at 20, 60 and 120 Hz; release does not coast', () => {
   const { nav } = navigationFixture();
   const destinations = [];

@@ -1206,7 +1206,7 @@ export class StreetNavigation {
     // A full-speed step can otherwise jump straight across a thin physical rail.
     const nearParkBarrier = this.parkObstacles?.near(this.position.x, this.position.z) ||
       this.parkObstacles?.near(this.position.x + dx, this.position.z + dz);
-    const maxStep = nearParkBarrier ? 0.15 : nearPublicFloor ? 0.3 : 1.5;
+    const maxStep = nearParkBarrier ? 0.15 : nearPublicFloor || this.mode === 'walk' ? 0.3 : 1.5;
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / maxStep));
     for (let i = 0; i < steps; i++) {
       const x = this.position.x + dx / steps,
@@ -1259,12 +1259,58 @@ export class StreetNavigation {
         this.surface = deck === undefined ? 'ground' : 'bridge';
         this.surfaceId = undefined;
         this.surfaceLayer = undefined;
+      } else if (
+        this.mode === 'walk' && this.surface === 'ground' &&
+        (!this.surfaceId || this.surfaceId === 'ground') &&
+        !nearPublicFloor && !nearParkBarrier && this.slideAlongFacade(x, z, index)
+      ) {
+        continue;
       } else {
         this.impactBuilding(x,z,driftedMove ? [dx,dz] : undefined);
         this.speed = 0;
         break;
       }
     }
+  }
+  // Project a blocked pedestrian step onto the first wall it actually crosses.
+  // Vancouver's diagonal streets make independent X/Z retries particularly jerky.
+  private slideAlongFacade(x: number, z: number, index?: TravelSurfaceIndex) {
+    const buildings = this.collisions.get(Math.floor(x / 80) + ',' + Math.floor(z / 80));
+    if (!buildings) return false;
+    const from = this.position;
+    const dx = x - from.x, dz = z - from.z;
+    let first = Infinity, slideX = 0, slideZ = 0;
+    for (const polygon of buildings) {
+      if (!inPolygon([x, z], polygon)) continue;
+      for (const ring of polygon) {
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i], b = ring[(i + 1) % ring.length];
+          const vx = b[0] - a[0], vz = b[1] - a[1];
+          const cross = dx * vz - dz * vx;
+          if (Math.abs(cross) < 1e-10) continue;
+          const ax = a[0] - from.x, az = a[1] - from.z;
+          const t = (ax * vz - az * vx) / cross;
+          const u = (ax * dz - az * dx) / cross;
+          if (t < 0 || t > 1 || t >= first || u < 0 || u > 1) continue;
+          first = t;
+          const along = (dx * vx + dz * vz) / (vx * vx + vz * vz);
+          slideX = vx * along;
+          slideZ = vz * along;
+        }
+      }
+    }
+    if (Math.hypot(slideX, slideZ) < 1e-6) return false;
+    const sx = from.x + slideX, sz = from.z + slideZ;
+    // Stay on ordinary ground. Doors, decks and protected paths keep their
+    // own collision rules, and a second wall at a corner still stops the step.
+    if (
+      libraryFoot(this, sx, sz) !== undefined ||
+      this.e.interiors?.height(sx, sz) !== undefined ||
+      index?.lookup(sx, sz).length ||
+      this.reachableDeck(sx, sz) !== undefined || this.blocked(sx, sz)
+    ) return false;
+    from.set(sx, this.roadHeight(sx, sz), sz);
+    return true;
   }
   private impactBuilding(x:number,z:number,travel?:readonly [number,number]) {
     if(this.mode!=='drive'||!this.condition||Math.abs(this.speed)<.3)return;
