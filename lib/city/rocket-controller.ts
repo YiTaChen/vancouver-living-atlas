@@ -120,6 +120,8 @@ export class RocketController {
   private readonly director = new MissionCamera();
   private broadcast = false;
   private cleanFeed = false;
+  private toolsUntil = 0;
+  private returnAt = COAST_SECONDS;
   private resumeClock = false;
   private lens: BroadcastLens = 'director';
   private boosterCut: RocketReturn | null = null;
@@ -252,6 +254,7 @@ export class RocketController {
         (returning.time - returnStart) / (RECOVERY_DURATION - returnStart),
       broadcast: this.broadcast,
       cleanFeed: this.cleanFeed,
+      showFeedTools: this.cleanFeed && this.clock < this.toolsUntil,
       lens: this.lens,
       shot: this.broadcast && s ? flightShot(s, this.lens) : undefined,
       missionTime: s
@@ -415,6 +418,7 @@ export class RocketController {
   toggleFeed() {
     if (!this.broadcast) return;
     this.cleanFeed = !this.cleanFeed;
+    this.toolsUntil = 0;
     this.notify();
   }
   private finishCut() {
@@ -452,6 +456,9 @@ export class RocketController {
       return;
     if (on) {
       this.broadcast = true;
+      this.returnAt =
+        COAST_SECONDS +
+        (this.state?.phase === 'space' ? this.state.phaseElapsed : 0);
       this.view = 'chase';
       this.auto = true;
       this.spaceFocus = 'rocket';
@@ -2084,7 +2091,7 @@ export class RocketController {
     if (
       this.broadcast &&
       s.phase === 'space' &&
-      s.phaseElapsed >= COAST_SECONDS
+      s.phaseElapsed >= this.returnAt
     ) {
       this.returnToEarth();
       return;
@@ -2335,10 +2342,27 @@ export class RocketController {
     if (this.damageFocus) this.e.controls.target.copy(this.damageFocus);
     else this.e.controls.target.copy(p).y += config.height * 0.4;
     this.cabin.visible = this.view === 'first';
-    if (
-      (s.altitude >= 15000 || (this.broadcast && s.flightElapsed > 21.6)) &&
-      this.space
-    ) {
+    // The director cuts to the high-altitude set just before hot staging.
+    // Keep that camera live if a player changes views in the crossover band.
+    // A manual descent or abort must hand the model and cabin back to the city.
+    const highAltitude =
+      s.altitude >= 15000 ||
+      (s.phase === 'flight' &&
+        s.altitude >= 9000 &&
+        (this.wasSpace || (this.broadcast && s.flightElapsed > 21.6)));
+    if (!highAltitude && this.wasSpace) {
+      this.e.scene.add(this.model.group);
+      this.model.group.position.copy(p);
+      this.model.group.scale.setScalar(1);
+      this.model.light.visible = true;
+      camera.add(this.cabin);
+      this.cabin.scale.setScalar(1);
+      this.wasSpace = false;
+      this.spaceFocus = 'rocket';
+      this.focusTransition = false;
+      this.e.renderer.shadowMap.needsUpdate = true;
+    }
+    if (highAltitude && this.space) {
       if (!this.wasSpace) {
         this.space.scene.add(this.model.group);
         this.model.group.position.set(0, 0, 0);
@@ -2501,6 +2525,17 @@ export class RocketController {
       tap =
         !!p && !p.moved && !this.gestureHadMultiple && this.pointers.size === 1;
     this.pointers.delete(ev.pointerId);
+    // A deliberate tap brings back the toolbar. A filmed camera move,
+    // pinch, wheel or keyboard lens change must leave the clean feed clean.
+    if (
+      tap &&
+      this.cleanFeed &&
+      this.inputEnabled &&
+      Math.hypot(ev.clientX - p!.sx, ev.clientY - p!.sy) < 8
+    ) {
+      this.toolsUntil = this.clock + 2.3;
+      this.notify();
+    }
     if (
       tap &&
       this.placing &&

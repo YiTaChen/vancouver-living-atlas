@@ -1518,3 +1518,27 @@ test('broadcast launches from placement without replacing manual play or the sta
     host.unmount();
   }
 });
+
+test('opening the feed from mobile options closes the blocking sheet before camera input is enabled', () => {
+  const events = [];
+  const { host, props, calls } = setup(
+    { phase: 'flight', auto: true },
+    {
+      touch: true,
+      optionsOpen: true,
+      controlsEnabled: false,
+      onCloseOptions: () => events.push('close'),
+    },
+  );
+  findClass(host, 'mission-enable').props.onClick();
+  assert.deepEqual(events, ['close']);
+  assert.deepEqual(calls.at(-1), ['setBroadcast', true]);
+  host.render({
+    ...props,
+    optionsOpen: false,
+    controlsEnabled: true,
+    snapshot: { ...props.snapshot, broadcast: true },
+  });
+  assert.deepEqual(calls.at(-1), ['setInputEnabled', true]);
+  host.unmount();
+});

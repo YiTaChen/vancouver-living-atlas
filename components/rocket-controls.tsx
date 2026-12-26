@@ -844,18 +844,18 @@ function MissionFeed({
       window.clearTimeout(timer);
       timer = window.setTimeout(() => setVisible(false), 2300);
     };
-    if (!standby) {
+    if (!standby && !state.cleanFeed) {
       window.addEventListener('pointermove', wake);
-      window.addEventListener('pointerdown', wake);
+      window.addEventListener('pointerdown', wake, true);
       window.addEventListener('keydown', wake);
     }
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('pointermove', wake);
-      window.removeEventListener('pointerdown', wake);
+      window.removeEventListener('pointerdown', wake, true);
       window.removeEventListener('keydown', wake);
     };
-  }, [standby]);
+  }, [standby, state.cleanFeed]);
   const labels = missionEvents[event];
   const stage = labels?.[zh ? 1 : 0] ?? event;
   return (
@@ -892,7 +892,11 @@ function MissionFeed({
       <nav
         className="mission-deck"
         aria-label={title}
-        data-tools={standby || visible || undefined}
+        data-tools={
+          standby ||
+          (state.cleanFeed ? state.showFeedTools : visible) ||
+          undefined
+        }
       >
         {!state.liveBooster && state.phase !== 'returning' && (
           <button
@@ -1129,6 +1133,7 @@ export function RocketControls({
   if (state.active && state.broadcast && !choosing)
     return (
       <MissionFeed
+        key={state.cleanFeed ? 'clean' : 'instruments'}
         state={state}
         locale={locale}
         controller={controller}
@@ -1507,7 +1512,10 @@ export function RocketControls({
                 <button
                   type="button"
                   className="mission-enable"
-                  onClick={() => controller.setBroadcast(true)}
+                  onClick={() => {
+                    if (optionsOpen) onCloseOptions?.();
+                    controller.setBroadcast(true);
+                  }}
                   title={broadcast + ' · B'}
                 >
                   <Camera size={16} />

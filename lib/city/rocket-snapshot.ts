@@ -38,6 +38,7 @@ export interface RocketSnapshot {
   recoveryProgress?: number;
   broadcast?: boolean;
   cleanFeed?: boolean;
+  showFeedTools?: boolean;
   lens?: BroadcastLens;
   shot?: BroadcastShot;
   missionTime?: number;

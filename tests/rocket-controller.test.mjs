@@ -2242,3 +2242,57 @@ test('leaving coverage mid-catch restores the actual upper stage, inputs and a p
   c.returnToCity();
   assert.equal(c.active, false);
 });
+
+test('switching away from an early orbital shot keeps tracking through the crossover and restores the city on descent', async (t) => {
+  const { controller: c, engine: e } = setup(t);
+  c.start('super-heavy', 0, 0, 0, { kind: 'ground' });
+  await tick();
+  readyFlight(c, 12500, { kind: 'ground' }, 'super-heavy');
+  c.state.flightElapsed = 22;
+  c.setBroadcast(true);
+  c.update(0);
+  assert.equal(c.renderSpace(), true);
+  const padLens = c.space.camera.position.clone();
+  c.setView('first');
+  c.update(0);
+  assert(!c.space.camera.position.equals(padLens));
+  assert.equal(c.cabin.parent, c.space.camera);
+  c.state.altitude = c.state.position.y = 7200;
+  c.update(0);
+  assert.equal(c.renderSpace(), false);
+  assert.equal(c.model.group.parent, e.scene);
+  assert.equal(c.model.group.scale.x, 1);
+  assert.equal(c.model.group.position.y, 7200);
+  assert.equal(c.cabin.parent, e.camera);
+  assert.equal(c.cabin.scale.x, 1);
+  assert.equal(c.model.light.visible, true);
+});
+
+test('clean footage stays clear while composing and entering coverage after a long coast grants a full viewing interval', async (t) => {
+  const { controller: c } = setup(t);
+  c.start('small', 0, 0, 0, { kind: 'ground' });
+  await tick();
+  readyFlight(c, 120000);
+  c.state.phase = 'space';
+  c.state.phaseElapsed = 61;
+  c.state.stage = 'coast';
+  c.state.boosterAttached = false;
+  c.setBroadcast(true);
+  c.toggleFeed();
+  c.update(1 / 24);
+  assert.equal(c.snapshot.phase, 'space');
+  c.down(pointer(1, 92, 151));
+  c.move(pointer(1, 122, 140));
+  c.up(pointer(1, 122, 140));
+  c.setLens('wide');
+  assert.equal(c.snapshot.showFeedTools, false);
+  c.down(pointer(2, 120, 120));
+  c.up(pointer(2, 120, 120));
+  assert.equal(c.snapshot.showFeedTools, true);
+  advance(c, 3);
+  assert.equal(c.snapshot.showFeedTools, false);
+  assert.equal(c.snapshot.phase, 'space');
+  advance(c, 7.2);
+  assert.equal(c.snapshot.phase, 'returning');
+  c.returnToCity();
+});
