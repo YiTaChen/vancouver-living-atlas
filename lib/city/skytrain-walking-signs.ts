@@ -505,5 +505,8 @@ export function buildWalkingSignMesh(
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'station-walking-direction-signs';
   mesh.userData.cameraCollision = false;
+  // Only the board between a third-person camera and its walker cuts away.
+  // It must never pull the camera arm in as the passenger crosses a landing.
+  mesh.userData.travelOcclusion = true;
   return { mesh, geometry, material, texture };
 }

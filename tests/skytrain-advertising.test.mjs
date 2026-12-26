@@ -94,6 +94,12 @@ for (const id of [
         assert(new Set(sites.map((s) => s.campaign)).size >= 8);
         owner.showPassengerSigns(true);
         owner.showPassengerSigns(true);
+        for (const sign of owner.group.children.filter(
+          (m) => m.name === 'station-walking-direction-signs',
+        )) {
+          assert.equal(sign.userData.travelOcclusion, true);
+          assert.equal(sign.userData.cameraCollision, false);
+        }
         assert.equal(owner.collisionObstacles.length, obstacles);
         assert.equal(banks().length, 1);
         const [mesh] = banks();
