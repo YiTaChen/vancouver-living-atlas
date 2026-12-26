@@ -12,6 +12,7 @@ import {assertProtectedSources,projectBeforeCharacter,projectBeforeSeating} from
 import {reviewedWaterfrontConsumerFixture} from './adapters/waterfront-authority-source-compatibility.mjs';
 import {projectBeforeLibrary} from './adapters/library-source-compatibility.mjs';
 import {projectBeforeStanleyPark} from './adapters/stanley-park-source-compatibility.mjs';
+import {projectBeforeWalkControls} from './adapters/walk-source-compatibility.mjs';
 import {projectBeforeStreetPilot} from './adapters/street-pilot-source-compatibility.mjs';
 
 test('Exact metre triangle charts retain transformed box attributes',()=>{
@@ -188,7 +189,8 @@ test('Both seated-source fixtures and the original pre-seating navigation fixtur
   const path = 'lib/city/navigation.ts';
   const current = assertProtectedSources(sources, baseline).compatibility.find(row => row.path === path);
   assert(current.reviewed.includes('Central Library navigation'));
-  assert(current.reviewed.every(label => label === 'Stanley Park obstacle navigation' || label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
+  assert(current.reviewed.includes('camera-relative street walking'));
+  assert(current.reviewed.every(label => label === 'camera-relative street walking' || label === 'Stanley Park obstacle navigation' || label === 'Central Library navigation' || label.startsWith('character selection') || label.startsWith('walk camera') || label.startsWith('street pilot')),
     'the current seated-source fixture must preserve all seating and curb code');
   const curbDelta = `        // Only explicit, static curb chunks from the source road group. Keep
         // them out of placement raycasts and navigation height sampling.
@@ -252,9 +254,22 @@ test('Camera compatibility rejects altered, missing or duplicated camera changes
   }
 });
 
-test('Park rail projection rejects altered height or substep limits and restores the exact library release', () => {
+test('Street walking projection protects controls, collision and existing park barriers', () => {
   const { baseline, sources } = protectedSources();
   const path = 'lib/city/navigation.ts', source = sources[path];
+  const prior = projectBeforeWalkControls(path, source);
+  assert.deepEqual(prior.reviewed, ['camera-relative street walking']);
+  assert.deepEqual(projectBeforeWalkControls(path, prior.source).reviewed, []);
+  for (const marker of ['this.walkMouseLocked', 'walkMotion(this.yaw', 'this.slideAlongFacade(', 'nearParkBarrier ? 0.15']) {
+    assert(source.includes(marker));
+    assert.throws(() => assertProtectedSources({...sources, [path]: source.replace(marker, marker+' ')}, baseline),
+      /reviewed camera-relative street walking/);
+  }
+});
+
+test('Park rail projection rejects altered height or substep limits and restores the exact library release', () => {
+  const { baseline, sources } = protectedSources();
+  const path = 'lib/city/navigation.ts', source = projectBeforeWalkControls(path, sources[path]).source;
   const prior = projectBeforeStanleyPark(path, source);
   assert.deepEqual(prior.reviewed, ['Stanley Park obstacle navigation']);
   assert.equal(projectBeforeStanleyPark(path, prior.source).reviewed.length, 0);
