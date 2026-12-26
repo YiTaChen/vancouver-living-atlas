@@ -633,6 +633,10 @@ function Home() {
       setTour(false);
       setPlacing(null);
       setLocalOrbit(false);
+      if (mode === 'orbit') {
+        setHudHidden(false);
+        setMobilePanel(null);
+      }
       setSettings((s) => ({ ...s, mode, autoRotate: false }));
     };
     if (city.tesla) {
@@ -1771,6 +1775,7 @@ function Home() {
         touch={touchUI}
         choosing={rocketChoosing}
         onChoose={beginRocket}
+        onReturnToEarth={() => rocketController?.returnToEarth()}
         onCloseChoosing={() => setRocketChoosing(false)}
         controlsEnabled={
           !about &&
@@ -1787,7 +1792,14 @@ function Home() {
         optionsOpen={mobilePanel === 'travel'}
         onCloseOptions={() => setMobilePanel(null)}
         minimal={touchUI && hudHidden}
-        hidden={!ready || clean || about || !!panel || discoveryModal}
+        hidden={
+          !ready ||
+          clean ||
+          about ||
+          !!panel ||
+          discoveryModal ||
+          (settings.mode !== 'orbit' && settings.mode !== 'rocket')
+        }
       />
       <TeslaControls
         controller={teslaController}

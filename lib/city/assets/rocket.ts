@@ -444,7 +444,7 @@ export function createRocketModel(kind: RocketKind) {
         booster.scale.y = Math.max(0.001, t);
       });
     },
-    /** The detached booster preserves separation momentum and tumbles about its own centre. */
+    /** The detached booster clears the upper stage before its boostback turn. */
     stage(state: RocketState) {
       activeStage = state.stage;
       strapsAttached = state.strapAttached;
@@ -530,11 +530,12 @@ export function createRocketModel(kind: RocketKind) {
         new THREE.Vector3(0, 1, 0),
         new THREE.Vector3(d.x, d.y, d.z),
       );
+      const turn = THREE.MathUtils.smoothstep(t, 0.45, 8);
       const detachedQ = initialQ
         .clone()
         .multiply(
           new THREE.Quaternion().setFromEuler(
-            new THREE.Euler(t * 0.16, t * 0.05, t * 0.23),
+            new THREE.Euler(-2.3 * turn, 0, 0.08 * Math.sin(turn * Math.PI)),
           ),
         );
       const center = new THREE.Vector3(0, h * 0.23, 0);

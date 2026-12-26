@@ -43,7 +43,7 @@ test('spent booster separates continuously, falls behind, and exposes an upper-s
     );
     assert(
       model.booster.quaternion.angleTo(new THREE.Quaternion()) > 0.1,
-      'spent booster visibly tumbles',
+      'separated booster begins its return turn',
     );
     assert.equal(
       model.upper.position.y,
