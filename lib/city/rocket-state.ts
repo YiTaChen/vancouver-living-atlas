@@ -791,11 +791,12 @@ function updateAttitude(
   let pitchCommand: number;
   let rollCommand: number;
   if (s.mode === 'auto') {
-    // A gentle, time-varying gravity turn visibly curves the ascent. The
-    // autopilot uses the same bounded gimbal torque as manual steering.
+    // Clear the tower vertically. As dynamic pressure falls, carry the
+    // upper stage toward the horizon using the same gimbal limits as manual.
     const turn = clamp(s.altitude / 14_000, 0, 1);
     const targetPitch =
-      turn * (0.055 + Math.sin(s.flightElapsed * 0.035) * 0.025);
+      turn * (0.055 + Math.sin(s.flightElapsed * 0.035) * 0.025) +
+      1.26 * clamp((s.altitude - 22_000) / 72_000, 0, 1);
     const targetRoll =
       turn * Math.sin(s.flightElapsed * 0.047 + s.seed) * 0.035;
     const proportional = s.kind === 'small' ? 3.6 : 2.8;

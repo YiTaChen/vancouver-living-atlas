@@ -484,6 +484,9 @@ export class RocketEffects {
     );
     this.scorch.rotation.x = -Math.PI / 2;
     this.scorch.name = 'Rocket ground scorch footprint';
+    // A refractory launch deck sheds the outwash into water. Never paint
+    // the persistent terrain burn decal across the bay or its landing pads.
+    this.scorch.visible = state.support.kind !== 'platform';
     this.scorch.position.copy(this.savedGround);
     this.scorch.position.y += 0.35;
     this.group.add(this.scorch);
@@ -2647,53 +2650,4 @@ export class RocketEffects {
   }
 }
 
-/** Synthesized rumble: starts only inside a Launch click, no audio download or autoplay. */
-export class RocketAudio {
-  private context: AudioContext | null = null;
-  private gain: GainNode | null = null;
-  private source: AudioBufferSourceNode | null = null;
-  start() {
-    try {
-      this.context ??= new AudioContext();
-      void this.context.resume();
-      if (this.source) return;
-      const buffer = this.context.createBuffer(
-          1,
-          this.context.sampleRate * 2,
-          this.context.sampleRate,
-        ),
-        data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = rand(i) * 2 - 1;
-      this.source = this.context.createBufferSource();
-      this.source.buffer = buffer;
-      this.source.loop = true;
-      const filter = this.context.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 180;
-      this.gain = this.context.createGain();
-      this.gain.gain.value = 0;
-      this.source
-        .connect(filter)
-        .connect(this.gain)
-        .connect(this.context.destination);
-      this.source.start();
-    } catch {
-      /* Audio availability never blocks a flight. */
-    }
-  }
-  update(power: number, muted = false) {
-    if (this.context && this.gain)
-      this.gain.gain.setTargetAtTime(
-        muted ? 0 : power * 0.28,
-        this.context.currentTime,
-        0.15,
-      );
-  }
-  dispose() {
-    this.source?.stop();
-    this.source?.disconnect();
-    this.source = null;
-    if (this.context) void this.context.close();
-    this.context = null;
-  }
-}
+export { RocketAudio } from './rocket-audio';

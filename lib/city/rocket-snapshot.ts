@@ -1,3 +1,4 @@
+import type { BroadcastLens, BroadcastShot } from './rocket-broadcast';
 import type {
   RocketKind,
   RocketStage,
@@ -35,6 +36,17 @@ export interface RocketSnapshot {
     | 'aborted';
   recoveryPhase?: RecoveryPhase;
   recoveryProgress?: number;
+  broadcast?: boolean;
+  cleanFeed?: boolean;
+  showFeedTools?: boolean;
+  lens?: BroadcastLens;
+  shot?: BroadcastShot;
+  missionTime?: number;
+  segmentTime?: number;
+  liveBooster?: boolean;
+  boosterCaught?: boolean;
+  maxQ?: boolean;
+  deploying?: boolean;
   repairing?: boolean;
   buildProgress: number;
   loaded: boolean;

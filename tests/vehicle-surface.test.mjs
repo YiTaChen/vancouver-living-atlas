@@ -326,9 +326,10 @@ test('aircraft respect their geometry budgets and encode surface roles in two no
 
 test('rocket material finishing preserves original geometry, stage ownership and authored colours', () => {
   for (const [kind, expected] of [
-    ['small', { meshes: 35, triangles: 6600 }],
-    ['large', { meshes: 55, triangles: 8616 }],
-    ['super-heavy', { meshes: 116, triangles: 26084 }],
+    // Includes the baked flight hardware and inactive flow shells.
+    ['small', { meshes: 46, triangles: 15770 }],
+    ['large', { meshes: 68, triangles: 21582 }],
+    ['super-heavy', { meshes: 127, triangles: 31750 }],
   ]) {
     const model = createRocketModel(kind);
     try {

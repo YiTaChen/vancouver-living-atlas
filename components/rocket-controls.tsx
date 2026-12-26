@@ -709,6 +709,309 @@ function riskKey(state: RocketSnapshot): RocketTextKey {
   return state.support === 'platform' ? 'platformRisk' : 'groundRisk';
 }
 
+const missionLabels: Record<Locale, [string, string, string, string]> = {
+  en: [
+    'Mission broadcast',
+    'Launch from English Bay',
+    'Switch camera',
+    'Clean feed',
+  ],
+  'zh-Hant': ['任務轉播', '從英吉利灣發射', '切換鏡頭', '隱藏轉播資訊'],
+  'zh-Hans': ['任务转播', '从英吉利湾发射', '切换镜头', '隐藏转播信息'],
+  fr: [
+    'Retransmission',
+    'Décoller depuis English Bay',
+    'Changer de caméra',
+    'Masquer les données',
+  ],
+  es: [
+    'Transmisión',
+    'Lanzar desde English Bay',
+    'Cambiar cámara',
+    'Ocultar datos',
+  ],
+  de: [
+    'Übertragung',
+    'Start in der English Bay',
+    'Kamera wechseln',
+    'Daten ausblenden',
+  ],
+  ja: [
+    'ミッション中継',
+    'イングリッシュ湾から打ち上げ',
+    'カメラ切替',
+    '表示を隠す',
+  ],
+  ko: ['임무 중계', '잉글리시 베이에서 발사', '카메라 전환', '정보 숨기기'],
+  uk: ['Трансляція', 'Старт з Інгліш-Бей', 'Змінити камеру', 'Сховати дані'],
+  ru: ['Трансляция', 'Старт из Инглиш-Бей', 'Сменить камеру', 'Скрыть данные'],
+};
+
+function broadcastEvent(s: RocketSnapshot) {
+  const t = s.segmentTime ?? 0;
+  if (s.phase === 'returning' && s.recoveryPhase !== 'booster')
+    return s.recoveryPhase ?? 'turn';
+  if (s.liveBooster || s.recoveryPhase === 'booster') {
+    if (t >= 10.25) return 'captured';
+    if (t < 3.5) return 'boostback';
+    if (s.kind === 'super-heavy' && t < 7.65) return 'pads';
+    return 'catch';
+  }
+  if (s.phase === 'space')
+    return s.deploying ? 'deploy' : t > 8.4 ? 'coast' : 'cutoff';
+  if (s.phase !== 'flight') return s.phase;
+  if (s.maxQ) return 'maxq';
+  if (
+    s.stage === 'strap-separating' ||
+    (s.stage === 'boost' &&
+      s.kind === 'super-heavy' &&
+      (s.missionTime ?? 0) < 15)
+  )
+    return 'release';
+  if (
+    s.stage === 'separating' ||
+    (s.stage === 'upper' && !s.boosterCaught && (s.missionTime ?? 0) < 28)
+  )
+    return 'separate';
+  if (s.stage === 'upper') return 'upper';
+  if ((s.missionTime ?? 0) < 3.5) return 'liftoff';
+  return 'ascent';
+}
+
+const missionEvents: Record<string, [string, string]> = {
+  building: ['Stack assembly', '火箭組裝'],
+  ready: ['Go for launch', '準備發射'],
+  countdown: ['Terminal count', '發射倒數'],
+  ignition: ['Engine ignition', '引擎點火'],
+  liftoff: ['Liftoff', '離架升空'],
+  ascent: ['Powered ascent', '動力爬升'],
+  release: ['Side booster separation', '側推分離'],
+  maxq: ['Max Q', '最大動壓'],
+  separate: ['Stage separation', '主級分離'],
+  boostback: ['Boostback burn', '助推器返推'],
+  pads: ['Booster landings', '四枚側推降落'],
+  catch: ['Booster landing burn', '主級著陸點火'],
+  captured: ['Booster caught', '主級已回收'],
+  upper: ['Upper stage burn', '上級推進'],
+  cutoff: ['Engine cutoff', '引擎關閉'],
+  deploy: ['Satellite deployment', '衛星部署'],
+  turn: ['Deorbit burn', '點火離軌'],
+  coast: ['Coast', '滑行'],
+  entry: ['Reentry', '重返大氣層'],
+  approach: ['Final approach', '最後進場'],
+  landing: ['Flip & landing burn', '翻轉與著陸點火'],
+  landed: ['Ship caught', '飛船已回收'],
+};
+
+function MissionFeed({
+  state,
+  controller,
+  locale,
+  muted,
+  toggleSound,
+}: {
+  state: RocketSnapshot;
+  controller: RocketController;
+  locale: Locale;
+  muted: boolean;
+  toggleSound: () => void;
+}) {
+  const [visible, setVisible] = useState(false);
+  const ready = state.phase === 'ready',
+    building = state.phase === 'building';
+  const standby = ready || building;
+  const event = broadcastEvent(state);
+  const t = state.missionTime ?? 0;
+  const clock = t < 0 ? Math.ceil(-t) : Math.floor(t);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const [title, , camera, clean] = missionLabels[locale];
+  const tKey = (k: RocketTextKey) => rocketText(locale, k);
+  const zh = locale.startsWith('zh');
+  const activeCamera =
+    state.liveBooster || state.recoveryPhase === 'booster'
+      ? 'BOOSTER'
+      : state.phase === 'returning'
+        ? 'DESCENT'
+        : state.shot;
+  const lenses = ['director', 'track', 'onboard', 'wide'] as const;
+  const lensNames = zh
+    ? ['自動導播', '長焦追蹤', '箭體鏡頭', '廣角']
+    : ['Auto', 'Tracking', 'Onboard', 'Wide'];
+  useEffect(() => {
+    let timer = 0;
+    const wake = () => {
+      setVisible(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setVisible(false), 2300);
+    };
+    if (!standby && !state.cleanFeed) {
+      window.addEventListener('pointermove', wake);
+      window.addEventListener('pointerdown', wake, true);
+      window.addEventListener('keydown', wake);
+    }
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake, true);
+      window.removeEventListener('keydown', wake);
+    };
+  }, [standby, state.cleanFeed]);
+  const labels = missionEvents[event];
+  const stage = labels?.[zh ? 1 : 0] ?? event;
+  return (
+    <section
+      className="mission-feed"
+      aria-label={title}
+      data-event={event}
+      data-shot={activeCamera}
+      data-clean={state.cleanFeed || undefined}
+      data-awaiting={standby || undefined}
+    >
+      <header className="mission-banner">
+        <svg viewBox="0 0 40 28" width="40" height="28" aria-hidden="true">
+          <path
+            d="M2 24L13 5L22 20L28 10L37 24H2Z"
+            stroke="currentColor"
+            strokeWidth="2"
+            fill="none"
+          />
+        </svg>
+        <strong>
+          Vancouver <span>Living Atlas</span>
+        </strong>
+      </header>
+      <div className="mission-ident">
+        <i />{' '}
+        {state.kind === 'small'
+          ? 'Scout'
+          : state.kind === 'large'
+            ? 'Atlas'
+            : 'Titan'}{' '}
+        <span>/</span> {activeCamera}
+      </div>
+      <nav
+        className="mission-deck"
+        aria-label={title}
+        data-tools={
+          standby ||
+          (state.cleanFeed ? state.showFeedTools : visible) ||
+          undefined
+        }
+      >
+        {!state.liveBooster && state.phase !== 'returning' && (
+          <button
+            type="button"
+            title={camera + ' · 0–3'}
+            aria-label={camera}
+            className="mission-camera"
+            onClick={() =>
+              controller.setLens(
+                lenses[
+                  (lenses.indexOf(state.lens ?? 'director') + 1) % lenses.length
+                ],
+              )
+            }
+          >
+            <Camera size={16} />
+            {lensNames[lenses.indexOf(state.lens ?? 'director')]}
+          </button>
+        )}
+        {(state.liveBooster || state.phase === 'returning') && (
+          <button
+            type="button"
+            title={camera + ' · 0'}
+            aria-label={camera}
+            onClick={() => controller.setLens('director')}
+          >
+            <Crosshair size={17} />
+          </button>
+        )}
+        <button
+          type="button"
+          title={tKey('sound')}
+          aria-label={tKey('sound')}
+          aria-pressed={!muted}
+          onClick={toggleSound}
+        >
+          {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+        </button>
+        <button
+          type="button"
+          className="mission-hide"
+          title={clean + ' · H'}
+          aria-label={clean}
+          aria-pressed={!!state.cleanFeed}
+          onClick={() => controller.toggleFeed()}
+        >
+          <Layers3 size={17} />
+        </button>
+        <button
+          type="button"
+          className="mission-close"
+          title={tKey('close') + ' · B'}
+          aria-label={tKey('close')}
+          onClick={() => controller.setBroadcast(false)}
+        >
+          <X size={18} />
+        </button>
+      </nav>
+      {standby && (
+        <div className="mission-standby">
+          {state.loadError ? (
+            <button type="button" onClick={() => controller.retryLoad()}>
+              {tKey('retryLoad')}
+            </button>
+          ) : ready ? (
+            <button
+              type="button"
+              className="mission-launch"
+              disabled={!state.loaded}
+              onClick={() => controller.launch()}
+            >
+              <Flame size={18} />
+              {tKey('launchShort')}
+            </button>
+          ) : (
+            <progress
+              aria-label={tKey('building')}
+              max={1}
+              value={state.buildProgress}
+            />
+          )}
+          <small>
+            {zh
+              ? '自動飛行與回收 · 拖曳旋轉 · 滾輪或雙指縮放'
+              : 'Auto flight & recovery · Drag to orbit · Scroll or pinch to zoom'}
+          </small>
+        </div>
+      )}
+      <footer className="mission-instruments">
+        <div className="mission-phase">
+          <span>
+            T{t < 0 ? '−' : '+'}
+            {pad(Math.floor(clock / 60))}:{pad(clock % 60)}
+          </span>
+          <strong>{stage}</strong>
+        </div>
+        <div className="mission-gauge">
+          <small>{zh ? '速度' : 'Speed'}</small>
+          <b>{Math.round(state.speed * 3.6).toLocaleString('en-US')}</b>{' '}
+          <span>km/h</span>
+        </div>
+        <div className="mission-gauge">
+          <small>{zh ? '高度' : 'Altitude'}</small>
+          <b>
+            {state.altitude >= 1000
+              ? (state.altitude / 1000).toFixed(1)
+              : Math.round(state.altitude)}
+          </b>{' '}
+          <span>{state.altitude >= 1000 ? 'km' : 'm'}</span>
+        </div>
+      </footer>
+    </section>
+  );
+}
+
 export function RocketControls({
   controller,
   snapshot: state,
@@ -821,6 +1124,23 @@ export function RocketControls({
     return () => controller?.setInputEnabled(false);
   }, [controller, canInput, state.active, state.placing]);
   if (!controller || hidden) return null;
+  const toggleSound = () => {
+    const next = !muted;
+    setMuted(next);
+    controller.setMuted(next);
+  };
+  const [broadcast, bay] = missionLabels[locale];
+  if (state.active && state.broadcast && !choosing)
+    return (
+      <MissionFeed
+        key={state.cleanFeed ? 'clean' : 'instruments'}
+        state={state}
+        locale={locale}
+        controller={controller}
+        muted={muted}
+        toggleSound={toggleSound}
+      />
+    );
   const recovery = recoveryLabels[locale];
   const altitude =
     state.altitude >= 1000
@@ -1021,11 +1341,7 @@ export function RocketControls({
   const choose = (kind: RocketKind) => {
     onChoose(kind);
   };
-  const toggleSound = () => {
-    const next = !muted;
-    setMuted(next);
-    controller.setMuted(next);
-  };
+
   const rebuild = () => {
     controller.retry();
   };
@@ -1105,6 +1421,14 @@ export function RocketControls({
               id="rocket-placement-content"
               hidden={collapsedPanels.placement}
             >
+              <button
+                type="button"
+                className="mission-bay"
+                onClick={() => controller.startBroadcast()}
+              >
+                <Camera size={16} />
+                {broadcast} · {bay}
+              </button>
               <p>{t('placementHint')}</p>
               {state.support && (
                 <div className={`rocket-risk ${solid ? 'safe' : ''}`}>
@@ -1183,6 +1507,20 @@ export function RocketControls({
                     {state.loaded ? t('ready') : t('loading')}
                   </small>
                 </>
+              )}
+              {state.auto && !failed && !state.loadError && (
+                <button
+                  type="button"
+                  className="mission-enable"
+                  onClick={() => {
+                    if (optionsOpen) onCloseOptions?.();
+                    controller.setBroadcast(true);
+                  }}
+                  title={broadcast + ' · B'}
+                >
+                  <Camera size={16} />
+                  {broadcast}
+                </button>
               )}
               {state.loadError && (
                 <div className="rocket-risk" role="alert">

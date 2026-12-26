@@ -1,3 +1,4 @@
+import type { RocketState } from './rocket-state';
 import type { RecoveryPhase } from './rocket-snapshot';
 
 // Edited mission time. The two tracking-camera cuts skip the long ballistic
@@ -14,6 +15,7 @@ export function recoveryFrame(
   seconds: number,
   initialAltitude: number,
   radius: number,
+  start?: RocketState,
 ) {
   const t = Math.min(RECOVERY_DURATION, Math.max(0, seconds));
   const booster = t < 12;
@@ -68,11 +70,30 @@ export function recoveryFrame(
   const flaps = booster ? 0 : ease(t, 18.2, 22) * (1 - 0.9 * ease(t, 32.2, 34));
   // Retrograde burn, heat shield down, then ignite while still horizontal.
   // Carry a little pitch past vertical before arresting the lateral motion.
+  // Keep telemetry and attitude on the actual mission at both handoffs.
+  // Intervening ballistic arcs are compressed into the tracker cuts.
+  const live = start?.phase === 'flight';
+  const release = start?.separation;
+  const releaseAge =
+    release && start && live ? start.elapsed - release.time : 0;
+  const releaseAltitude =
+    release && start
+      ? release.position.y -
+        start.origin.y +
+        release.velocity.y * releaseAge -
+        4.8 * releaseAge * releaseAge
+      : 62000;
+  const releaseSpeed = release
+    ? Math.hypot(release.velocity.x, release.velocity.y, release.velocity.z)
+    : 1710;
+  const releasePitch = release
+    ? release.attitude.pitch - 2.3 * ease(releaseAge, 0.45, 8)
+    : 0.32;
   const pitch = booster
     ? inSpace
-      ? mix(0.32, -1.98, ease(t, 0, 1.42)) - ease(t, 2.4, 3.5) * 0.92
+      ? mix(releasePitch, -1.98, ease(t, 0, 1.42)) - ease(t, 2.4, 3.5) * 0.92
       : -0.12 * ease(remaining, 1.25, 5)
-    : (-Math.PI / 2) * ease(t, 12, 14.6) +
+    : mix(start?.attitude.pitch ?? 0, -Math.PI / 2, ease(t, 12, 14.6)) +
       2.42 * ease(t, 18, 21.6) +
       0.68 * ease(t, 22, 29) -
       1.7 * ease(t, 32.13, 34.74) +
@@ -83,7 +104,11 @@ export function recoveryFrame(
   const entry = unit((t - 18) / 10);
   const altitude = inSpace
     ? booster
-      ? mix(62000, 73000, ease(t, 0, 3.5))
+      ? mix(
+          releaseAltitude,
+          releaseAltitude + Math.max(3600, releaseSpeed * 3),
+          ease(t, 0, 3.5),
+        )
       : mix(
           Math.max(100000, initialAltitude),
           15000,
@@ -92,21 +117,18 @@ export function recoveryFrame(
     : gap;
   const verticalSpeed = inSpace
     ? booster
-      ? 620 * (1 - ease(t, 0, 3.5))
+      ? (release?.velocity.y ?? 620) * (1 - ease(t, 0, 3.5))
       : -840 * ease(t, 17, 23) * (1 - 0.84 * ease(t, 23, 28))
     : -radius *
       (0.58 +
         (58.3 * approach ** 1.65) / (booster ? 6.75 : 9) +
         (booster ? 0 : (230 * Math.max(0, approach - 0.39)) / 9)) *
       ease(remaining, 0, 0.2);
-  const speed = Math.hypot(
-    verticalSpeed,
-    inSpace
-      ? booster
-        ? 1710 - 1580 * ease(t, 1, 3.3)
-        : 7600 - 7530 * ease(t, 19, 28)
-      : 2 * radius * ease(remaining, 0.7, 3.8),
-  );
+  const speed = inSpace
+    ? booster
+      ? mix(releaseSpeed, 130, ease(t, 0, 3.4))
+      : mix(start?.speed || 7600, 150, ease(t, 18, 28))
+    : Math.hypot(verticalSpeed, 2 * radius * ease(remaining, 0.7, 3.8));
   return {
     time: t,
     progress: t / RECOVERY_DURATION,

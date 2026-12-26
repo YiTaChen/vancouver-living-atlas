@@ -7,6 +7,8 @@ import {
 } from '../rocket-state';
 import { RocketWreckageVisual } from './rocket-wreckage';
 import { rocketExhaustGeometry, rocketExhaustMaterial } from './rocket-exhaust';
+import { ascentFlow } from './rocket-ascent-flow';
+import { flightHardware } from './rocket-flight-hardware';
 import { installVehicleSurface } from './vehicle-surface';
 import {
   addRocketDesign,
@@ -57,7 +59,7 @@ export function createRocketModel(kind: RocketKind) {
     roughness: titan ? 0.42 : 0.34,
   });
   const heatShield = new THREE.MeshStandardMaterial({
-    color: 0x53646b,
+    color: 0x313e49,
     metalness: 0.05,
     roughness: 0.88,
     polygonOffset: true,
@@ -88,13 +90,15 @@ export function createRocketModel(kind: RocketKind) {
     const g = new THREE.Group();
     segments.push(g);
     (i < 3 ? booster : upper).add(g);
+    // The vent cage occupies the top section of the first stage.
+    const trim = i === 2 ? 0.045 : 0;
     part(
-      new THREE.CylinderGeometry(r, r, h * 0.14, 32),
+      new THREE.CylinderGeometry(r, r, h * (0.14 - trim), 32),
       titan ? steel : large && i < 3 ? orange : i === 2 ? black : white,
-      h * (0.11 + i * 0.14),
+      h * (0.11 + i * 0.14 - trim * 0.5),
       g,
     );
-    for (const y of [h * (0.04 + i * 0.14), h * (0.175 + i * 0.14)])
+    for (const y of [h * (0.04 + i * 0.14), h * (0.175 + i * 0.14 - trim)])
       part(
         new THREE.TorusGeometry(r * 1.005, r * 0.035, 6, 32),
         titan ? black : orange,
@@ -147,8 +151,9 @@ export function createRocketModel(kind: RocketKind) {
     h * 0.83,
     top,
   );
-  window.position.z = r * (titan ? 1.015 : large ? 1.16 : 0.73);
+  window.position.z = r * (titan ? 1.015 : large ? 1.18 : 0.789);
   window.scale.z = 0.18;
+  const engines: THREE.Mesh[] = [];
   const engineCount = titan ? 19 : large ? 7 : 1;
   for (let i = 0; i < engineCount; i++) {
     const a = titan && i > 6 ? ((i - 7) * Math.PI) / 6 : (i * Math.PI) / 3,
@@ -165,6 +170,7 @@ export function createRocketModel(kind: RocketKind) {
         h * 0.025,
         segments[0],
       );
+    engines.push(engine);
     engine.name = `${config.label} main engine ${i + 1}`;
     if (i)
       engine.position.set(
@@ -190,104 +196,53 @@ export function createRocketModel(kind: RocketKind) {
   const upperEngine = new THREE.Group();
   upperEngine.name = 'Upper-stage vacuum engine';
   upper.add(upperEngine);
-  part(
-    new THREE.CylinderGeometry(r * 0.28, r * 0.65, h * 0.055, 24, 1, true),
-    black,
-    h * 0.445,
+  const glow = flightHardware(
+    kind,
+    h,
+    r,
+    segments,
+    engines,
     upperEngine,
+    window.position.z,
   );
-  part(
-    new THREE.SphereGeometry(r * 0.94, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-    black,
-    h * 0.462,
-    upperEngine,
-  ).scale.y = 0.3;
+  const flow = ascentFlow(group, booster, h, r);
   upperEngine.visible = false;
-  const separationMaterial = new THREE.MeshBasicMaterial({
-    color: 0xc5eaff,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const separationFlash = new THREE.Mesh(
-    new THREE.TorusGeometry(r * 1.04, r * 0.12, 6, 32),
-    separationMaterial,
-  );
-  separationFlash.rotation.x = Math.PI / 2;
-  separationFlash.position.y = h * 0.46;
-  separationFlash.visible = false;
-  group.add(separationFlash);
-  const flameMat = titan
-    ? rocketExhaustMaterial()
-    : new THREE.MeshBasicMaterial({
-        color: 0xffc865,
-        transparent: true,
-        opacity: 0.88,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-  const jetMaterial = flameMat,
-    jetCoreMaterial = titan ? rocketExhaustMaterial(true) : null,
-    mainJetLength = h * (titan ? 0.7 : 0.65),
-    strapJetLength = h * 0.5;
-  const flame = new THREE.Mesh(
-    titan
-      ? rocketExhaustGeometry(r * 0.85, mainJetLength)
-      : new THREE.ConeGeometry(r * 0.85, mainJetLength, 20, 1, true),
-    jetMaterial,
-  );
-  flame.rotation.z = Math.PI;
-  flame.position.y = -h * 0.3;
-  flame.visible = false;
+  const jet = rocketExhaustMaterial(false, !titan);
+  const bright = rocketExhaustMaterial(true);
+  const mainJetLength = h * (titan ? 0.86 : 0.74),
+    strapJetLength = h * 0.58;
+
+  function plumePair(width: number, length: number) {
+    const plume = new THREE.Mesh(
+      rocketExhaustGeometry(width, length),
+      jet.material,
+    );
+    plume.rotation.z = Math.PI;
+    plume.visible = false;
+    const core = new THREE.Mesh(
+      rocketExhaustGeometry(width * 0.59, length * 0.72, true),
+      bright.material,
+    );
+    core.position.y = -length * 0.14;
+    plume.frustumCulled = core.frustumCulled = false;
+    plume.add(core);
+    return plume;
+  }
+  const flame = plumePair(r * 0.87, mainJetLength);
   group.add(flame);
-  const core = new THREE.Mesh(
-    titan
-      ? rocketExhaustGeometry(r * 0.4, mainJetLength * 0.72, true)
-      : new THREE.ConeGeometry(r * 0.4, h * 0.38, 16),
-    jetCoreMaterial ??
-      new THREE.MeshBasicMaterial({
-        color: 0xd6edff,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-  );
-  flame.add(core);
-  core.position.y = titan ? -mainJetLength * 0.14 : -h * 0.11;
-  flame.frustumCulled = core.frustumCulled = false;
   const sidePlumes: THREE.Mesh[] = [];
   if (large)
     for (const side of [-1, 1]) {
-      const plume = new THREE.Mesh(
-        new THREE.ConeGeometry(r * 0.5, h * 0.4, 16, 1, true),
-        flameMat,
-      );
+      const plume = plumePair(r * 0.409, strapJetLength);
       plume.name = 'Atlas side booster exhaust';
-      plume.rotation.z = Math.PI;
-      plume.position.set(side * r * 2.05, -h * 0.18, 0);
-      plume.visible = false;
+      plume.position.x = side * r * 2.05;
       group.add(plume);
       sidePlumes.push(plume);
     }
   const strapPlumes = strapOns.map((booster, i) => {
-    const plume = new THREE.Mesh(
-      rocketExhaustGeometry(r * 0.36, strapJetLength),
-      jetMaterial,
-    );
+    const plume = plumePair(r * 0.372, strapJetLength);
     plume.name = `Titan external booster exhaust ${i + 1}`;
-    plume.rotation.z = Math.PI;
-    plume.position.y = -h * 0.155;
-    plume.visible = false;
-    const brightCore = new THREE.Mesh(
-      rocketExhaustGeometry(r * 0.18, strapJetLength * 0.72, true),
-      core.material,
-    );
-    brightCore.name = 'Titan external exhaust bright core';
-    brightCore.position.y = -strapJetLength * 0.14;
-    plume.frustumCulled = brightCore.frustumCulled = false;
-    plume.add(brightCore);
+    plume.children[0].name = 'Titan external exhaust bright core';
     booster.add(plume);
     return plume;
   });
@@ -365,8 +320,9 @@ export function createRocketModel(kind: RocketKind) {
   group.add(blast);
   const scorch = new THREE.Color(0x55483e);
   const inverse = new THREE.Quaternion();
-  let activeStage: RocketState['stage'] | null = null,
-    strapsAttached = titan;
+  const hull = [steel, orange, white, black, heatShield];
+  let flight: RocketState | null = null,
+    towerFill = 0;
   return {
     group,
     segments,
@@ -384,9 +340,9 @@ export function createRocketModel(kind: RocketKind) {
       steel.color.set(steelColor).lerp(scorch, state.fireDamage * 0.8);
       orange.color.set(0xe98236).lerp(scorch, state.fireDamage * 0.65);
       white.emissive.setRGB(
-        state.fireIntensity * 0.16,
-        state.fireIntensity * 0.018,
-        0,
+        white.color.r * towerFill + state.fireIntensity * 0.16,
+        white.color.g * towerFill + state.fireIntensity * 0.018,
+        white.color.b * towerFill,
       );
       const center = wreckage.update(state, surface);
       fireMaterial.opacity = state.fireIntensity * 0.85;
@@ -445,9 +401,18 @@ export function createRocketModel(kind: RocketKind) {
       });
     },
     /** The detached booster clears the upper stage before its boostback turn. */
-    stage(state: RocketState) {
-      activeStage = state.stage;
-      strapsAttached = state.strapAttached;
+    stage(state: RocketState, night = 0) {
+      flight = state;
+      // Floodlights on the tower illuminate the near hull until pad clearance.
+      // Blend with fire damage instead of leaving an emissive tint in space.
+      towerFill =
+        night &&
+        (state.support.kind === 'platform' || state.support.kind === 'ground')
+          ? 0.16 *
+            night *
+            (1 - THREE.MathUtils.smoothstep(state.altitude / h, 0.28, 2.45))
+          : 0;
+      for (const m of hull) m.emissive.copy(m.color).multiplyScalar(towerFill);
       const straps = state.strapSeparation;
       strapOns.forEach((booster, i) => {
         if (!straps) return;
@@ -513,17 +478,11 @@ export function createRocketModel(kind: RocketKind) {
         booster.quaternion.copy(inverse).multiply(rotation);
       });
       const separation = state.separation;
-      upperEngine.visible = !state.boosterAttached;
+      upperEngine.visible = !state.boosterAttached || state.buildProgress === 1;
       const nozzle = state.boosterAttached ? 0 : h * 0.418;
-      flame.position.y = nozzle - h * (state.boosterAttached ? 0.3 : 0.16);
-      flame.userData.upper = !state.boosterAttached;
-      flame.userData.nozzle = nozzle;
       light.position.y = nozzle + 1;
       if (!separation) return;
       const t = Math.max(0, state.elapsed - separation.time);
-      separationFlash.visible = t < 0.65;
-      separationFlash.scale.setScalar(1 + t * 6);
-      separationMaterial.opacity = Math.max(0, 0.8 * (1 - t / 0.65));
       booster.visible = t < 22;
       const d = rocketDirection(separation.attitude);
       const initialQ = new THREE.Quaternion().setFromUnitVectors(
@@ -567,45 +526,99 @@ export function createRocketModel(kind: RocketKind) {
           ),
         )
         .applyQuaternion(inverse);
+      // A ballistic estimate for the discarded core otherwise overtakes
+      // the still-dragging ship during the ignition handover. Enforce the
+      // release stroke along the vehicle axis until they diverge naturally.
+      booster.position.y = Math.min(
+        booster.position.y,
+        -7 * Math.min(2, t) -
+          0.3 * h * THREE.MathUtils.smoothstep(t, 0.18, 1.94),
+      );
       booster.quaternion.copy(inverse).multiply(detachedQ);
     },
     fire(power: number, time: number) {
-      if (titan) {
-        (jetMaterial as THREE.ShaderMaterial).uniforms.uTime.value = time;
-        jetCoreMaterial!.uniforms.uTime.value = time;
-      }
-      const coreFraction = config.strapOns
-        ? config.stages.boost.maxThrust /
-          (config.stages.boost.maxThrust + config.strapOns.maxThrust)
-        : 1;
-      const mainPower =
-        titan && (activeStage === 'strap-separating' || activeStage === 'boost')
-          ? Math.min(1, power / coreFraction)
-          : power;
-      flame.visible = mainPower > 0.01;
+      const s = flight;
+      const orbital = s?.boosterAttached === false;
+      // The return director borrows the assembly for its own burns.
+      const parked = power === 0 && time === 0;
+      const cut =
+        !parked && s?.phase === 'flight'
+          ? s.separation
+            ? s.elapsed - s.separation.time
+            : s.boosterAttached && s.throttle > 0.05
+              ? -s.boosterFuel /
+                (config.stages.boost.fuelPerSecond * s.throttle)
+              : -Infinity
+          : -Infinity;
+      const { smoothstep } = THREE.MathUtils;
+      const expansion = smoothstep(s?.altitude ?? 0, 2500, 38000);
+      jet.uniforms.uTime.value = bright.uniforms.uTime.value = time;
+      jet.uniforms.uExpansion.value = bright.uniforms.uExpansion.value =
+        expansion;
+      flow(parked ? null : s, time, cut);
+
+      // The simulation reports total thrust relative to a fully lit stack.
+      // Re-normalise each stage so the upper engines do not shrink to 14%
+      // on Titan. Predict only the luminous pre-ignition of the hot stage.
+      const fraction =
+        config.strapOns && s?.stage !== 'strap-on'
+          ? (orbital
+              ? config.stages.upper.maxThrust
+              : config.stages.boost.maxThrust) / config.maxThrust
+          : 1;
+      const throttle = Math.min(1, power / fraction);
+      const opening = smoothstep(cut, -0.55, -0.06);
+      const pilot = opening * (1 - smoothstep(cut, 0.68, 1));
+      const corePower = orbital
+        ? 0
+        : throttle * (1 - 0.82 * smoothstep(cut, -1.14, -0.28));
+      const shipPower = orbital ? Math.max(pilot, throttle) : 0;
+      glow(corePower, Math.max(shipPower, pilot), towerFill);
+
+      // Limit the nascent plume to the widening gap so it cannot pierce
+      // the departing interstage during the first few frames of the cut.
+      const length = orbital ? h * (titan ? 0.56 : 0.32) : mainJetLength;
+      const clearance =
+        orbital && cut >= 0 && cut < 3
+          ? Math.min(
+              1,
+              Math.max(0, -booster.position.y) / length +
+                smoothstep(cut, 1.9, 3),
+            )
+          : 1;
+      const plumePower = orbital ? shipPower * clearance : corePower;
+      flame.visible = plumePower > 0.01;
+      const width = orbital ? 1 : kind === 'small' ? 0.38 : 1;
+      const widthFlicker = width * (1 + 0.031 * Math.sin(time * 37));
+      const flicker = orbital ? 1 : 1 + 0.08 * Math.sin(time * 53);
+      flame.scale.set(
+        widthFlicker,
+        plumePower * flicker * (length / mainJetLength),
+        widthFlicker,
+      );
+      const anchor =
+        h *
+        (orbital
+          ? config.upperNozzleFraction + (titan ? 0.005 : 0)
+          : titan
+            ? 0.005
+            : 0.004);
+      flame.position.y = anchor - mainJetLength * 0.5 * flame.scale.y;
+
       strapPlumes.forEach((plume, i) => {
         plume.visible =
-          strapsAttached && activeStage === 'strap-on' && power > 0.01;
+          s?.strapAttached === true && s.stage === 'strap-on' && power > 0.01;
         plume.scale.y = power * (1 + 0.07 * Math.sin(time * 41 + i * 1.7));
         plume.position.y = h * 0.005 - strapJetLength * 0.5 * plume.scale.y;
       });
       sidePlumes.forEach((plume, i) => {
-        plume.visible = power > 0.01 && !flame.userData.upper;
-        plume.scale.y = power * (1 + 0.06 * Math.sin(time * 37 + i));
+        plume.visible = corePower > 0.01;
+        plume.scale.y = corePower * (1 + 0.06 * Math.sin(time * 37 + i));
+        plume.position.y = h * 0.0025 - strapJetLength * 0.5 * plume.scale.y;
       });
-      flame.scale.set(
-        1 + 0.12 * Math.sin(time * 37),
-        mainPower *
-          (flame.userData.upper ? 0.53 : 1) *
-          (1 + 0.08 * Math.sin(time * 53)),
-        1,
-      );
-      if (titan)
-        flame.position.y =
-          (flame.userData.nozzle ?? 0) +
-          h * 0.005 -
-          mainJetLength * 0.5 * flame.scale.y;
-      light.intensity = power * (titan ? 350 : large ? 180 : 65);
+      light.position.y = pilot > 0 ? h * 0.438 : anchor - r * 0.36;
+      light.intensity =
+        (plumePower + pilot * 1.8) * (titan ? 350 : large ? 180 : 65);
     },
   };
 }

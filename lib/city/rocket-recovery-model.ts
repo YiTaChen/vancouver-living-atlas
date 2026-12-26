@@ -351,7 +351,7 @@ export class RocketRecoveryModel {
       this.boosterLugY / r,
       this.metal,
     );
-    this.moveTower = recoveryTower(this.ship, r, this.catchY);
+    this.moveTower = recoveryTower(this.ship, r, this.catchY, h);
     this.mist = deckVapor(this.ship, r);
   }
 

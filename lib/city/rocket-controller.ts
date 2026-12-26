@@ -38,7 +38,22 @@ import {
 } from './assets/rocket';
 import type { RocketEffects, RocketAudio } from './rocket-effects';
 import type { RocketSpace } from './rocket-space';
+import { RECOVERY_DURATION } from './rocket-recovery';
 import type { RocketReturn } from './rocket-return';
+import { createLaunchPad } from './assets/rocket-launch-pad';
+import { createPayload } from './assets/rocket-payload';
+import {
+  BAY_PAD,
+  MissionCamera,
+  COAST_SECONDS,
+  BOOSTER_CUT,
+  BOOSTER_RATE,
+  BOOSTER_END,
+  broadcastRate,
+  missionTime,
+  flightShot,
+  type BroadcastLens,
+} from './rocket-broadcast';
 
 /** Exact rocket-only contact; city effects must damage this surface, not the launch origin. */
 export type RocketCityContact = {
@@ -100,6 +115,19 @@ export class RocketController {
   view: RocketView = 'chase';
   onChange: (snapshot: RocketSnapshot) => void = () => {};
   private model: ReturnType<typeof createRocketModel> | null = null;
+  private pad: ReturnType<typeof createLaunchPad> | null = null;
+  private payload: ReturnType<typeof createPayload> | null = null;
+  private readonly director = new MissionCamera();
+  private broadcast = false;
+  private cleanFeed = false;
+  private toolsUntil = 0;
+  private returnAt = COAST_SECONDS;
+  private resumeClock = false;
+  private lens: BroadcastLens = 'director';
+  private boosterCut: RocketReturn | null = null;
+  private boosterCaught = false;
+  private maxPressure = 0;
+  private peakTime = -Infinity;
   private scaffold: THREE.Group | null = null;
   private effects: RocketEffects | null = null;
   private audio: RocketAudio | null = null;
@@ -210,6 +238,8 @@ export class RocketController {
   get snapshot(): RocketSnapshot {
     const s = this.state;
     const returning = this.recovery?.frame;
+    const tracked = returning ?? this.boosterCut?.frame;
+    const returnStart = this.boosterCaught ? BOOSTER_END : 0;
     return {
       ...EMPTY_ROCKET,
       missionId: this.missionId,
@@ -219,14 +249,38 @@ export class RocketController {
       kind: this.kind,
       phase: returning ? 'returning' : (s?.phase ?? 'building'),
       recoveryPhase: returning?.phase,
-      recoveryProgress: returning?.progress,
+      recoveryProgress:
+        returning &&
+        (returning.time - returnStart) / (RECOVERY_DURATION - returnStart),
+      broadcast: this.broadcast,
+      cleanFeed: this.cleanFeed,
+      showFeedTools: this.cleanFeed && this.clock < this.toolsUntil,
+      lens: this.lens,
+      shot: this.broadcast && s ? flightShot(s, this.lens) : undefined,
+      missionTime: s
+        ? missionTime(s) + (returning ? returning.time - returnStart : 0)
+        : 0,
+      segmentTime: tracked?.time ?? s?.phaseElapsed,
+      liveBooster: !!this.boosterCut,
+      boosterCaught: this.boosterCaught,
+      maxQ:
+        !!s &&
+        s.phase === 'flight' &&
+        this.maxPressure > 0 &&
+        s.flightElapsed - this.peakTime > 0.12 &&
+        s.flightElapsed - this.peakTime < 2.25,
+      deploying:
+        !returning &&
+        s?.phase === 'space' &&
+        s.phaseElapsed >= 1.45 &&
+        s.phaseElapsed < 8.5,
       repairing: this.effects?.repairing ?? false,
       buildProgress: s?.buildProgress ?? 0,
       loaded: this.loaded,
       loadError: this.loadError,
       countdown: s?.countdown ?? 0,
-      altitude: returning?.altitude ?? s?.altitude ?? 0,
-      speed: returning?.speed ?? s?.speed ?? 0,
+      altitude: tracked?.altitude ?? s?.altitude ?? 0,
+      speed: tracked?.speed ?? s?.speed ?? 0,
       fuel: s ? s.fuel / ROCKET_CONFIGS[s.kind].fuelMass : 1,
       stage: s?.stage ?? 'boost',
       stageFuel: s
@@ -254,7 +308,7 @@ export class RocketController {
         : 0,
       spaceFocus: this.spaceFocus,
       throttle:
-        returning?.burn ?? (this.auto ? (s?.throttle ?? 0) : this.throttle),
+        tracked?.burn ?? (this.auto ? (s?.throttle ?? 0) : this.throttle),
       tilt: s
         ? (Math.acos(
             THREE.MathUtils.clamp(rocketDirection(s.attitude).y, -1, 1),
@@ -265,7 +319,7 @@ export class RocketController {
       wind: s ? Math.hypot(s.wind.x, s.wind.z) : 0,
       pitch: s ? THREE.MathUtils.radToDeg(s.attitude.pitch) : 0,
       roll: s ? THREE.MathUtils.radToDeg(s.attitude.roll) : 0,
-      verticalSpeed: returning?.verticalSpeed ?? s?.velocity.y ?? 0,
+      verticalSpeed: tracked?.verticalSpeed ?? s?.velocity.y ?? 0,
       auto: this.auto,
       stabilize: this.stabilize,
       support: this.placing
@@ -339,7 +393,86 @@ export class RocketController {
       this.throttle = THREE.MathUtils.clamp(value, 0, 1);
     this.notify();
   }
+  startBroadcast() {
+    if (!this.placing || this.disposed) return;
+    const { x, z } = BAY_PAD;
+    const sea = this.e.waterWorld?.at(x, z)?.level ?? 0;
+    this.start(this.kind, x, sea + 3, z, {
+      kind: 'platform',
+      groundY: sea,
+      strength: 1,
+    });
+    this.setBroadcast(true);
+    this.updateCamera(0);
+  }
+  private resetLens() {
+    this.lookYaw = this.lookPitch = 0;
+    this.zoomScale = 1;
+  }
+  setLens(lens: BroadcastLens) {
+    if (!this.broadcast) return;
+    this.lens = lens;
+    this.resetLens();
+    this.notify();
+  }
+  toggleFeed() {
+    if (!this.broadcast) return;
+    this.cleanFeed = !this.cleanFeed;
+    this.toolsUntil = 0;
+    this.notify();
+  }
+  private finishCut() {
+    if (!this.boosterCut) return;
+    this.boosterCaught ||= this.boosterCut.frame.load > 0;
+    this.boosterCut.dispose();
+    this.boosterCut = null;
+    this.wasSpace =
+      !!this.space && this.model?.group.parent === this.space.scene;
+    this.clearInput();
+    this.resetLens();
+  }
+  private leaveBroadcast() {
+    if (!this.broadcast) return;
+    this.finishCut();
+    this.broadcast = this.cleanFeed = false;
+    if (this.resumeClock) this.e.setClock({ running: true });
+    this.resumeClock = false;
+    this.chaseInitialized = false;
+    this.resetLens();
+    if (!this.recovery) {
+      this.lookYaw = 0.6;
+      this.lookPitch = 0.26;
+    }
+  }
+  setBroadcast(on: boolean) {
+    if (
+      !this.active ||
+      this.broadcast === on ||
+      this.state?.wreckage ||
+      ['aborted', 'falling', 'sinking', 'crashed'].includes(
+        this.state?.phase ?? '',
+      )
+    )
+      return;
+    if (on) {
+      this.broadcast = true;
+      this.returnAt =
+        COAST_SECONDS +
+        (this.state?.phase === 'space' ? this.state.phaseElapsed : 0);
+      this.view = 'chase';
+      this.auto = true;
+      this.spaceFocus = 'rocket';
+      this.focusTransition = false;
+      this.clearInput();
+      this.resetLens();
+      this.lens = 'director';
+      this.resumeClock = !!this.e.clock?.snapshot().running;
+      if (this.resumeClock) this.e.setClock({ running: false });
+    } else this.leaveBroadcast();
+    this.notify();
+  }
   setView(view: RocketView) {
+    if (this.broadcast) this.leaveBroadcast();
     this.view = view;
     this.lookYaw = view === 'first' ? 0 : 0.6;
     this.lookPitch = view === 'first' ? 0 : 0.26;
@@ -602,6 +735,16 @@ export class RocketController {
     this.scaffold = createRocketScaffold(kind);
     this.scaffold.position.set(x, y, z);
     this.e.scene.add(this.scaffold);
+    if (['ground', 'platform'].includes(launchSupport.kind)) {
+      this.pad = createLaunchPad(kind);
+      this.pad.group.position.set(x, y, z);
+      if (launchSupport.kind === 'platform')
+        this.pad.group.rotation.y = BAY_PAD.heading;
+      this.e.scene.add(this.pad.group);
+    }
+    this.payload = createPayload(kind);
+    this.payload.rig.visible = false;
+    this.model.upper.add(this.payload.rig);
     this.active = true;
     this.auto = true;
     this.stabilize = true;
@@ -757,11 +900,14 @@ export class RocketController {
     this.spaceFocus = 'rocket';
     this.view = 'chase';
     this.cabin.visible = false;
+    this.resetLens();
+    if (this.payload) this.payload.update(0);
     this.recovery = new this.ReturnDirector(
       this.e,
       this.space,
       this.model,
       this.state,
+      this.boosterCaught ? BOOSTER_END : 0,
     );
     this.wasSpace = this.recovery.frame.inSpace;
     this.notify();
@@ -774,6 +920,9 @@ export class RocketController {
     this.audio?.update(0, true);
     this.clearInput();
     ++this.generation;
+    this.leaveBroadcast();
+    this.pad?.dispose();
+    this.pad = null;
     this.recovery?.dispose();
     this.recovery = null;
     // Hand off static damage only. Dynamic traffic slots must be released
@@ -845,6 +994,12 @@ export class RocketController {
     this.space = null;
     if (this.model) disposeRocketObject(this.model.group);
     if (this.scaffold) disposeRocketObject(this.scaffold);
+    this.pad?.dispose();
+    this.pad = null;
+    this.payload = null;
+    this.boosterCaught = false;
+    this.maxPressure = 0;
+    this.peakTime = -Infinity;
     this.model = null;
     this.scaffold = null;
     this.state = null;
@@ -1648,11 +1803,7 @@ export class RocketController {
   }
   update(rawDt: number) {
     if (document.hidden || !this.state || !this.model) return;
-    const dt = THREE.MathUtils.clamp(
-      Number.isFinite(rawDt) ? rawDt : 0,
-      0,
-      0.1,
-    );
+    let dt = THREE.MathUtils.clamp(Number.isFinite(rawDt) ? rawDt : 0, 0, 0.1);
     if (!this.active) {
       if (this.effects?.repairing) {
         this.effects.update(dt, null);
@@ -1667,7 +1818,12 @@ export class RocketController {
     this.clock += dt;
     if (this.recovery) {
       const previous = this.recovery.frame.phase;
-      const frame = this.recovery.update(dt);
+      const frame = this.recovery.update(
+        dt,
+        this.lookYaw,
+        this.lookPitch,
+        this.zoomScale,
+      );
       this.wasSpace = frame.inSpace;
       this.effects?.update(dt, this.state);
       this.audio?.update(
@@ -1681,6 +1837,7 @@ export class RocketController {
       }
       return;
     }
+    if (this.broadcast) dt *= broadcastRate(this.state);
     this.accumulator += dt;
     const held = (key: string) =>
       this.inputEnabled && this.keys.has(key) ? 1 : 0;
@@ -1920,15 +2077,80 @@ export class RocketController {
         }
       }
     }
-    const s = this.state,
-      dir = rocketDirection(s.attitude),
+    const s = this.state;
+    if (
+      this.broadcast &&
+      (s.wreckage ||
+        ['falling', 'aborted', 'crashed', 'sinking'].includes(s.phase))
+    )
+      this.leaveBroadcast();
+    if (s.dynamicPressure > this.maxPressure) {
+      this.maxPressure = s.dynamicPressure;
+      this.peakTime = s.flightElapsed;
+    }
+    if (
+      this.broadcast &&
+      s.phase === 'space' &&
+      s.phaseElapsed >= this.returnAt
+    ) {
+      this.returnToEarth();
+      return;
+    }
+    // The upper stage keeps integrating EVERY tick while the broadcast
+    // follows the actual detached hardware back to the coast.
+    const age = s.separation ? s.elapsed - s.separation.time : -1;
+    if (
+      this.broadcast &&
+      !this.boosterCaught &&
+      !this.boosterCut &&
+      s.phase === 'flight' &&
+      this.space &&
+      this.ReturnDirector &&
+      age >= BOOSTER_CUT &&
+      age < BOOSTER_CUT + 0.15
+    ) {
+      this.boosterCut = new this.ReturnDirector(
+        this.e,
+        this.space,
+        this.model,
+        s,
+      );
+      this.resetLens();
+    }
+    if (this.boosterCut) {
+      const cameraTime = dt * BOOSTER_RATE;
+      if (
+        s.phase === 'flight' &&
+        this.boosterCut.frame.time + cameraTime < BOOSTER_END
+      ) {
+        const f = this.boosterCut.update(
+          cameraTime,
+          this.lookYaw,
+          this.lookPitch,
+          this.zoomScale,
+        );
+        this.wasSpace = f.inSpace;
+        this.effects?.update(dt, s);
+        this.audio?.update(
+          f.burn * (f.inSpace ? 0.06 : 0.8),
+          this.muted || !this.inputEnabled,
+        );
+        if (this.clock - this.published >= 0.1) {
+          this.published = this.clock;
+          this.notify();
+        }
+        return;
+      }
+      this.finishCut();
+    }
+    const dir = rocketDirection(s.attitude),
       q = new THREE.Quaternion().setFromUnitVectors(
         new THREE.Vector3(0, 1, 0),
         new THREE.Vector3(dir.x, dir.y, dir.z).normalize(),
       );
     this.model.group.quaternion.copy(q);
     this.model.build(s.phase === 'sinking' ? 1 : s.buildProgress);
-    this.model.stage(s);
+    this.model.stage(s, this.e.uniforms?.night.value ?? 0);
     this.model.fire(sampleRocketEffects(s).engine, this.clock);
     this.damageFocus = this.model.damage(s, (x, z) =>
       Math.max(
@@ -1958,10 +2180,23 @@ export class RocketController {
       this.spaceFocus !== 'moon';
     if (!this.wasSpace)
       this.model.group.position.set(s.position.x, s.position.y, s.position.z);
-    if (this.scaffold) {
-      this.scaffold.visible = ['building', 'ready', 'countdown'].includes(
-        s.phase,
+    if (this.payload) {
+      this.payload.rig.visible = s.buildProgress === 1 && !s.wreckage;
+      this.payload.update(s.phase === 'space' ? s.phaseElapsed : 0);
+    }
+    if (this.pad) {
+      const season = this.e.season;
+      this.pad.update(
+        s,
+        this.clock,
+        season?.snow ? season.accumulation / 100 : 0,
+        this.e.uniforms?.night.value ?? 0,
       );
+    }
+    if (this.scaffold) {
+      this.scaffold.visible = (
+        this.pad ? ['building'] : ['building', 'ready', 'countdown']
+      ).includes(s.phase);
       if (s.phase === 'sinking') this.scaffold.position.y = s.position.y;
     }
     this.effects?.update(dt, s, this.damageFocus);
@@ -1982,7 +2217,18 @@ export class RocketController {
       camera = this.e.camera,
       p = new THREE.Vector3(s.position.x, s.position.y, s.position.z),
       q = this.model.group.quaternion;
-    if (this.view === 'first') {
+    if (this.broadcast) {
+      this.director.frame(
+        camera,
+        s,
+        p,
+        q,
+        this.lens,
+        this.lookYaw,
+        this.lookPitch,
+        this.zoomScale,
+      );
+    } else if (this.view === 'first') {
       camera.position
         .copy(p)
         .add(new THREE.Vector3(0, config.height * 0.84, 0).applyQuaternion(q));
@@ -2096,7 +2342,27 @@ export class RocketController {
     if (this.damageFocus) this.e.controls.target.copy(this.damageFocus);
     else this.e.controls.target.copy(p).y += config.height * 0.4;
     this.cabin.visible = this.view === 'first';
-    if (s.altitude >= 15000 && this.space) {
+    // The director cuts to the high-altitude set just before hot staging.
+    // Keep that camera live if a player changes views in the crossover band.
+    // A manual descent or abort must hand the model and cabin back to the city.
+    const highAltitude =
+      s.altitude >= 15000 ||
+      (s.phase === 'flight' &&
+        s.altitude >= 9000 &&
+        (this.wasSpace || (this.broadcast && s.flightElapsed > 21.6)));
+    if (!highAltitude && this.wasSpace) {
+      this.e.scene.add(this.model.group);
+      this.model.group.position.copy(p);
+      this.model.group.scale.setScalar(1);
+      this.model.light.visible = true;
+      camera.add(this.cabin);
+      this.cabin.scale.setScalar(1);
+      this.wasSpace = false;
+      this.spaceFocus = 'rocket';
+      this.focusTransition = false;
+      this.e.renderer.shadowMap.needsUpdate = true;
+    }
+    if (highAltitude && this.space) {
       if (!this.wasSpace) {
         this.space.scene.add(this.model.group);
         this.model.group.position.set(0, 0, 0);
@@ -2142,8 +2408,12 @@ export class RocketController {
           this.focusTransition = false;
       }
       this.focusFov += (fov - this.focusFov) * (1 - Math.exp(-dt * 4));
-      this.space.camera.fov = this.focusFov;
-      this.space.camera.near = this.view === 'first' ? 0.0000004 : 0.00001;
+      this.space.camera.fov = this.broadcast ? camera.fov : this.focusFov;
+      this.space.camera.near = this.broadcast
+        ? 0.00000025
+        : this.view === 'first'
+          ? 0.0000004
+          : 0.00001;
       this.space.camera.updateProjectionMatrix();
       this.space.scene.add(this.space.camera);
       this.space.camera.updateMatrixWorld();
@@ -2255,6 +2525,17 @@ export class RocketController {
       tap =
         !!p && !p.moved && !this.gestureHadMultiple && this.pointers.size === 1;
     this.pointers.delete(ev.pointerId);
+    // A deliberate tap brings back the toolbar. A filmed camera move,
+    // pinch, wheel or keyboard lens change must leave the clean feed clean.
+    if (
+      tap &&
+      this.cleanFeed &&
+      this.inputEnabled &&
+      Math.hypot(ev.clientX - p!.sx, ev.clientY - p!.sy) < 8
+    ) {
+      this.toolsUntil = this.clock + 2.3;
+      this.notify();
+    }
     if (
       tap &&
       this.placing &&
@@ -2303,7 +2584,21 @@ export class RocketController {
       else this.returnToCity();
       return;
     }
-    if (!this.active || this.recovery) return;
+    if (!this.active) return;
+    if (!ev.repeat && ev.code === 'KeyB') {
+      this.setBroadcast(!this.broadcast);
+      return;
+    }
+    if (this.broadcast && !ev.repeat) {
+      if (ev.code === 'KeyH') this.toggleFeed();
+      if (ev.code === 'Digit0') this.setLens('director');
+      if (!this.recovery && !this.boosterCut) {
+        if (ev.code === 'Digit1') this.setLens('track');
+        if (ev.code === 'Digit2') this.setLens('onboard');
+        if (ev.code === 'Digit3') this.setLens('wide');
+      }
+    }
+    if (this.recovery) return;
     if (ev.code === 'Enter' && !ev.repeat && this.state?.phase === 'space') {
       ev.preventDefault();
       this.returnToEarth();
@@ -2331,7 +2626,7 @@ export class RocketController {
     if (ev.code === 'Space') this.launch();
     if (ev.code === 'KeyC')
       this.setView(this.view === 'first' ? 'chase' : 'first');
-    if (ev.code === 'KeyM') this.setAuto(!this.auto);
+    if (ev.code === 'KeyM' && !this.broadcast) this.setAuto(!this.auto);
     if (ev.code === 'KeyX') this.abort();
   };
   private keyUp = (ev: KeyboardEvent) => {

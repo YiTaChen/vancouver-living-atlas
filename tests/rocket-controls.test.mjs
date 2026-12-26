@@ -99,6 +99,8 @@ function setup(patch = {}, extra = {}, browser = {}) {
   const controller = Object.fromEntries(
     [
       'setInputEnabled',
+      'setBroadcast',
+      'startBroadcast',
       'setSpaceFocus',
       'setView',
       'returnToCity',
@@ -1489,4 +1491,54 @@ test('mobile HUD visibility uses the actual hud-hidden class for essential rocke
     css,
     /\.atlas\.touch-ui\.hud-hidden[\s\S]*?\.hud-dock-item[\s\S]*?\.rocket-docked\.ui-chrome/,
   );
+});
+
+test('broadcast launches from placement without replacing manual play or the standard launch button', () => {
+  for (const touch of [true, false]) {
+    const { host, calls, props } = setup(
+      { placing: true, active: false },
+      { touch, locale: 'zh-Hant' },
+    );
+    const button = findClass(host, 'mission-bay');
+    assert.match(text(button), /英吉利灣/);
+    button.props.onClick();
+    assert.deepEqual(calls.at(-1), ['startBroadcast']);
+    host.render({
+      ...props,
+      snapshot: {
+        ...props.snapshot,
+        placing: false,
+        active: true,
+        phase: 'ready',
+      },
+    });
+    assert(findClass(host, 'rocket-launch'));
+    findClass(host, 'mission-enable').props.onClick();
+    assert.deepEqual(calls.at(-1), ['setBroadcast', true]);
+    host.unmount();
+  }
+});
+
+test('opening the feed from mobile options closes the blocking sheet before camera input is enabled', () => {
+  const events = [];
+  const { host, props, calls } = setup(
+    { phase: 'flight', auto: true },
+    {
+      touch: true,
+      optionsOpen: true,
+      controlsEnabled: false,
+      onCloseOptions: () => events.push('close'),
+    },
+  );
+  findClass(host, 'mission-enable').props.onClick();
+  assert.deepEqual(events, ['close']);
+  assert.deepEqual(calls.at(-1), ['setBroadcast', true]);
+  host.render({
+    ...props,
+    optionsOpen: false,
+    controlsEnabled: true,
+    snapshot: { ...props.snapshot, broadcast: true },
+  });
+  assert.deepEqual(calls.at(-1), ['setInputEnabled', true]);
+  host.unmount();
 });

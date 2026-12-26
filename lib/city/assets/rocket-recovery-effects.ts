@@ -198,12 +198,12 @@ export function attitudeJets(
 
 /** Instanced, soft-edged billows of condensed water over the deluge apron.
  * Driven entirely by the controller clock; no particle queue after reset. */
-export function deckVapor(parent: THREE.Group, radius: number) {
+export function deckVapor(parent: THREE.Group, radius: number, launch = false) {
   const grid = new THREE.PlaneGeometry(1, 1);
   const g = new THREE.InstancedBufferGeometry();
   g.index = grid.index;
   g.attributes = grid.attributes;
-  g.instanceCount = 72;
+  g.instanceCount = launch ? 148 : 72;
   g.setAttribute(
     'seed',
     new THREE.InstancedBufferAttribute(
@@ -212,6 +212,7 @@ export function deckVapor(parent: THREE.Group, radius: number) {
     ),
   );
   const material = new THREE.ShaderMaterial({
+    defines: launch ? { LIFTOFF: 1 } : {},
     transparent: true,
     depthWrite: false,
     uniforms: {
@@ -224,7 +225,7 @@ export function deckVapor(parent: THREE.Group, radius: number) {
     #include <common>
     #include <logdepthbuf_pars_vertex>
     attribute float seed;
-    uniform float clock;
+    uniform float clock, amount;
     varying vec3 cloud;
     void main(){
       float age=fract(seed*.7289+clock*.42);
@@ -232,6 +233,18 @@ export function deckVapor(parent: THREE.Group, radius: number) {
       float r=.2+age*(5.7+sin(seed));
       float size=.95+age*3.75;
       vec3 center=vec3(cos(theta)*r,age*(1.56+.8*sin(seed*2.))+.16,sin(theta)*r);
+      #ifdef LIFTOFF
+      // Persistent banks of water vapour pour out of the two trenches.
+      // A low central gap preserves the view of the engine bells.
+      float side=mod(seed,2.)<1.?-1.:1.;
+      float phase=fract(seed*.0367+sin(seed)*.31);
+      float drift=clamp(.14+amount*.85,0.,1.);
+      float reach=2.+drift*(1.25+phase*10.2);
+      center.x=side*reach+cos(theta+clock*.34)*1.14;
+      center.y=.13+drift*(.23+phase*phase*(1.9+sin(seed)*1.16))+age*.78;
+      center.z=sin(theta)*(.61+phase*4.2);
+      size=(1.1+phase*3.8+age*1.4)*(.72+.42*drift);
+      #endif
       vec4 view=modelViewMatrix*vec4(center,1.);
       view.xy+=position.xy*size*length(modelMatrix[0].xyz);
       cloud=vec3(uv-.5,age);
@@ -252,6 +265,14 @@ export function deckVapor(parent: THREE.Group, radius: number) {
       vec3 c=mix(vec3(.52,.59,.64),vec3(.97,1.,1.),.27+snow*.3+n*.36);
       c*=1.-.73*night;
       c+=vec3(.53,.25,.12)*(1.-smoothstep(.1,.49,age));
+      #ifdef LIFTOFF
+      float noise2=turbulence(cloud.xy*13.-vec2(age*3.,clock*.66));
+      float edge=length(cloud.xy)+(.5-n)*.17+(.5-noise2)*.095;
+      a=(1.-smoothstep(.22,.495,edge))*sin(age*3.14159);
+      float lit=.44+.29*n+.19*noise2+cloud.y*.56;
+      c=mix(vec3(.11,.145,.195),vec3(1.48,1.42,1.37),smoothstep(.19,.94,lit))*(1.-.76*night);
+      c+=vec3(1.36,.5,.11)*pow(1.-age,3.)*amount;
+      #endif
       gl_FragColor=vec4(c,a*amount*.59);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
