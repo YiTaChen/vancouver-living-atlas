@@ -70,6 +70,8 @@ function insideLibrary(x: number, y: number, z: number) {
 function shelterRadius(city: CityEngine, { x, y, z }: T.Vector3) {
   if (city.skyTrainTravel?.underground) return 40;
   if (city.skyTrainTravel?.aboard || city.busVisit?.aboard) return 5;
+  const station = city.skyTrainTravel?.stationSnowShelter;
+  if (station) return station;
   if (!city.settings.buildings) return 0.45;
   const floor = city.interiors?.height(x, z);
   if ((floor !== undefined && y < floor + 18) || insideLibrary(x, y, z))

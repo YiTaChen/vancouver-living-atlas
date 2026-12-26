@@ -1,5 +1,11 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
+import type {
+  StationTerrainOpening,
+  StreetEntrance,
+} from './skytrain-street-access';
+import { stationCityOpenings } from './skytrain-world-openings';
+import { OBB } from 'three/addons/math/OBB.js';
 import {
   districtAt,
   nearestStreet,
@@ -1024,6 +1030,45 @@ function workshop(e: CityEngine, group: T.Group) {
   };
 }
 
+// A station can carve a doorway through a street facade after the frontage
+// index is ready. Reserve the whole access width through the shop window and
+// its pavement visitors, including the maximum step forward onto level ground.
+function crossesStationDoor(face: Front, door: StreetEntrance) {
+  const [x, y, z] = door.threshold;
+  const dx = x - face.x,
+    dz = z - face.z;
+  const radius = Math.max(3.5, (door.apronWidth ?? 3.8) / 2 + 0.8);
+  const depth = dx * face.nx + dz * face.nz;
+  return (
+    Math.abs(y - face.sill) < 5 &&
+    depth >= -radius &&
+    depth <= radius + 4.1 &&
+    Math.abs(dx * face.nz - dz * face.nx) <=
+      (face.pitch * face.count) / 2 + radius
+  );
+}
+
+// Use the same oriented apertures as the building cutaway. Some underground
+// passages cross a sloping street at window height far from any public door.
+function passengerRoom({
+  polygon: [a, b, c, d],
+  minY,
+  maxY,
+}: StationTerrainOpening) {
+  const dx = d[0] - a[0],
+    dz = d[2] - a[2];
+  const w = Math.hypot(dx, dz),
+    l = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  if (w < 0.01 || l < 0.01) return [];
+  return [
+    new OBB(
+      new T.Vector3((a[0] + c[0]) / 2, (minY + maxY) / 2, (a[2] + c[2]) / 2),
+      new T.Vector3(w / 2, (maxY - minY) / 2, l / 2),
+      new T.Matrix3().set(dx / w, 0, -dz / w, 0, 1, 0, dz / w, 0, dx / w),
+    ),
+  ];
+}
+
 /** Geographically stable shop decorations. Index in slices, plan the nearby
  * facades once, then refresh only when crossing a camera-distance threshold.
  * No new building meshes, navigation surfaces or lights are added to the city. */
@@ -1044,6 +1089,37 @@ export function makeShopfronts(e: CityEngine) {
   let pending: Body[] = [];
   let next = 0;
   let chosen: Front[] = [];
+  let stationCount = -1;
+  let entrances: StreetEntrance[] = [];
+  const shopBox = new OBB();
+  const roomCache = new WeakMap<object, OBB[]>();
+  let rooms: OBB[] = [];
+  let conflicts = new WeakMap<Front, boolean>();
+
+  function overlapsStation(face: Front) {
+    const known = conflicts.get(face);
+    if (known !== undefined) return known;
+    const { x, z, nx, nz, sill, height } = face;
+    // Include the projecting hood and shoppers on the street side. Test each
+    // candidate once per set of published stations, never per rendered frame.
+    const base = sill - 1;
+    shopBox.center.set(x + 2 * nx, (base + height) / 2, z + 2 * nz);
+    shopBox.halfSize.set(
+      (face.pitch * face.count) / 2 + 0.4,
+      (height - base) / 2,
+      2.15,
+    );
+    shopBox.rotation.set(nz, 0, nx, 0, 1, 0, -nx, 0, nz);
+    const blocked =
+      entrances.some((door) => crossesStationDoor(face, door)) ||
+      rooms.some(
+        (room) =>
+          Math.abs(shopBox.center.y - room.center.y) <=
+            shopBox.halfSize.y + room.halfSize.y && room.intersectsOBB(shopBox),
+      );
+    conflicts.set(face, blocked);
+    return blocked;
+  }
   let version = -1,
     range = 0;
   let disposed = false;
@@ -1063,6 +1139,7 @@ export function makeShopfronts(e: CityEngine) {
         if (dx * face.nx + dz * face.nz < -0.75) continue;
         const dist = dx * dx + dz * dz + (at.y - face.height) ** 2;
         if (dist > range * range) continue;
+        if (overlapsStation(face)) continue;
         // Omit any face removed with the station shell, or shifted away
         // from its source vertices by reversible launch effects.
         if (
@@ -1147,7 +1224,24 @@ export function makeShopfronts(e: CityEngine) {
         radius !== range || previous.distanceToSquared(at) > 7.5 ** 2;
       forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
       const station = e.uniforms?.skyTrainReplacement?.value;
+      const stations = e.skyTrainTravel?.stations;
+      const published = stations?.ownerCount ?? 0;
+      const newEntrances = published !== stationCount;
+      if (newEntrances) {
+        const owners = stations?.owners ?? [];
+        entrances = owners.flatMap((owner) => owner.streetEntrances());
+        rooms = owners.flatMap((owner) => {
+          const cached = roomCache.get(owner);
+          if (cached) return cached;
+          const bounds = stationCityOpenings(owner).flatMap(passengerRoom);
+          roomCache.set(owner, bounds);
+          return bounds;
+        });
+        conflicts = new WeakMap();
+        stationCount = published;
+      }
       const reselect =
+        newEntrances ||
         changed ||
         version !== revision ||
         heading.dot(forward) < 0.85 ||

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { buildCarFinishes, releaseCabinTexture } from './skytrain-car-finishes';
 
 export type CabinId = 'mark-v' | 'canada-line';
 export interface CabinViewpoint {
@@ -182,7 +183,7 @@ export function disposeCabinScene(scene: THREE.Object3D) {
   });
   geometries.forEach((geometry) => geometry.dispose());
   materials.forEach((material) => material.dispose());
-  textures.forEach((texture) => texture.dispose());
+  textures.forEach(releaseCabinTexture);
   bitmaps.forEach((bitmap) => bitmap.close());
   scene.removeFromParent();
   scene.clear();
@@ -315,6 +316,9 @@ export class SkyTrainCabinAssets {
         if (actual.distanceTo(new THREE.Vector3(...view.positionM)) > 0.00001)
           throw new Error('Cabin camera differs from projection');
       }
+      // Add the trim once, outside the immutable GLB and its passenger collision
+      // batches. The reversed Canada Line car shares the same two meshes' data.
+      group.add(buildCarFinishes(descriptor, level));
       const mixer = new THREE.AnimationMixer(group);
       let released = false;
       const resources = ids.map((id) => {

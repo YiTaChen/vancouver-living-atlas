@@ -150,6 +150,14 @@ void test('snowfall density follows quality and shelter without rebuilding parti
   assert.ok(step() < max / 10 && step() > 0);
   city.skyTrainTravel = { underground: true };
   assert.equal(step(), 0);
+  city.skyTrainTravel = { stationSnowShelter: 40 };
+  assert.equal(step(), 0);
+  city.skyTrainTravel.stationSnowShelter = 7;
+  assert.ok(step() > 0);
+  assert.equal(flakes.material.uniforms.shelter.value, 7);
+  city.skyTrainTravel.stationSnowShelter = 0;
+  assert.ok(step() > 0);
+  assert.equal(flakes.material.uniforms.shelter.value, 0.45);
   city.skyTrainTravel = { aboard: true };
   assert.ok(step() > 0);
   assert.equal(flakes.material.uniforms.shelter.value, 5);

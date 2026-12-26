@@ -20,6 +20,8 @@ Vancouver Living Atlas is an interactive 3D Vancouver that runs in your browser.
 
 **Ride SkyTrain:** from **Orbit**, select **Walk** and place your character on the street near a station entrance. Walk through the entrance to a platform and wait for a train. Approach an open door and press **F** on desktop, or tap the on-screen interaction prompt on a phone or tablet. Use the same control to get off at an open door. Seven stations have explorable interiors, and you can walk between the Expo and Canada Line platforms at Waterfront. [Passenger controls, station scope and verification](docs/OPEN_WORLD_TRANSIT_INTEGRATION_2026_10.md#controls-and-continuity) · [Official references and reconstruction limits](docs/SKYTRAIN_OPEN_WORLD_STREET_ACCESS_2026_10.md).
 
+**SkyTrain artwork and interiors.** All seven stations and both train types feature original Atlas artwork. [Photo references, station and cabin details, and the reusable campaign gallery](docs/SKYTRAIN_ATLAS_CAMPAIGNS.md)
+
 **Station interiors, October 23:** Waterfront, Burrard, Granville, Stadium–Chinatown and Yaletown–Roundhouse now have separate mapped street entrances, enclosed stairs and escalators, fare boundaries, platform approaches and usable lifts. Close overhead views cut away ceilings for the walking character. [Photograph comparisons, final game captures and verification](docs/qa/station-interiors-20261023/final-acceptance.md) distinguish observed circulation from inferred dimensions.
 
 <a id="explore-vancouver-in-30-seconds"></a>

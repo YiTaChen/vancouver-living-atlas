@@ -193,6 +193,7 @@
         (r) => r.json(),
       );
       owner = new SkyTrainStationOwner(data, () => 0, 'high', false);
+      owner.showPassengerSigns(true);
       owner.group.position.set(0, 0, 0);
       owner.group.quaternion.identity();
       owner.group.updateMatrixWorld(true);

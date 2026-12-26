@@ -72,6 +72,30 @@ function controller(train, seat, options = {}) {
   });
   return { view, city, attributes, collision, calls: () => calls };
 }
+test('snow shelter follows passenger floors, including above-ground halls and outdoor aprons', () => {
+  const { view, city } = controller();
+  city.settings.buildings = true;
+  view.phase = 'station';
+  view.occupied = null;
+  for (const [surfaceId, radius] of [
+    ['granville-granville-street-street-apron', 0],
+    ['granville-original-ticket-hall', 40],
+    ['granville-seymour-stairs:step:10', 40],
+    ['waterfront-heritage-hall', 40],
+    ['main-expo', 7],
+    ['stadium-expo', 7],
+    ['burrard-park-street', 0],
+  ]) {
+    view.foot = { surfaceId };
+    assert.equal(view.stationSnowShelter, radius, surfaceId);
+  }
+  view.foot = { surfaceId: 'waterfront-heritage-hall' };
+  city.settings.mode = 'orbit';
+  assert.equal(view.stationSnowShelter, 0);
+  city.settings.mode = 'walk';
+  view.phase = 'riding';
+  assert.equal(view.stationSnowShelter, 0);
+});
 function anchors(view, seat) {
   const feet = new THREE.Vector3(...view.interactionOrigin),
     quaternion = view.city.navigation.walker.group.quaternion,

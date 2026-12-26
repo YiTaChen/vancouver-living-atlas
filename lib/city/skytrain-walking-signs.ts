@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { triangleHeight } from './skytrain-station-floor';
 import type { StationStreetAccess } from './skytrain-street-access';
-import type { StationVector } from './skytrain-stations';
+import type { RuntimeStationData, StationVector } from './skytrain-stations';
 
 type Arrow = '↑' | '←' | '→' | '↶';
 export type WalkingSign = {
@@ -174,12 +175,94 @@ export function stationWalkingSigns(access: StationStreetAccess) {
     }
     if (index % 2 === 0)
       signs.push(
-        walkingSignAt(point, alongPlatform, alongPlatform, true, false),
+        walkingSignAt(
+          point.clone().addScaledVector(alongPlatform, -1.02),
+          alongPlatform,
+          alongPlatform,
+          true,
+          false,
+        ),
       );
   }
   const [line, street] =
     stationDestinations[id as keyof typeof stationDestinations];
   return { line, street, signs };
+}
+
+// Project each rod vertically onto the underside of the actual roof panel,
+// including angled vaults. Prepare the panel frames once for all sign banks.
+export function stationSignSupports(data: RuntimeStationData) {
+  const up = new THREE.Vector3(0, 1, 0);
+  const deck = data.platforms[0];
+  const panels = data.parts
+    .filter(
+      (p) =>
+        ['ceiling', 'soffit', 'removable-roof'].includes(p.role) &&
+        p.material !== 'light' &&
+        Math.max(p.size[0], p.size[2]) > 1.3,
+    )
+    .map((p) => {
+      const inverse = p.quaternion
+        ? new THREE.Quaternion(...p.quaternion).invert()
+        : new THREE.Quaternion().setFromAxisAngle(up, (-p.yaw * Math.PI) / 180);
+      const direction = up.clone().applyQuaternion(inverse);
+      return {
+        inverse,
+        direction,
+        center: new THREE.Vector3(...p.position),
+        size: p.size,
+      };
+    });
+  const probe = new THREE.Vector3();
+  const roof = (top: THREE.Vector3, floor: number) => {
+    // The legacy platforms and the underground City Centre corridor have
+    // generated shells outside the authored part list.
+    if (
+      !data.authoredInterior &&
+      deck &&
+      Math.abs(floor - deck.floorHeight) < 0.04 &&
+      Math.abs(top.z) < deck.length / 2 &&
+      Math.abs(top.x) < deck.width / 2
+    )
+      return floor + (data.id === 'main-street-science-world' ? 3.47 : 3.4);
+    if (data.id === 'vancouver-city-centre' && floor < -0.1)
+      return floor + 3.07;
+    let best = Infinity;
+    for (const p of panels) {
+      const { direction: d, center, size } = p;
+      if (Math.abs(d.y) < 0.2 || Math.abs(center.y - top.y) > 7.5) continue;
+      probe.copy(top).sub(center).applyQuaternion(p.inverse);
+      const lift = ((-Math.sign(d.y) * size[1]) / 2 - probe.y) / d.y;
+      if (lift < 0 || lift >= best || lift > 6.8) continue;
+      probe.addScaledVector(d, lift);
+      if (
+        Math.abs(probe.x) <= size[0] / 2 + 0.01 &&
+        Math.abs(probe.z) <= size[2] / 2 + 0.01
+      )
+        best = lift;
+    }
+    return Number.isFinite(best) ? top.y + best + 0.012 : null;
+  };
+  function footing(post: THREE.Vector3, floor: number) {
+    for (const f of data.floors) {
+      const y = triangleHeight(post.x, post.z, f);
+      if (y !== null && Math.abs(y - floor) < 0.25) return y;
+    }
+    for (const c of data.connections) {
+      if (c.type !== 'stairs') continue;
+      for (const tread of c.treads) {
+        if (Math.abs(tread.vertices[0][1] - floor) > 0.5) continue;
+        const y = triangleHeight(post.x, post.z, {
+          ...tread,
+          level: c.from,
+          kind: 'stair',
+        });
+        if (y !== null) return y;
+      }
+    }
+    return floor;
+  }
+  return { roof, footing };
 }
 
 /** Static station signage. All board faces and painted turn arrows share one
@@ -189,11 +272,15 @@ export function buildStationWalkingSigns(
   cutaway: THREE.Plane,
 ) {
   const layout = stationWalkingSigns(access);
-  return layout && buildWalkingSignMesh(layout, cutaway);
+  return (
+    layout &&
+    buildWalkingSignMesh(layout, cutaway, stationSignSupports(access.geometry))
+  );
 }
 export function buildWalkingSignMesh(
   layout: { line: string; street: string; signs: WalkingSign[] },
   cutaway: THREE.Plane,
+  support: ReturnType<typeof stationSignSupports>,
 ) {
   if (!layout.signs.length || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
@@ -238,13 +325,26 @@ export function buildWalkingSignMesh(
     uvs.push(...texcoords);
     indices.push(...triangles.map((i) => base + i));
   }
+  const fittings: {
+    center: THREE.Vector3;
+    right: THREE.Vector3;
+    normal: THREE.Vector3;
+    size: StationVector;
+    casing: boolean;
+  }[] = [];
   for (const sign of layout.signs) {
     const { point, normal, onward, exit } = sign;
     const right = new THREE.Vector3(normal.z, 0, -normal.x);
     const boardCenter = point
       .clone()
       .add(new THREE.Vector3(0, sign.boardHeight ?? 2.1, 0));
-    const halfWidth = sign.floorArrow ? 1.15 : 1.3;
+    const corner =
+      sign.floorArrow && (sign.arrow === '←' || sign.arrow === '→');
+    // The chevrons stay on the decision point. Hang the two crossing boards
+    // back along their respective approaches instead of through one another.
+    if (corner) boardCenter.addScaledVector(normal, 0.64);
+    const halfWidth = sign.floorArrow && !corner ? 1.05 : 0.88;
+    const halfHeight = halfWidth * 0.245;
     const corners = [
       [-1, -1],
       [1, -1],
@@ -254,8 +354,72 @@ export function buildWalkingSignMesh(
       boardCenter
         .clone()
         .addScaledVector(right, x * halfWidth)
-        .addScaledVector(THREE.Object3D.DEFAULT_UP, y * 0.27),
+        .addScaledVector(THREE.Object3D.DEFAULT_UP, y * halfHeight),
     );
+    // A few midpoint reminders intentionally share a position and face
+    // opposite ways. A rear casing here would obscure the other message.
+    const paired =
+      !sign.floorArrow &&
+      layout.signs.some(
+        (other) =>
+          other !== sign &&
+          !other.floorArrow &&
+          other.point.distanceToSquared(point) < 0.0001 &&
+          other.normal.dot(normal) < -0.999,
+      );
+    const back = boardCenter
+      .clone()
+      .addScaledVector(normal, paired ? 0 : -0.032);
+    const box = (center: THREE.Vector3, size: StationVector, casing = false) =>
+      fittings.push({ center, right, normal, size, casing });
+    if (!paired)
+      box(back, [halfWidth * 2 + 0.016, halfHeight * 2 + 0.016, 0.06], true);
+    const top = back.clone();
+    top.y += halfHeight;
+    let attached = false;
+    for (const side of [-1, 1]) {
+      const pin = top.clone().addScaledVector(right, halfWidth * 0.69 * side);
+      let y = support.roof(pin, point.y);
+      // A platform stair opening can be directly above the board. Reach a
+      // neighbouring soffit with a small cantilever, keeping the lane clear.
+      if (y === null && !sign.floorArrow) {
+        for (const offset of [
+          normal.clone().multiplyScalar(0.8),
+          right.clone().multiplyScalar(side * 1.06),
+        ]) {
+          const anchor = pin.clone().add(offset);
+          y = support.roof(anchor, point.y);
+          if (y === null) continue;
+          const arm = pin.clone().lerp(anchor, 0.5);
+          box(arm, [
+            Math.abs(offset.dot(right)) + 0.036,
+            0.039,
+            Math.abs(offset.dot(normal)) + 0.036,
+          ]);
+          pin.copy(anchor);
+          break;
+        }
+      }
+      if (y === null) continue;
+      attached = true;
+      const h = y - pin.y;
+      pin.y += h / 2;
+      box(pin, [0.027, h, 0.027]);
+      box(pin.clone().setY(y - 0.016), [0.114, 0.034, 0.089]);
+    }
+    // The open-air stair landings have no ceiling. Carry the board on an
+    // edge frame with the same clear width as the stair handrails.
+    if (!attached) {
+      const span = 1.14;
+      top.y += 0.022;
+      box(top, [span * 2 + 0.044, 0.052, 0.052]);
+      for (const side of [-1, 1]) {
+        const post = top.clone().addScaledVector(right, span * side);
+        const h = top.y - support.footing(post, point.y);
+        post.y -= h / 2;
+        box(post, [0.044, h, 0.044]);
+      }
+    }
     const u = exit ? 0.5 : 0;
     const v = 1 - (arrows.indexOf(sign.arrow) + 1) / 4;
     face(
@@ -297,6 +461,33 @@ export function buildWalkingSignMesh(
       [0, 4, 1, 0, 5, 4, 1, 3, 2, 1, 4, 3],
     );
   }
+  // Append hardware after all sign / pavement pairs to preserve the layout
+  // used by the station floor and stair clearance probes.
+  const faces = [
+    0, 2, 1, 2, 3, 1, 4, 5, 6, 6, 5, 7, 0, 1, 4, 4, 1, 5, 2, 6, 3, 3, 6, 7, 0,
+    4, 2, 2, 4, 6, 1, 3, 5, 5, 3, 7,
+  ];
+  // Do not compete with the printed face in the depth buffer at long range.
+  const casingFaces = [...faces.slice(0, 6), ...faces.slice(12)];
+  const metal = Array.from({ length: 8 }, () => [0.46, 0.96]).flat();
+  for (const {
+    center,
+    normal,
+    right,
+    casing,
+    size: [w, h, d],
+  } of fittings) {
+    const corners = [];
+    for (let i = 0; i < 8; i++) {
+      const v = center
+        .clone()
+        .addScaledVector(right, (i & 1 ? w : -w) / 2)
+        .addScaledVector(normal, (i & 4 ? d : -d) / 2);
+      v.y += (i & 2 ? h : -h) / 2;
+      corners.push(v);
+    }
+    face(corners, metal, casing ? casingFaces : faces);
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute(
     'position',
@@ -314,5 +505,8 @@ export function buildWalkingSignMesh(
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'station-walking-direction-signs';
   mesh.userData.cameraCollision = false;
+  // Only the board between a third-person camera and its walker cuts away.
+  // It must never pull the camera arm in as the passenger crosses a landing.
+  mesh.userData.travelOcclusion = true;
   return { mesh, geometry, material, texture };
 }

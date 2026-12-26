@@ -187,6 +187,31 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
   get aboard() {
     return this.occupied !== null;
   }
+  /** Street-level fare halls and stairs are often above the sampled terrain.
+   * Use passenger floor ownership, including while the camera is on a boom.
+   * Keep distant snowfall visible beyond the open platforms and glass walls.
+   */
+  get stationSnowShelter() {
+    if (
+      this.phase !== 'station' ||
+      !this.foot ||
+      this.city.settings.mode !== 'walk' ||
+      !this.city.settings.buildings
+    )
+      return 0;
+    const id = this.foot.surfaceId;
+    if (
+      id.endsWith('-street-apron') ||
+      id === 'burrard-street-plaza' ||
+      id === 'burrard-park-street' ||
+      id === 'burrard-accessible-street' ||
+      id === 'yaletown-davie-street' ||
+      id === 'stadium-expo-boulevard'
+    )
+      return 0;
+    if (id === 'stadium-expo' || id === 'main-expo') return 7;
+    return 40;
+  }
   get speedMps() {
     return this.occupied?.state.speedMps ?? 0;
   }
