@@ -35,6 +35,7 @@ export interface RocketSnapshot {
     | 'aborted';
   recoveryPhase?: RecoveryPhase;
   recoveryProgress?: number;
+  repairing?: boolean;
   buildProgress: number;
   loaded: boolean;
   loadError: boolean;

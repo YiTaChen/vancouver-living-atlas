@@ -327,3 +327,21 @@ test('a local contact progressively restores both the wall and collision triangl
   assert.equal(fx.collisionSurface(body, triangles), null);
   fx.dispose();
 });
+
+test('a tree-only repair keeps the camera above the orbit floor and lights the actual work site', () => {
+  const { fx, engine, camera } = district(false);
+  engine.elevation = () => 1;
+  fx.trees[0].pressure = 1;
+  assert(fx.beginRepairs());
+  assert(fx.repairView.y >= 5);
+  camera.position.copy(fx.repairView);
+  fx.update(1, null);
+  assert(fx.workLight.distanceTo(fx.repairFocus) < 3);
+  camera.position.x += 75;
+  fx.update(0.5, null);
+  assert.equal(fx.workLight, null);
+  fx.update(40, null);
+  assert.equal(fx.workLight, null);
+  assert.equal(fx.repairing, false);
+  fx.dispose();
+});

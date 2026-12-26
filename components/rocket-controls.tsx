@@ -1443,7 +1443,10 @@ export function RocketControls({
               <Rocket size={15} />
               {t('newRocket')}
             </button>
-            {(state.damaged > 0 || state.burning > 0 || state.debris > 0) && (
+            {(state.repairing ||
+              state.damaged > 0 ||
+              state.burning > 0 ||
+              state.debris > 0) && (
               <button
                 type="button"
                 title={t('resetHint')}

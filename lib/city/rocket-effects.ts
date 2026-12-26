@@ -1170,6 +1170,9 @@ export class RocketEffects {
   get repairView() {
     return this.repairs?.view ?? null;
   }
+  get workLight() {
+    return this.repairs?.crews.workLight ?? null;
+  }
   get repairing() {
     return this.repairs !== null;
   }
@@ -1312,7 +1315,14 @@ export class RocketEffects {
     const { focus, view, subject } = crews.openingView(
       (x, z) => this.e.navigation?.clearGround?.(x, z, 'walk') ?? true,
     );
-    if (view && ground) view.y = Math.max(view.y, ground(view.x, view.z) + 2);
+    // Match the orbit camera's terrain floor before computing its sightline.
+    // Otherwise the next city frame raises the eye and crops the planting crew.
+    if (view)
+      view.y = Math.max(
+        view.y,
+        (ground?.(view.x, view.z) ?? -Infinity) + 2,
+        (this.e.elevation?.(view.x, view.z) ?? -Infinity) + 4,
+      );
     const openingJob = subject && jobs.find((job) => job.site === subject);
     if (openingJob) openingJob.start = 0;
     this.repairs = {

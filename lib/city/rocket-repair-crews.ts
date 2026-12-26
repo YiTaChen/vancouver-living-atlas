@@ -129,6 +129,14 @@ export class RocketRepairCrews {
   private readonly direction = new THREE.Vector3();
   private time = 0;
   private subject: Site | null = null;
+  private readonly lamp = new THREE.Vector3();
+  get workLight() {
+    return this.subject &&
+      this.active.includes(this.subject) &&
+      this.subject.distance < 35
+      ? this.lamp
+      : null;
+  }
   private readonly active: Site[] = [];
   constructor(private readonly sites: Site[]) {
     this.group.name = 'Municipal rebuilding and replanting crews';
@@ -140,14 +148,14 @@ export class RocketRepairCrews {
       const facade = site.width > 0;
       const focus = new THREE.Vector3(
         0,
-        facade ? 2.8 : 1.08,
-        facade ? -1.1 : -0.58,
+        facade ? 2.8 : 1.22,
+        facade ? -1.1 : -1.22,
       ).applyMatrix4(site.frame);
       for (const side of [1, -1, 0]) {
         const view = new THREE.Vector3(
-          (facade ? 5.5 : 3.2) * side,
-          facade ? 5.8 : 2.36,
-          facade ? -13 : -4.4,
+          (facade ? 5.5 : 4.3) * side,
+          facade ? 5.8 : 4.5,
+          facade ? -13 : -6.2,
         ).applyMatrix4(site.frame);
         if (
           [1, 0.66, 0.33].every((t) =>
@@ -742,6 +750,38 @@ export class RocketRepairCrews {
         continue;
       this.active.push(site);
       this.frame.copy(site.frame);
+      if (site === this.subject && site.distance < 35) {
+        const x = site.width ? 1.65 : -1.55;
+        const y = site.width ? 3.08 : 2.4;
+        const z = site.width ? -2.55 : -1.65;
+        this.rod(steel, 0.048, x, 0.28, z, x, y, z);
+        for (let i = 0; i < 3; i++) {
+          const a = (i * 2 * Math.PI) / 3;
+          this.rod(
+            amber,
+            0.045,
+            x,
+            0.54,
+            z,
+            x + 0.42 * Math.cos(a),
+            0.04,
+            z + 0.42 * Math.sin(a),
+          );
+        }
+        this.part(this.box, rubber, x, y, z, 0.47, 0.29, 0.12, 0.51);
+        this.part(
+          this.lights,
+          0xfff1d2,
+          x,
+          y - 0.04,
+          z + 0.067,
+          0.4,
+          0.22,
+          0.03,
+          0.51,
+        );
+        this.lamp.set(x, y - 0.13, z + 0.21).applyMatrix4(site.frame);
+      }
       if (site.width) {
         facades++;
         this.facade(site);

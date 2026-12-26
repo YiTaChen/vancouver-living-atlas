@@ -220,6 +220,7 @@ export class RocketController {
       phase: returning ? 'returning' : (s?.phase ?? 'building'),
       recoveryPhase: returning?.phase,
       recoveryProgress: returning?.progress,
+      repairing: this.effects?.repairing ?? false,
       buildProgress: s?.buildProgress ?? 0,
       loaded: this.loaded,
       loadError: this.loadError,
@@ -2160,6 +2161,23 @@ export class RocketController {
     this.effects?.beforeRender();
     const emitter = this.model?.light;
     const slot = this.e.skyTrainTravel?.vehicleLight;
+    if (
+      !this.active &&
+      slot &&
+      this.e.settings.mode === 'orbit' &&
+      this.effects?.workLight
+    ) {
+      const night = this.e.uniforms.night.value;
+      if (night > 0.04) {
+        slot.position.copy(this.effects.workLight);
+        slot.color.setHex(0xffe4bc);
+        slot.distance = 12;
+        slot.decay = 2;
+        slot.intensity = 24 * night;
+        this.borrowedLight = slot;
+      }
+      return;
+    }
     if (!slot || !emitter?.visible || !this.active || this.wasSpace) return;
     // Preserve the emitter's world position and photometry. Adding even
     // one zero-intensity point light recompiles all city shader variants.
@@ -2176,7 +2194,7 @@ export class RocketController {
     if (this.borrowedLight) {
       this.borrowedLight.intensity = 0;
       this.borrowedLight = null;
-      if (this.model) this.model.light.visible = true;
+      if (this.active && this.model) this.model.light.visible = true;
     }
     this.effects?.afterRender();
   }
