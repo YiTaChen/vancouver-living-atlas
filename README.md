@@ -85,7 +85,7 @@ This is assisted sightseeing flight with approximate physics. [Development plan,
 | Mode | Desktop | Phone / tablet |
 | --- | --- | --- |
 | **Orbit** | Drag to rotate; right-drag to pan; scroll or **+ / −** to zoom. | Drag to orbit; pinch to zoom. |
-| **Walk** | **W / S** forward/back, **A / D** turn, **Shift** faster; drag to look. | Left stick moves and strafes; drag the scene to look. |
+| **Walk** | **W / S** forward/back, **A / D** strafe, **Shift** faster. Drag or use **← / →** to turn while moving. Press **L** on the street for continuous mouse look, then **Esc** to release the cursor. | Left stick moves and strafes. Drag with a second finger to turn while moving. |
 | **SkyTrain / bus** | When the nearby vehicle is stopped and its doors are open, press **F** at the interaction prompt to board or get off. | Tap the interaction prompt to board or get off. |
 | **Drive** | **W / S** throttle/reverse, **A / D** steer, **Space** brake. | Left stick controls throttle/reverse and steering. |
 | **Boat** | **W / S** throttle/reverse, **A / D** rudder, **Space** neutral. | Left stick controls propulsion and steering. |

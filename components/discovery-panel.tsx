@@ -591,7 +591,7 @@ export function DiscoveryPanel({
             )
           )}
           <details className="discovery-walk-help">
-            <summary>{translate(locale, 'movementHelp')}</summary>
+            <summary>{translate(locale, 'walkMovementHelp')}</summary>
             <p>
               {translate(locale, 'speedHelp')} · {translate(locale, 'lookHelp')}
             </p>

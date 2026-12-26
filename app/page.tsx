@@ -26,6 +26,7 @@ import {
   Layers,
   Sun,
   Camera,
+  Mouse,
   Info,
   Eye,
   EyeOff,
@@ -70,6 +71,7 @@ import '@/components/city-hud.css';
 import { EMPTY_TESLA, type TeslaSnapshot } from '@/lib/city/tesla-snapshot';
 import type { TeslaController } from '@/lib/city/tesla-controller';
 import { DriftHoldButton, TravelJoystick } from '@/components/travel-joystick';
+import { useWalkLook } from '@/components/use-walk-look';
 import { CityInteractionOverlay } from '@/components/city-interaction-overlay';
 import { LibraryLiftControl } from '@/components/library-lift-control';
 import type { CityInteractions } from '@/lib/city/city-interactions';
@@ -456,6 +458,11 @@ function Home() {
   const skyTrainActive = ['loading', 'station', 'riding'].includes(
     skyTrainState.phase,
   );
+  const walkLook = useWalkLook(
+    engine,
+    interactionInput && !stats.busVisit?.aboard && !skyTrainActive,
+    setNotice,
+  );
   const skyTrainInput =
     ready &&
     !clean &&
@@ -706,7 +713,7 @@ function Home() {
     placement.onCommit = (mode) => {
       setPlacing(null);
       setSettings((s) => ({ ...s, mode, autoRotate: false }));
-      setNotice('placementStarted');
+      setNotice(mode === 'walk' ? 'walkMovementHelp' : 'placementStarted');
     };
     return () => {
       placement.onPreview = () => {};
@@ -1275,7 +1282,7 @@ function Home() {
     const actual = engine.current.navigation.mode;
     engine.current.settings.mode = actual;
     change({ mode: actual, autoRotate: false });
-    setNotice('streetNotice');
+    setNotice(actual === 'walk' ? 'walkMovementHelp' : 'streetNotice');
   };
   const closeOpeningPanels = () => {
     setTour(false);
@@ -1438,27 +1445,39 @@ function Home() {
       const mode = city.navigation.mode;
       city.settings.mode = mode;
       setSettings({ ...city.settings, mode, autoRotate: false });
-      setNotice('streetNotice');
+      setNotice(mode === 'walk' ? 'walkMovementHelp' : 'streetNotice');
     }
     city.renderer.domElement.focus({ preventScroll: true });
     performance.mark('atlas.trip.' + openingTrip);
   }, [ready, openingTrip]);
   const helmControl = (direction: string) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
-      if (settings.mode !== 'boat') return;
+      if (
+        event.button !== 0 ||
+        (settings.mode !== 'boat' && settings.mode !== 'walk')
+      )
+        return;
       event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
+      event.currentTarget.dataset.pressFrame = String(engine.current?.lastTime);
       engine.current?.navigation?.hold(direction, true);
     },
-    onPointerUp: () => {
-      if (settings.mode === 'boat')
+    onPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (settings.mode === 'boat' || settings.mode === 'walk')
         engine.current?.navigation?.hold(direction, false);
+      // A quick tap between two renders still gets one small step.
+      if (
+        settings.mode === 'walk' &&
+        event.currentTarget.dataset.pressFrame ===
+          String(engine.current?.lastTime)
+      )
+        engine.current?.navigation?.step(direction);
     },
     onPointerCancel: () => engine.current?.navigation?.hold(direction, false),
     onLostPointerCapture: () =>
       engine.current?.navigation?.hold(direction, false),
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-      if (settings.mode !== 'boat' || event.detail === 0) {
+      if (settings.mode === 'drive' || event.detail === 0) {
         if (direction === 'neutral') {
           if (engine.current?.navigation)
             engine.current.navigation.boat.state.throttle = 0;
@@ -2121,6 +2140,19 @@ function Home() {
                     : 'vehicleCameraHint',
                 )}
               </p>
+            )}
+            {settings.mode === 'walk' && walkLook.supported && (
+              <button
+                type="button"
+                className="walk-look"
+                aria-pressed={walkLook.locked}
+                aria-keyshortcuts="L"
+                onClick={walkLook.toggle}
+              >
+                <Mouse size={15} />
+                {tr(walkLook.locked ? 'mouseLookActive' : 'mouseLook')}
+                {!walkLook.locked && <kbd>L</kbd>}
+              </button>
             )}
           </aside>
         )}
@@ -3368,7 +3400,11 @@ function Home() {
             </div>
             <p>
               {tr(
-                settings.mode === 'boat' ? 'boatMovementHelp' : 'movementHelp',
+                settings.mode === 'boat'
+                  ? 'boatMovementHelp'
+                  : settings.mode === 'walk'
+                    ? 'walkMovementHelp'
+                    : 'movementHelp',
               )}
               <br />
               {settings.mode === 'boat'
@@ -3527,7 +3563,9 @@ function Home() {
       )}
       {notice && (
         <div className="toast glass" role="status">
-          {tr(notice as MessageKey)}
+          {notice === 'walkMovementHelp' && touchUI
+            ? tr('touchWalkHint')
+            : tr(notice as MessageKey)}
         </div>
       )}
       <Dialog open={about} onOpenChange={setAbout}>

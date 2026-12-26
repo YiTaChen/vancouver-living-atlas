@@ -14,6 +14,7 @@ const { SkyTrainWorldTravel } = await import(
 const { CitySoundscapeWorld } = await import(cityModule('city-soundscape-world'));
 const { WorldSkyTrainRun } = await import(cityModule('skytrain-world-service'));
 const { StreetNavigation } = await import(cityModule('navigation'));
+const { WALK_TURN_RATE } = await import(cityModule('walk-motion'));
 const { TravelCameraCollision } = await import(
   cityModule('travel-camera-collision')
 );
@@ -413,6 +414,33 @@ async function deferredWorldDetail(travel, city, vehicle, whileCompiling) {
   }
 }
 
+/** Turn through the public keyboard controls. The horizontal stick now
+ * strafes, so it must be released during an in-place turn. */
+function facePassenger(travel, yaw, onStep) {
+  travel.setTouchAxes(0, 0);
+  const delta = yaw - travel.yaw - travel.lookYaw;
+  const angle = Math.atan2(Math.sin(delta), Math.cos(delta));
+  const code = angle > 0 ? 'ArrowLeft' : 'ArrowRight';
+  const send = (type) => {
+    const event = new Event(type, { cancelable: true });
+    Object.defineProperty(event, 'code', { value: code });
+    window.dispatchEvent(event);
+  };
+  send('keydown');
+  try {
+    let duration = Math.abs(angle) / WALK_TURN_RATE;
+    while (duration > 1e-8) {
+      const dt = Math.min(0.1, duration);
+      travel.update(dt);
+      onStep?.();
+      duration -= dt;
+    }
+  } finally {
+    send('keyup');
+  }
+  assert(Math.cos(yaw - travel.yaw - travel.lookYaw) > 0.999999);
+}
+
 /** Drive the production capsule through real local floor points using the
  * controller's public touch axes. Positions are read to plan, never injected. */
 function walkStationRoute(travel, goals, onStep) {
@@ -426,19 +454,7 @@ function walkStationRoute(travel, goals, onStep) {
       const dx = target[0] - before[0],
         dz = target[2] - before[2],
         desired = Math.atan2(dx, dz);
-      let turn = Math.atan2(
-        Math.sin(desired - travel.yaw),
-        Math.cos(desired - travel.yaw),
-      );
-      while (Math.abs(turn) > 1e-6) {
-        travel.setTouchAxes(-Math.sign(turn), 0);
-        travel.update(Math.min(0.1, Math.abs(turn) / 1.65));
-        onStep?.();
-        turn = Math.atan2(
-          Math.sin(desired - travel.yaw),
-          Math.cos(desired - travel.yaw),
-        );
-      }
+      facePassenger(travel, desired, onStep);
       let distance = Math.hypot(dx, dz);
       while (distance > 1e-6) {
         const dt = Math.min(0.1, distance / 2.5);
@@ -505,18 +521,7 @@ function walkCabinTo(travel, matches) {
     const dx = target[0] - travel.cabinFoot[0],
       dz = target[2] - travel.cabinFoot[2],
       desired = Math.atan2(dx, dz);
-    let turn = Math.atan2(
-      Math.sin(desired - travel.yaw),
-      Math.cos(desired - travel.yaw),
-    );
-    while (Math.abs(turn) > 1e-6) {
-      travel.setTouchAxes(-Math.sign(turn), 0);
-      travel.update(Math.min(0.1, Math.abs(turn) / 1.65));
-      turn = Math.atan2(
-        Math.sin(desired - travel.yaw),
-        Math.cos(desired - travel.yaw),
-      );
-    }
+    facePassenger(travel, desired);
     let distance = Math.hypot(dx, dz);
     while (distance > 1e-6) {
       const dt = Math.min(0.1, distance / 1.8);
@@ -924,18 +929,7 @@ test('world transit integration uses independent clocks, physical entrances, rea
           return Math.hypot(next[0] - foot[0], next[2] - foot[2]) > 0.1;
         });
         assert.notEqual(direction, undefined);
-        let delta = Math.atan2(
-          Math.sin(direction - travel.yaw),
-          Math.cos(direction - travel.yaw),
-        );
-        while (Math.abs(delta) > 1e-7) {
-          travel.setTouchAxes(-Math.sign(delta), 0);
-          travel.update(Math.min(0.1, Math.abs(delta) / 1.65));
-          delta = Math.atan2(
-            Math.sin(direction - travel.yaw),
-            Math.cos(direction - travel.yaw),
-          );
-        }
+        facePassenger(travel, direction);
         travel.clearInput();
         before = calls.animations.length;
         travel.setTouchAxes(0, 1);
@@ -1205,19 +1199,7 @@ test('authorized construction portals use common F and touch transfers for every
             portal.point.position[0] - travel.foot.position[0],
             portal.point.position[2] - travel.foot.position[2],
           );
-          let turn = Math.atan2(
-            Math.sin(yaw - travel.yaw),
-            Math.cos(yaw - travel.yaw),
-          );
-          while (Math.abs(turn) > 1e-6) {
-            travel.setTouchAxes(-Math.sign(turn), 0);
-            travel.update(Math.min(0.1, Math.abs(turn) / 1.65));
-            retained();
-            turn = Math.atan2(
-              Math.sin(yaw - travel.yaw),
-              Math.cos(yaw - travel.yaw),
-            );
-          }
+          facePassenger(travel, yaw, retained);
           travel.clearInput();
           travel.lookYaw = travel.pitch = 0;
           travel.updateCamera();
@@ -1609,19 +1591,7 @@ test('all street routes retain WorldTravel ownership through native walking upda
             -entrance.localDirection[0],
             -entrance.localDirection[2],
           );
-          let turn = Math.atan2(
-            Math.sin(outwardYaw - travel.yaw),
-            Math.cos(outwardYaw - travel.yaw),
-          );
-          while (Math.abs(turn) > 1e-6) {
-            travel.setTouchAxes(-Math.sign(turn), 0);
-            travel.update(Math.min(0.1, Math.abs(turn) / 1.65));
-            retained();
-            turn = Math.atan2(
-              Math.sin(outwardYaw - travel.yaw),
-              Math.cos(outwardYaw - travel.yaw),
-            );
-          }
+          facePassenger(travel, outwardYaw, retained);
           travel.setTouchAxes(0, 1);
           for (let i = 0; i < 20 && travel.active; i++) {
             travel.update(0.1);
@@ -2210,22 +2180,7 @@ test('held keyboard and touch input cross the street/station boundaries without 
     const entrance = owner.streetEntrances()[0],
       inward = entrance.localDirection;
     const inwardYaw = Math.atan2(inward[0], inward[2]);
-    const rotateOutward = () => {
-      const desired = inwardYaw + Math.PI;
-      let delta = Math.atan2(
-        Math.sin(desired - travel.yaw),
-        Math.cos(desired - travel.yaw),
-      );
-      while (Math.abs(delta) > 1e-7) {
-        travel.setTouchAxes(-Math.sign(delta), 0);
-        travel.update(Math.min(0.1, Math.abs(delta) / 1.65));
-        delta = Math.atan2(
-          Math.sin(desired - travel.yaw),
-          Math.cos(desired - travel.yaw),
-        );
-      }
-      travel.setTouchAxes(0, 0);
-    };
+    const rotateOutward = () => facePassenger(travel, inwardYaw + Math.PI);
     const prepareStreetApproach = () => {
       city.settings.mode = 'walk';
       nav.mode = 'walk';
@@ -2324,7 +2279,7 @@ test('held keyboard and touch input cross the street/station boundaries without 
       },
     );
     await t.test(
-      'a still-held mobile axis survives entry, continuous joystick steering, and exit',
+      'a still-held mobile axis survives entry, continuous joystick strafing, and exit',
       () => {
         prepareStreetApproach();
         nav.setTouchAxes(0.18, 0.8);

@@ -67,6 +67,19 @@ void test('walked distance produces alternating mirrored soles, even with the fi
   fx.dispose();
 });
 
+void test('sideways steps in snow follow the walker while the camera looks ahead', () => {
+  const { nav, fx, step, count, position } = fixture();
+  nav.walker.group.rotation.y = -Math.PI / 2;
+  nav.yaw = 0;
+  step(0);
+  nav.position.x = nav.walker.group.position.x = -0.5;
+  step(0);
+  assert.equal(count(), 1);
+  assert(position.getX(2) < position.getX(0) - 0.3);
+  assert(Math.abs(position.getZ(0) + position.getZ(1) - 0.22) < 0.05);
+  fx.dispose();
+});
+
 void test('each road car follows the actual rear axle and leaves seamless twin tracks on a slope, around a bend and in reverse', () => {
   for (const model of ['roadster', 'classic']) {
     const { e, nav, fx, step, count, position, uv } = fixture('drive');

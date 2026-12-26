@@ -9,6 +9,7 @@ import {
 import { TrafficStop } from './traffic-stop';
 import { ROADSTER_ACCELERATION, ROADSTER_TOP_SPEED } from './traffic-stop-state';
 import { safeTouchAxis } from './touch-input';
+import { walkBodyYaw, walkMotion } from './walk-motion';
 import { bridgeSurface } from './bridges';
 import { trimRoad } from './road-trim';
 import {
@@ -123,7 +124,9 @@ export class StreetNavigation {
       : 0;
   }
   driftVisibility = () => {
-    if (typeof document !== 'undefined' && document.hidden) this.clearDrift();
+    if (typeof document === 'undefined' || !document.hidden) return;
+    if (this.mode === 'walk') this.blur();
+    else this.clearDrift();
   };
   setTouchAxes(x: number, y: number) {
     this.touchX = safeTouchAxis(x);
@@ -535,6 +538,7 @@ export class StreetNavigation {
   };
   pointerDown = (ev: PointerEvent) => {
     if (this.mode === 'orbit') return;
+    if (this.walkMouseLocked) return;
     this.e.renderer.domElement.focus({ preventScroll: true });
     this.e.renderer.domElement.setPointerCapture?.(ev.pointerId);
     if (ev.pointerType === 'touch') {
@@ -551,6 +555,15 @@ export class StreetNavigation {
     this.dragging = true;
     this.last = [ev.clientX, ev.clientY];
   };
+  get walkMouseLocked() {
+    return this.mode === 'walk' && typeof document !== 'undefined' &&
+      document.pointerLockElement === this.e.renderer.domElement;
+  }
+  lookWalk(dx: number, dy: number) {
+    if (this.mode !== 'walk' || !Number.isFinite(dx + dy)) return;
+    this.yaw -= dx * 0.004;
+    this.pitch = clampTravelPitch(this.pitch + dy * 0.003);
+  }
   pointerMove = (ev: PointerEvent) => {
     if (this.blockedPointers.has(ev.pointerId)) {
       ev.preventDefault();
@@ -571,7 +584,7 @@ export class StreetNavigation {
         return;
       }
     }
-    if (!this.dragging) return;
+    if (!this.dragging || this.walkMouseLocked) return;
     this.trafficStop?.cancel();
     if (this.mode === 'boat')
       this.boat.lookYaw -= (ev.clientX - this.last[0]) * 0.004;
@@ -581,10 +594,9 @@ export class StreetNavigation {
         -1.2,
         1.2,
       );
-    else this.yaw -= (ev.clientX - this.last[0]) * 0.004;
-    const pitch = this.pitch + (ev.clientY - this.last[1]) * 0.003;
-    this.pitch = this.mode === 'walk' ? clampTravelPitch(pitch)
-      : THREE.MathUtils.clamp(pitch, -0.7, 0.7);
+    else this.lookWalk(ev.clientX - this.last[0], ev.clientY - this.last[1]);
+    if (this.mode !== 'walk')
+      this.pitch = THREE.MathUtils.clamp(this.pitch + (ev.clientY - this.last[1]) * 0.003, -0.7, 0.7);
     this.last = [ev.clientX, ev.clientY];
   };
   pointerUp = (ev: PointerEvent) => {
@@ -1049,6 +1061,13 @@ export class StreetNavigation {
     });
   }
   hold(direction: string, active: boolean) {
+    // Keep screen controls independent of physical keys held at the same time.
+    if (this.mode === 'walk') {
+      const button = 'walk:' + direction;
+      if (active) this.keys.add(button);
+      else this.keys.delete(button);
+      return;
+    }
     const key: Record<string, string> = {
       forward: 'w',
       backward: 's',
@@ -1100,7 +1119,7 @@ export class StreetNavigation {
       this.yaw += turn * 0.15;
       this.steeringPulse = { turn, remaining: 0.22 };
     } else {
-      const s = direction === 'backward' ? -8 : 8;
+      const s = (direction === 'backward' ? -1 : 1) * (this.mode === 'walk' ? 0.5 : 8);
       this.move(Math.sin(this.yaw) * s, Math.cos(this.yaw) * s);
     }
     this.update(0.016);
@@ -1296,15 +1315,18 @@ export class StreetNavigation {
     this.e.camera.up.set(0, 1, 0);
     const pressed = (...s: string[]) => s.some((k) => this.keys.has(k)),
       forward = safeTouchAxis(
-        Number(pressed('w', 'arrowup')) -
-          Number(pressed('s', 'arrowdown')) +
+        Number(pressed('w', 'arrowup', 'walk:forward')) -
+          Number(pressed('s', 'arrowdown', 'walk:backward')) +
           this.touchY,
       ),
-      turn = safeTouchAxis(
-        Number(pressed('a', 'arrowleft')) -
-          Number(pressed('d', 'arrowright')) -
-          (this.mode === 'walk' ? 0 : this.touchX),
-      );
+      turn = this.mode === 'walk'
+        ? Number(pressed('arrowleft', 'walk:left')) -
+          Number(pressed('arrowright', 'walk:right'))
+        : safeTouchAxis(
+            Number(pressed('a', 'arrowleft')) -
+              Number(pressed('d', 'arrowright')) -
+              this.touchX,
+          );
     if (this.mode === 'boat') {
       const input = {
         thrust: forward,
@@ -1359,16 +1381,10 @@ export class StreetNavigation {
       if (Math.abs(this.speed) < Math.abs(drift.speed) * 0.9)
         resetVehicleDrift(this.drift);
     } else if (!this.walkSeat) {
-      this.yaw += turn * dt * 1.45;
-      const speed = pressed('shift') ? 12 : 4;
-      this.move(
-        (Math.sin(this.yaw) * forward - Math.cos(this.yaw) * this.touchX) *
-          speed *
-          dt,
-        (Math.cos(this.yaw) * forward + Math.sin(this.yaw) * this.touchX) *
-          speed *
-          dt,
-      );
+      const right = Number(pressed('d')) - Number(pressed('a')) + this.touchX;
+      const motion = walkMotion(this.yaw, forward, right, turn, pressed('shift') ? 12 : 4, dt);
+      this.yaw = motion.yaw;
+      this.move(motion.dx, motion.dz);
     }
     if (this.mode === 'drive')
       this.driverMotion.update(
@@ -1385,11 +1401,17 @@ export class StreetNavigation {
     this.walker.group.position.copy(this.position);
     if (this.mode === 'walk')
       this.walker.group.position.y = this.walkingHeight();
-    this.walker.group.rotation.set(0, this.walkSeat?.yaw ?? this.yaw, 0);
-    if (this.mode === 'walk')
+    if (this.mode === 'walk') {
+      const facing = this.walkSeat?.yaw ?? walkBodyYaw(
+        this.walker.group.rotation.y, this.yaw,
+        this.position.x - before.x, this.position.z - before.z,
+        this.snapCamera ? 0 : dt,
+      );
+      this.walker.group.rotation.set(0, facing, 0);
       this.walker.update(
         this.walkingDistance, walked > 0.0001, dt, dt > 0 ? walked / dt : 0,
       );
+    }
     this.car.position.copy(this.position);
     this.car.rotation.y = this.yaw;
     if (this.mode === 'drive') {

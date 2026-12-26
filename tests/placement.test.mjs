@@ -591,7 +591,8 @@ test('on-screen movement restores canvas focus and can be followed by keyboard m
       const before = nav.position.clone();
       const initialFocus = focused;
       nav.step('forward');
-      assert(Math.abs(nav.position.distanceTo(before) - 8) < 1e-8);
+      const stepLength = mode === 'walk' ? 0.5 : 8;
+      assert(Math.abs(nav.position.distanceTo(before) - stepLength) < 1e-8);
       assert(focused > initialFocus);
       nav.keyDown({
         key: 'w',
@@ -600,7 +601,7 @@ test('on-screen movement restores canvas focus and can be followed by keyboard m
         preventDefault() {},
       });
       for (let i = 0; i < 30; i++) nav.update(1 / 30);
-      assert(nav.position.distanceTo(before) > 11);
+      assert(nav.position.distanceTo(before) > stepLength + 3);
       const oldYaw = nav.yaw;
       nav.step('left');
       assert(nav.yaw > oldYaw);
@@ -927,6 +928,84 @@ const cameraPoint = (surface = 'ground') => ({
 function settleCamera(nav) {
   for (let i = 0; i < 100; i++) nav.update(1 / 60);
 }
+
+test('walk keys move relative to the view without steering or gaining diagonal speed', () =>
+  withInputTargets(() => {
+    const { nav, e } = navigationFixture();
+    const start = cameraPoint();
+    const key = (code) => nav.keyDown({
+      key: 'Process', code, target: new globalThis.Element(), preventDefault() {},
+    });
+    for (const zoom of [0, 6]) {
+      nav.cameraDistances.walk = zoom;
+      for (const sign of [-1, 1]) {
+        nav.startAt('walk', start);
+        const from = nav.position.clone();
+        const forward = new THREE.Vector3(Math.sin(start.yaw), 0, Math.cos(start.yaw));
+        const right = new THREE.Vector3(-forward.z, 0, forward.x);
+        key('KeyW');
+        const code = sign === 1 ? 'KeyD' : 'KeyA';
+        key(code);
+        for (let i = 0; i < 60; i++) nav.update(1 / 60);
+        const delta = nav.position.clone().sub(from);
+        assert(Math.abs(delta.length() - 4) < 1e-7);
+        assert(Math.abs(delta.dot(right) - sign * Math.SQRT1_2 * 4) < 1e-7);
+        assert(Math.abs(delta.dot(forward) - Math.SQRT1_2 * 4) < 1e-7);
+        assert.equal(nav.yaw, start.yaw);
+        assert(Math.abs(nav.walker.group.rotation.y - (start.yaw - sign * Math.PI / 4)) < 1e-5);
+        const look = e.camera.getWorldDirection(new THREE.Vector3());
+        assert(Math.abs(look.dot(right)) < 1e-7);
+        nav.keyUp({ code });
+        nav.lookWalk(100, -55);
+        const previous = nav.position.clone();
+        nav.update(0.05);
+        const actual = nav.position.clone().sub(previous);
+        assert(Math.abs(nav.yaw - (start.yaw - 0.4)) < 1e-6);
+        assert(Math.abs(Math.atan2(actual.x, actual.z) - nav.yaw) < 1e-6);
+        nav.keyUp({ code: 'KeyW' });
+        nav.update(0.05);
+        assert(nav.position.equals(previous.add(actual)));
+      }
+    }
+    nav.destroy();
+  }));
+
+test('turn while advancing follows the same arc at 20, 60 and 120 Hz; release does not coast', () => {
+  const { nav } = navigationFixture();
+  const destinations = [];
+  for (const hz of [20, 60, 120]) {
+    nav.startAt('walk', { ...cameraPoint(), yaw: 0 });
+    nav.keys.add('w');
+    nav.keys.add('arrowright');
+    for (let i = 0; i < hz / 2; i++) nav.update(1 / hz);
+    assert(nav.yaw < -1);
+    assert(nav.position.x < cameraPoint().x && nav.position.z > cameraPoint().z);
+    destinations.push(nav.position.clone());
+    nav.blur();
+    nav.update(1 / hz);
+    assert(nav.position.distanceTo(destinations[0]) < 1e-7);
+  }
+  nav.destroy();
+});
+
+test('W + S, A + D cancel, and keyboard strafe can be combined with a held turn', () => {
+  const { nav } = navigationFixture();
+  nav.startAt('walk', { ...cameraPoint(), yaw: 0 });
+  const before = nav.position.clone();
+  for (const key of ['a', 's', 'd', 'w']) nav.keys.add(key);
+  nav.update(0.05);
+  assert(nav.position.equals(before));
+  nav.keys.delete('a');
+  nav.hold('left', true);
+  nav.update(0.05);
+  assert(nav.yaw > 0);
+  assert(nav.position.x < before.x && nav.position.z > before.z);
+  nav.hold('left', false);
+  const yaw = nav.yaw;
+  nav.update(0.05);
+  assert.equal(nav.yaw, yaw);
+  nav.destroy();
+});
 
 test('walking zoom reveals an animated person without changing position, and each street mode remembers its camera', () => {
   const { nav, e } = navigationFixture();

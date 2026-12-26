@@ -431,7 +431,7 @@ for (const [id, samples] of [
     ],
   ],
 ]) {
-  test(`first-person eye remains at walking height through the recorded ${id} transition`, () => {
+  test(`first-person eye remains at walking height through the recorded ${String(id)} transition`, () => {
     const owner = new SkyTrainStationOwner(
       station(id),
       cityElevation,
@@ -960,6 +960,46 @@ test('actual desktop/touch look, pinch, movement and seat interactions keep stat
         assert(
           displacement.normalize().dot(flatDirection) > 0.99,
           'forward input follows the visible camera heading',
+        );
+        // Keep forward held, strafe right and turn the view with the same
+        // drag. The body can turn towards the path without steering the eye.
+        if (pointerType === 'mouse')
+          dispatch(window, 'keydown', { code: 'KeyD', repeat: false });
+        else view.setTouchAxes(Math.SQRT1_2, Math.SQRT1_2);
+        dispatch(canvas, 'pointermove', {
+          pointerId: 4,
+          pointerType,
+          clientX: -1.1 / 0.004 + 40,
+          clientY: 0,
+        });
+        const forward = city.camera
+            .getWorldDirection(new THREE.Vector3())
+            .setY(0)
+            .normalize(),
+          right = forward.clone().cross(UP),
+          diagonal = forward.clone().add(right).normalize(),
+          start = new THREE.Vector3(...view.interactionOrigin);
+        view.update(0.05);
+        const step = new THREE.Vector3(...view.interactionOrigin)
+          .sub(start)
+          .setY(0);
+        assert(Math.abs(step.length() - 2.5 * 0.05) < 1e-5);
+        assert(step.normalize().dot(diagonal) > 0.9999);
+        assert(Math.abs(view.yaw - (desiredYaw - 0.16)) < 1e-8);
+        assert.equal(view.lookYaw, 0);
+        assert(
+          city.camera
+            .getWorldDirection(new THREE.Vector3())
+            .setY(0)
+            .normalize()
+            .dot(forward) > 0.9999,
+          'maintaining W+D does not rotate the camera',
+        );
+        assert(
+          new THREE.Vector3(0, 0, 1)
+            .applyQuaternion(city.navigation.walker.group.quaternion)
+            .dot(right) > 0.25,
+          'third-person body follows the diagonal independently',
         );
         view.clearInput();
         if (pointerType === 'touch') {

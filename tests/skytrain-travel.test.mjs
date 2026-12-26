@@ -249,15 +249,11 @@ async function walkTo(travel, point, step = 0.75) {
         reached = true;
         break;
       }
-      const heading = Math.atan2(dx, dz);
-      const error = Math.atan2(
-        Math.sin(heading - travel.yaw),
-        Math.cos(heading - travel.yaw),
-      );
-      const turn = THREE.MathUtils.clamp(-error / 0.165, -1, 1);
+      const heading = Math.atan2(dx, dz) - travel.yaw - travel.lookYaw;
+      const strength = Math.min(1, Math.hypot(dx, dz) / 0.25);
       travel.setTouchAxes(
-        turn,
-        Math.abs(error) < 0.04 ? Math.min(1, Math.hypot(dx, dz) / 0.25) : 0,
+        -Math.sin(heading) * strength,
+        Math.cos(heading) * strength,
       );
       await tick(travel);
     }

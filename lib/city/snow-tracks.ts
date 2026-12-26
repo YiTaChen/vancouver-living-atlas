@@ -284,7 +284,7 @@ export class SnowTracks {
       this.feet.walk(
         this.buffer,
         nav.walker.group.position,
-        nav.yaw,
+        nav.walker.group.rotation.y,
         THREE.MathUtils.clamp(metres, 0.8, 2),
         floor,
       );
