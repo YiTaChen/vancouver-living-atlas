@@ -964,7 +964,13 @@ export class RocketController {
       this.e.camera.near = this.saved.near;
       this.e.camera.far = this.saved.far;
       this.e.camera.fov = this.saved.fov;
-      if (this.effects?.repairFocus && this.effects.repairView) {
+      // Titan's offshore plume can reach the tree line. Keep those crews
+      // active without pulling the saved city camera into the canopy.
+      const fromBay =
+        this.state?.support.kind === 'platform' &&
+        this.state.origin.x === BAY_PAD.x &&
+        this.state.origin.z === BAY_PAD.z;
+      if (!fromBay && this.effects?.repairFocus && this.effects.repairView) {
         this.e.controls.target.copy(this.effects.repairFocus);
         this.e.camera.position.copy(this.effects.repairView);
         // Extend the line of sight through the workers to preserve orbit's
