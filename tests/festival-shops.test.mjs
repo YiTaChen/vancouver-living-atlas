@@ -114,6 +114,25 @@ void test('shop ornaments stay on the street wall and clear a measured entrance'
   shop.dispose();
 });
 
+void test('a late station doorway clears the window and its shoppers without a camera move', () => {
+  const { e, shop, step, models } = fixture([body('station-mouth', 1510, 136)]);
+  step(30);
+  assert.equal(shop.selected.length, 1);
+  const face = shop.selected[0];
+  // The end of the bay overlaps even though its midpoint is well off the door.
+  const x = face.x + face.pitch * face.count * 0.5;
+  const owner = { streetEntrances: () => [{ threshold: [x, 0.5, 138] }] };
+  e.skyTrainTravel = { stations: { ownerCount: 1, owners: [owner] } };
+  step();
+  assert.equal(shop.selected.length, 0);
+  assert.equal(models().length, 0);
+  assert.equal(shop.group.visible, false);
+  e.skyTrainTravel.stations = { ownerCount: 0, owners: [] };
+  step();
+  assert.equal(shop.selected.length, 1);
+  shop.dispose();
+});
+
 void test('a removed frontage stops carrying its decorations until the wall returns', () => {
   const p = body('damaged', 1510, 136);
   const { shop, step, e } = fixture([p]);

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
+import type { StreetEntrance } from './skytrain-street-access';
 import {
   districtAt,
   nearestStreet,
@@ -1024,6 +1025,24 @@ function workshop(e: CityEngine, group: T.Group) {
   };
 }
 
+// A station can carve a doorway through a street facade after the frontage
+// index is ready. Reserve the whole access width through the shop window and
+// its pavement visitors, including the maximum step forward onto level ground.
+function crossesStationDoor(face: Front, door: StreetEntrance) {
+  const [x, y, z] = door.threshold;
+  const dx = x - face.x,
+    dz = z - face.z;
+  const radius = Math.max(3.5, (door.apronWidth ?? 3.8) / 2 + 0.8);
+  const depth = dx * face.nx + dz * face.nz;
+  return (
+    Math.abs(y - face.sill) < 5 &&
+    depth >= -radius &&
+    depth <= radius + 4.1 &&
+    Math.abs(dx * face.nz - dz * face.nx) <=
+      (face.pitch * face.count) / 2 + radius
+  );
+}
+
 /** Geographically stable shop decorations. Index in slices, plan the nearby
  * facades once, then refresh only when crossing a camera-distance threshold.
  * No new building meshes, navigation surfaces or lights are added to the city. */
@@ -1044,6 +1063,8 @@ export function makeShopfronts(e: CityEngine) {
   let pending: Body[] = [];
   let next = 0;
   let chosen: Front[] = [];
+  let stationCount = -1;
+  let entrances: StreetEntrance[] = [];
   let version = -1,
     range = 0;
   let disposed = false;
@@ -1063,6 +1084,7 @@ export function makeShopfronts(e: CityEngine) {
         if (dx * face.nx + dz * face.nz < -0.75) continue;
         const dist = dx * dx + dz * dz + (at.y - face.height) ** 2;
         if (dist > range * range) continue;
+        if (entrances.some((door) => crossesStationDoor(face, door))) continue;
         // Omit any face removed with the station shell, or shifted away
         // from its source vertices by reversible launch effects.
         if (
@@ -1147,7 +1169,16 @@ export function makeShopfronts(e: CityEngine) {
         radius !== range || previous.distanceToSquared(at) > 7.5 ** 2;
       forward.set(0, 0, -1).applyQuaternion(camera.quaternion);
       const station = e.uniforms?.skyTrainReplacement?.value;
+      const stations = e.skyTrainTravel?.stations;
+      const published = stations?.ownerCount ?? 0;
+      const newEntrances = published !== stationCount;
+      if (newEntrances) {
+        entrances =
+          stations?.owners.flatMap((owner) => owner.streetEntrances()) ?? [];
+        stationCount = published;
+      }
       const reselect =
+        newEntrances ||
         changed ||
         version !== revision ||
         heading.dot(forward) < 0.85 ||

@@ -2985,6 +2985,11 @@ export class SkyTrainStations {
   private disposed = false;
   private readonly dataRequests = new Set<AbortController>();
   constructor(private readonly options: SkyTrainStationOptions) {}
+  /** Published stations persist until disposal. Avoid copying all owners on
+   * every frame just to detect a newly available entrance. */
+  get ownerCount() {
+    return this.ownersById.size;
+  }
   get owners(): readonly SkyTrainStationOwner[] {
     return [...this.ownersById.values()];
   }
