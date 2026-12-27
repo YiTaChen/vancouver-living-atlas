@@ -340,3 +340,71 @@ await test('station warmup polls just the newly introduced variants', async () =
   await prepare(f, { onlyNew: true, timeoutMs: 50 });
   assert.deepEqual(f.calls, []);
 });
+
+test('budgeted polling rotates incomplete handles even when a single query exceeds the budget', async (t) => {
+  const clock = timers(t);
+  const f = fixture();
+  const second = { alive: true, ready: true, linked: true };
+  f.renderer.info.programs.push({ id: 43, program: second });
+  let time = 0;
+  t.mock.method(performance, 'now', () => (time += 10));
+  const result = prepare(f, { pollBudgetMs: 1 });
+  assert.equal(f.calls.length, 0);
+  clock.run();
+  assert.deepEqual(f.calls, [[f.raw, COMPLETION]]);
+  clock.run();
+  assert.deepEqual(f.calls.slice(1), [
+    [second, COMPLETION],
+    [second, LINK],
+  ]);
+  assert.equal(
+    [...clock.pending.values()][0].ms,
+    10,
+    'a complete pass across multiple slices must still back off',
+  );
+  f.raw.ready = true;
+  clock.run();
+  await result;
+  assert.deepEqual(f.calls.slice(-2), [
+    [f.raw, COMPLETION],
+    [f.raw, LINK],
+  ]);
+  assert.equal(clock.pending.size, 0);
+  f.material.dispose();
+});
+
+test('a cancelled scheduler continuation cannot query a stale shader handle', async (t) => {
+  const clock = timers(t);
+  const f = fixture({ ready: true });
+  f.renderer.info.programs.push({
+    id: 43,
+    program: { alive: true, ready: true, linked: true },
+  });
+  let time = 0;
+  t.mock.method(performance, 'now', () => (time += 10));
+  const continuation = Promise.withResolvers();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+  const yieldTask = t.mock.fn(() => continuation.promise);
+  Object.defineProperty(globalThis, 'scheduler', {
+    configurable: true,
+    value: { yield: yieldTask },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'scheduler', original);
+    else delete globalThis.scheduler;
+  });
+  const controller = new AbortController();
+  const result = prepare(f, { pollBudgetMs: 1, signal: controller.signal });
+  clock.run();
+  assert.equal(yieldTask.mock.calls.length, 1);
+  assert.equal(clock.pending.size, 0);
+  controller.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+  continuation.resolve();
+  await Promise.resolve();
+  assert.deepEqual(f.calls, [
+    [f.raw, COMPLETION],
+    [f.raw, LINK],
+  ]);
+  f.material.dispose();
+});

@@ -23,10 +23,10 @@ export function writePack(folder, name, meta, sections) {
 
 // Split the verified gzip stream, preserving the exact geometry, compression
 // ratio and decoder. Only the fragments of a large packet are published.
-export function splitDistrict(folder, name, packet) {
+function splitPacket(folder, name, packet, target, threshold = target) {
   const bytes = readFileSync(folder + '/' + packet.file);
-  if (bytes.length <= 480 * 1024) return packet;
-  const count = Math.ceil(bytes.length / (192 * 1024));
+  if (bytes.length <= threshold) return packet;
+  const count = Math.ceil(bytes.length / target);
   const size = Math.ceil(bytes.length / count);
   const [first, ...tail] = Array.from({ length: count }, (_, i) =>
     writeBytes(
@@ -36,6 +36,12 @@ export function splitDistrict(folder, name, packet) {
     ),
   );
   return { ...first, split: { tail, packetSha: packet.sha } };
+}
+export function splitDistrict(folder, name, packet) {
+  return splitPacket(folder, name, packet, 192 * 1024, 480 * 1024);
+}
+export function splitOverview(folder, packet) {
+  return splitPacket(folder, 'overview', packet, 512 * 1024);
 }
 function values({ array, itemSize }) {
   if (!(array instanceof Float32Array)) throw Error('Unexpected attribute');

@@ -708,9 +708,15 @@ export class CityEngine {
       if (this.disposed || signal.aborted || this.contextLost) return;
       if (this.overview && !(await advance(3))) return;
     }
+    // Keep a task boundary for input and paint without accumulating the
+    // nested timer delay across hundreds of small construction steps.
+    const scheduler = (
+      globalThis as { scheduler?: { yield?: () => Promise<void> } }
+    ).scheduler;
     const checkpoint = async () => {
       if (this.overview) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (scheduler?.yield) await scheduler.yield();
+        else await new Promise<void>((resolve) => setTimeout(resolve, 0));
         await this.overview?.yieldForInput();
       }
       return !this.disposed && !this.contextLost && !signal.aborted;
@@ -907,7 +913,7 @@ export class CityEngine {
       this.startupQA?.phase('geometry.buildings');
     }
     if (!(await checkpoint())) return;
-    const plan = await buildingTask;
+    const plan = buildingTask ? await buildingTask.wait() : null;
     if (!(await checkpoint())) return;
     if (plan) performance.mark('atlas.building-worker');
     this.makeBuildings(plan);
@@ -1139,10 +1145,16 @@ export class CityEngine {
             return this.prepareScenePrograms();
           })
         : this.prepareScenePrograms();
-      await programs;
-      if (!(await checkpoint())) return;
+      // Attribute uploads do not draw. Overlap them with native shader linking
+      // and wait for both before warming the cutaway materials.
       performance.mark('atlas.city-staging');
-      await stageStartup(this.renderer, this.scene, this.camera, checkpoint);
+      await stageStartup(
+        this.renderer,
+        this.scene,
+        this.camera,
+        checkpoint,
+        programs,
+      );
       if (this.disposed || this.contextLost || signal.aborted) return;
       performance.mark('atlas.city-staged');
     } else await this.prepareScenePrograms();

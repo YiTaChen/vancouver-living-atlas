@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { gunzipSync } from 'node:zlib';
 import {
   writePack,
+  splitOverview,
   saveGeometry as encodeGeometry,
   digest,
 } from './startup-pack.mjs';
@@ -271,7 +272,7 @@ try {
     project,
     saveGeometry,
   );
-  manifest.overview = saveOverview(
+  const overview = saveOverview(
     folder,
     e,
     context,
@@ -280,6 +281,7 @@ try {
     inset,
     scenery,
   );
+  manifest.overview = splitOverview(folder, overview);
   const railway = (await source('railway')).createRailway(e);
   const { ArchitecturalDetails } = await source('architecture-details');
   const architecture = saveArchitecture(
@@ -420,6 +422,7 @@ try {
       fs.unlinkSync('public/data/startup/' + file);
   for (const { file } of [
     manifest.overview,
+    ...(manifest.overview.split?.tail ?? []),
     manifest.gardens,
     manifest.land,
     manifest.trees,

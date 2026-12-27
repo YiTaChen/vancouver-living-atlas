@@ -493,17 +493,20 @@ test('city staging uploads shared visible geometry once, then warms each clipped
     assert.deepEqual(snapshot(renderer), before);
     return true;
   });
-  assert.equal(checkpoints, 4);
-  assert.equal(renderer.calls.length, 3);
+  assert.equal(checkpoints, 3);
+  assert.equal(renderer.calls.length, 2);
+  assert.equal(renderer.calls[0].objects.length, 1);
   assert.equal(renderer.calls[0].objects[0].material.visible, false);
   assert.deepEqual(
-    renderer.calls.slice(1).map((c) => c.objects[0].material),
+    renderer.calls[1].objects.map((o) => o.material),
     [clipped, second],
   );
   for (const call of renderer.calls) {
-    assert.equal(call.objects.length, 1);
-    assert.equal(call.objects[0].geometry, geometry);
-    assert.notEqual(call.objects[0], visible);
+    for (const object of call.objects) {
+      assert.equal(object.geometry, geometry);
+      assert.notEqual(object, visible);
+      assert.equal(object.parent, null);
+    }
     assert.equal(call.target.width, 1);
     assert.equal(call.shadow.needsUpdate, false);
     assert.equal(call.shadow.autoUpdate, false);
@@ -511,6 +514,108 @@ test('city staging uploads shared visible geometry once, then warms each clipped
   assert.equal(visible.parent, scene);
   assert.equal(visible.material, clipped);
   assert.deepEqual(disposed, []);
+});
+
+test('only invisible uploads overlap program linking, including when a link fails', async () => {
+  for (const fail of [false, true]) {
+    const { renderer, scene, camera } = setup();
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const material = new THREE.MeshStandardMaterial({
+      clippingPlanes: [new THREE.Plane()],
+    });
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(3, 64, 32), material));
+    const before = snapshot(renderer);
+    let disposed = 0;
+    renderer.onRender = () => {
+      if (renderer.calls.length === 1)
+        renderer.target.addEventListener('dispose', () => disposed++);
+    };
+    const pending = stageStartup(
+      renderer,
+      scene,
+      camera,
+      async () => true,
+      promise,
+    );
+    await flush();
+    assert.equal(renderer.calls.length, 1);
+    assert.equal(renderer.calls[0].objects[0].material.visible, false);
+    assert.deepEqual(snapshot(renderer), before);
+    if (fail) {
+      reject(Error('broken link'));
+      await assert.rejects(pending, /broken link/);
+      assert.equal(renderer.calls.length, 1);
+    } else {
+      resolve();
+      await pending;
+      assert.equal(renderer.calls.length, 2);
+      assert.equal(renderer.calls[1].objects[0].material, material);
+    }
+    assert.equal(disposed, 1);
+    assert.deepEqual(snapshot(renderer), before);
+  }
+});
+
+test('a late input checkpoint cannot resume uploads after shader failure', async () => {
+  const { renderer, scene, camera } = setup();
+  const link = Promise.withResolvers();
+  const gesture = Promise.withResolvers();
+  for (let i = 0; i < 2; i++) {
+    const g = new THREE.BoxGeometry();
+    g.setAttribute(
+      'large',
+      new THREE.BufferAttribute(new Float32Array(2097152), 1),
+    );
+    scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial()));
+  }
+  const pending = stageStartup(
+    renderer,
+    scene,
+    camera,
+    async () => (renderer.calls.length ? gesture.promise : true),
+    link.promise,
+  );
+  await flush();
+  assert.equal(renderer.calls.length, 1);
+  link.reject(Error('driver offline'));
+  await assert.rejects(pending, /driver offline/);
+  gesture.resolve(true);
+  await flush();
+  assert.equal(renderer.calls.length, 1);
+});
+
+test('cutaway draws share bounded turns and drop to single draws after a slow driver call', async (t) => {
+  const { renderer, scene, camera } = setup();
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const materials = [];
+  const geometry = new THREE.BoxGeometry();
+  for (let i = 0; i < 19; i++) {
+    const material = new THREE.MeshBasicMaterial({
+      clippingPlanes: [new THREE.Plane()],
+    });
+    materials.push(material);
+    scene.add(new THREE.Mesh(geometry, material));
+  }
+  const turns = [];
+  let count = 0;
+  renderer.onRender = () => {
+    const last = renderer.calls.at(-1);
+    count += last.objects.length;
+    if (renderer.calls.length === 1) now += 10;
+  };
+  await stageStartup(renderer, scene, camera, async () => {
+    if (count) turns.push(count);
+    count = 0;
+    return true;
+  });
+  turns.push(count);
+  assert.deepEqual(turns, [2, 8, 8, 1]);
+  assert.equal(renderer.calls[1].objects.length, 1);
+  assert.deepEqual(
+    renderer.calls.flatMap((c) => c.objects.map((o) => o.material)),
+    materials,
+  );
 });
 
 test('city staging yields between batches and releases only its scratch resources on cancel or render error', async () => {

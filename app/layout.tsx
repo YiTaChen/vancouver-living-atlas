@@ -1,14 +1,19 @@
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono } from 'next/font/google';
+import {
+  overviewPreloads,
+  type OverviewAsset,
+} from '@/lib/city/startup-preloads';
 import './globals.css';
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] });
 const geistMono = Geist_Mono({
   variable: '--font-geist-mono',
   subsets: ['latin'],
 });
-declare const __CITY_PACK__: { overview: { file: string } } | null;
-const firstMap =
-  typeof __CITY_PACK__ === 'undefined' ? null : __CITY_PACK__?.overview.file;
+declare const __CITY_PACK__: { overview: OverviewAsset } | null;
+const firstMaps = overviewPreloads(
+  typeof __CITY_PACK__ === 'undefined' ? null : __CITY_PACK__?.overview,
+);
 export const metadata: Metadata = {
   title: 'Vancouver · Living Atlas',
   description:
@@ -23,15 +28,16 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
-        {firstMap && (
+        {firstMaps.map((href) => (
           <link
+            key={href}
             rel="preload"
-            href={'/data/startup/' + firstMap}
+            href={href}
             as="fetch"
             crossOrigin="anonymous"
             fetchPriority="high"
           />
-        )}
+        ))}
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         {children}
