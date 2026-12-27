@@ -160,14 +160,20 @@ function snapshot() {
       marks[entry.name.slice(6)] ??= entry.startTime;
   }
   const city = marks['city-submitted'];
+  // The previous release emitted city-staging AFTER shader linking. The
+  // overlapping pipeline emits it BEFORE links have finished. Start at
+  // placement-created so both windows cover the same work, including stalls
+  // caused by a synchronous shader query before the old staging mark.
   const intervals = window.atlasIntervals.filter(
-    ([, end]) => end >= marks['city-staging'],
+    ([, end]) => end >= marks['placement-created'],
   );
   const first = intervals.findIndex(([, end]) => end >= city);
-  const handoffGap = Math.max(
-    0,
-    ...intervals.slice(0, first + 2).map(([a, b]) => b - a),
-  );
+  const handoffFrames = intervals
+    .slice(0, first + 2)
+    .map(([start, end]) => ({ start, end, duration: end - start }))
+    .sort((a, b) => b.duration - a.duration)
+    .slice(0, 5);
+  const handoffGap = handoffFrames[0]?.duration ?? 0;
   const canvas = document.querySelector('.scene canvas');
   const gl = canvas?.getContext('webgl2');
   const dbg = gl?.getExtension('WEBGL_debug_renderer_info');
@@ -202,6 +208,7 @@ function snapshot() {
     marks,
     graphics,
     handoffGap,
+    handoffFrames,
     entries,
     ttfb: nav.responseStart,
     cityDetail: performance.getEntriesByName('atlas.city-submitted')[0]?.detail,

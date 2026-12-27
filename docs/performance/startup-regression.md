@@ -28,10 +28,12 @@ Elapsed times are milliseconds from navigation. The harness uses the first occur
 | `inputLatency`                    | Time from the first drag move to measured camera displacement                                                                                                        |
 | `city`                            | `atlas.city-submitted` when the first main-city frame has been submitted for rendering. Later detail streaming and physical display latency are outside this measure |
 | `staging`                         | Elapsed interval between `city-staging` and `city-staged`. It can include overlapping shader work                                                                    |
-| `handoffGap`                      | Longest interval between animation-frame callbacks overlapping staging through the second callback after city submission                                             |
+| `handoffGap`                      | Longest animation-frame interval from placement creation through the second callback after city submission                                                           |
 | `worker`                          | Time when the building plan was used. `workerOutcomes` distinguishes successful use, timeout, error and missing plan on older builds                                 |
 | `workerElapsed` / `workerBlocked` | Worker start to ready / time actually waiting for it. These fields require worker instrumentation                                                                    |
 | `transferBytes`                   | Document plus completed page Resource Timing transfers through city submission. Worker-only requests may be absent                                                   |
+
+The frame comparison starts at `placement-created` in both builds. Earlier versions awaited shader linking before emitting `city-staging`. Using that later event as the starting point would omit early stalls in the baseline. Each run includes the five longest intervals with timestamps in `handoffFrames`.
 
 The comparison reports each distribution's median, nearest-rank p90 and worst sample. With five samples p90 equals the maximum. Keep every run, including slow ones. Do not interpret small samples as population percentiles or a speed guarantee.
 

@@ -33,6 +33,7 @@ function sample(target) {
       'camera-response': 2120,
       'cache-installed': 5600,
       'building-worker': 5800,
+      'placement-created': 8800,
       'city-staging': 9400,
       'city-staged': 9700,
       'city-submitted': 10000,
@@ -186,4 +187,14 @@ test('idle control omits input metrics without fabricating a response', () => {
   const result = report(rows, { ...opts, idle: true });
   assert.equal(result.status, 'passed');
   assert.equal('camera' in result.stats.baseline, false);
+});
+
+test('the frame comparison requires a common starting point before shader linking', () => {
+  const run = sample(schedule(1, false)[0]);
+  delete run.marks['placement-created'];
+  assert(
+    validate(run, opts).includes('Missing or out-of-order placement-created'),
+  );
+  run.marks['placement-created'] = 9450;
+  assert(validate(run, opts).includes('Missing or out-of-order city-staging'));
 });

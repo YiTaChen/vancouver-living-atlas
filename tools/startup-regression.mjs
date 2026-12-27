@@ -30,6 +30,7 @@ export function validate(run, { season, idle }) {
   const phases = [
     'overview-interactive',
     ...(idle ? [] : ['first-input', 'camera-response']),
+    'placement-created',
     'city-staging',
     'city-staged',
     'city-submitted',
