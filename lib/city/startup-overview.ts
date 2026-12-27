@@ -8,6 +8,7 @@ import { readPositions } from './startup-vertices';
 
 import type { RoadMaterialKind } from './road-surfaces';
 import { districtShader } from './startup-mask';
+import { StartupPanorama } from './startup-panorama';
 import { StartupLighting } from './startup-lighting';
 import { StartupRegions } from './startup-regions';
 import { localView, nearestCell } from './startup-focus';
@@ -36,6 +37,13 @@ export class StartupOverview {
   private warmTimer?: ReturnType<typeof setTimeout>;
   private shadow: T.DataTexture;
   private scene = new T.Scene();
+  private base = new T.Group();
+  private panorama = new StartupPanorama();
+  private canCache = false;
+  private seaMaterial = new T.MeshBasicMaterial({
+    color: 0x24647a,
+    toneMapped: false,
+  });
   private frame = 0;
   private changed = true;
   private lastHud = -Infinity;
@@ -177,10 +185,7 @@ export class StartupOverview {
     this.home = city.controls.target.clone();
     scene.background = new T.Color(0xc4deea);
     scene.fog = new T.FogExp2(0xc4deea, 0.000035);
-    const sea = new T.Mesh(
-      makeSeaGeometry(),
-      new T.MeshBasicMaterial({ color: 0x24647a, toneMapped: false }),
-    );
+    const sea = new T.Mesh(makeSeaGeometry(), this.seaMaterial);
     this.sea = openingSea(sea.material);
     sea.rotation.x = -Math.PI / 2;
     scene.add(sea);
@@ -270,7 +275,8 @@ export class StartupOverview {
     let offset = 0;
     const buildings = new T.Group(),
       landmarks = new T.Group();
-    scene.add(buildings, landmarks);
+    scene.add(this.base);
+    this.base.add(buildings, landmarks);
     let land!: T.Mesh;
     for (const [
       index,
@@ -308,7 +314,7 @@ export class StartupOverview {
       if (deck && count) this.decks.push({ mesh, kind: deck, base: surface });
       if (index === 3) buildings.add(mesh);
       else if (index === 4) landmarks.add(mesh);
-      else scene.add(mesh);
+      else this.base.add(mesh);
     }
     offset += offset % 2;
     const street = new T.BufferGeometry();
@@ -328,7 +334,7 @@ export class StartupOverview {
     light(ribbons.material, false);
     city.snowCover.coat(ribbons.material, 'road');
     ribbons.scale.setScalar(0.25);
-    scene.add(ribbons);
+    this.base.add(ribbons);
     const trees = new Int16Array(
       buffer,
       offset + meta.streets * 2,
@@ -378,7 +384,7 @@ export class StartupOverview {
     this.regions.maskBase(canopy.material, true);
     this.regions.maskBase(trunks.material, true);
     city.snowCover.coat(canopy.material, 'forest');
-    scene.add(canopy, trunks);
+    this.base.add(canopy, trunks);
     this.syncLayers = () => {
       this.regions.settings(city.settings.buildings, city.settings.trees);
       buildings.visible = landmarks.visible = city.settings.buildings;
@@ -432,7 +438,7 @@ export class StartupOverview {
     this.syncLayers();
     this.changed = true;
   }
-  private render(time: number) {
+  private render(time: number, snowOnly = false) {
     this.city.renderSeason(
       this.scene,
       time,
@@ -443,10 +449,19 @@ export class StartupOverview {
     if (this.tile || this.travel.mode) {
       this.lighting.render(time, this.travel.activeWorld);
     } else {
-      this.city.renderer.render(
-        this.scene,
-        this.travel.camera ?? this.city.camera,
-      );
+      const camera = this.travel.camera ?? this.city.camera;
+      if (
+        snowOnly &&
+        this.panorama.draw(
+          this.city.renderer,
+          this.scene,
+          camera,
+          this.base,
+          this.seaMaterial,
+        )
+      )
+        return;
+      this.city.renderer.render(this.scene, camera);
     }
   }
   screenshot() {
@@ -540,17 +555,20 @@ export class StartupOverview {
     }
     if (this.travel.mode && this.tile && this.visual)
       this.travel.surface(this.regions.pavements(this.priorityTarget));
+    const snowfall = this.city.season.snow && this.city.season.snowfall > 0;
+    const animationDue = time - this.lastWaterFrame >= 50;
+    const snowFrame = snowfall && animationDue;
     if (
-      ((this.city.season.snow && this.city.season.snowfall > 0) ||
+      animationDue &&
+      (snowfall ||
         (this.tile &&
           (distance < 1600 ||
             this.travel.active ||
             this.regions.active ||
-            this.visual))) &&
-      time - this.lastWaterFrame >= 50
+            this.visual)))
     ) {
       this.lastWaterFrame = time;
-      this.changed = true;
+      if (this.tile) this.changed = true;
     }
     this.sea.time.value = time * 0.001;
     this.city.minimap?.draw(time, false, this.travel.minimapTarget);
@@ -599,18 +617,26 @@ export class StartupOverview {
         });
       }
     }
-    if (
-      !this.changed &&
-      this.lastWidth === container.clientWidth &&
-      this.lastHeight === container.clientHeight
-    )
-      return;
+    const dirty =
+      this.changed ||
+      this.lastWidth !== container.clientWidth ||
+      this.lastHeight !== container.clientHeight;
+    if (!dirty && !snowFrame) return;
+    const cacheable =
+      this.canCache &&
+      snowfall &&
+      !this.tile &&
+      !this.travel.mode &&
+      !this.regions.active &&
+      !this.visual;
+    if (!cacheable) this.panorama.dispose();
+    else if (dirty) this.panorama.invalidate();
     this.lastWidth = container.clientWidth;
     this.lastHeight = container.clientHeight;
     this.changed = false;
     if (this.visual && this.regions.active && settings.qualityMode === 'auto')
       this.sampleDrawAt = frameStart;
-    this.render(time);
+    this.render(time, cacheable && !dirty);
     this.renderedFrames++;
     this.regions.submitted();
     // These marks describe submitted primary draws, separately from
@@ -691,6 +717,7 @@ export class StartupOverview {
     this.focus(id === 'overview' ? null : id, this.city.controls.target);
   }
   interactive() {
+    this.canCache = true;
     this.shortcuts.interactive();
     // Prepare the actors in the first quiet gap only. A continuous drag
     // must never pay for speculative controller or shader initialization.
@@ -829,6 +856,7 @@ export class StartupOverview {
     this.queue.cancel();
     this.shadeDecks(false);
     this.regions.dispose();
+    this.panorama.dispose();
     this.sea.dispose();
     this.lighting.dispose();
     const materials = new Set<T.Material>();

@@ -87,7 +87,9 @@ async function readBytes(
       '/data/startup/' + chunk.file,
       signal,
       high || part === cityPack?.overview,
-      timeoutMs ?? (high ? 4000 : part === cityPack?.overview ? 30000 : 15000),
+      // A stalled first map blocks all exploration. Retry silence sooner,
+      // while transfer() still extends the timer on every received chunk.
+      timeoutMs ?? (high ? 4000 : part === cityPack?.overview ? 10000 : 15000),
       fetch,
       stale.has(chunk),
     );
@@ -202,13 +204,14 @@ export async function stageCity(
   try {
     signal.throwIfAborted();
     const gardens = new Map<string, Surface>();
-    const [, report, forest, , , plots] = await Promise.all([
+    const [, report, forest, plots] = await Promise.all([
       collect(pack.land, land),
       collect(pack.corrections, finish),
       fetchPart(pack.trees),
-      district(),
-      district(),
       collect(pack.gardens, gardens),
+      // As each land/forest download finishes, let its existing background
+      // slot fetch the next road. Foreground travel still bypasses the pool.
+      ...Array.from({ length: 4 }, () => district()),
     ]);
     if (
       !land.has('land') ||

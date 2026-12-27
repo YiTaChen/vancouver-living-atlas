@@ -15,6 +15,7 @@
     "lint": "oxlint",
     "format": "oxfmt",
     "test": "node tools/verify-node-runtime.mjs && node --test tests/*.test.mjs",
+    "perf:startup": "node tools/verify-node-runtime.mjs && node tools/check-startup-regression.mjs",
     "check": "node tools/verify-node-runtime.mjs && tsc --noEmit --incremental false",
     "preinstall": "node tools/verify-node-runtime.mjs"
   },

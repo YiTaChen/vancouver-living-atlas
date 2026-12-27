@@ -4,19 +4,9 @@ import { withRendererState } from './renderer-state';
 
 const batchBytes = 8 * 1024 * 1024;
 const minBytes = 32 * 1024;
+const sliceMs = 4;
 
-/**
- * Prepare the visible city while the lightweight camera still owns the canvas.
- * Three uploads attributes during projection, even for an invisible material.
- * If that optimization changes, the real frame still owns the complete draw.
- * No application geometry, material or scene membership is changed here.
- */
-export async function stageStartup(
-  renderer: T.WebGLRenderer,
-  scene: T.Scene,
-  camera: T.Camera,
-  checkpoint: () => Promise<boolean>,
-) {
+function collectVisible(scene: T.Scene, camera: T.Camera) {
   camera.updateMatrixWorld();
   scene.updateMatrixWorld();
   const frustum = new T.Frustum().setFromProjectionMatrix(
@@ -65,7 +55,23 @@ export async function stageStartup(
         if (m.visible && m.clippingPlanes?.length && !clipped.has(m))
           clipped.set(m, geometry);
   });
-  if ((!buffers.size && !clipped.size) || !(await checkpoint())) return;
+  return { buffers, clipped };
+}
+
+/**
+ * Prepare the visible city while the lightweight camera still owns the canvas.
+ * Three uploads attributes during projection, even for an invisible material.
+ * If that optimization changes, the real frame still owns the complete draw.
+ * No application geometry, material or scene membership is changed here.
+ */
+export async function stageStartup(
+  renderer: T.WebGLRenderer,
+  scene: T.Scene,
+  camera: T.Camera,
+  checkpoint: () => Promise<boolean>,
+  programs: Promise<void> = Promise.resolve(),
+) {
+  let active = true;
   const batch = new T.Scene();
   const target = new T.WebGLRenderTarget(1, 1);
   const invisible = new T.MeshBasicMaterial({ visible: false });
@@ -76,7 +82,12 @@ export async function stageStartup(
       renderer.setRenderTarget(target);
       renderer.render(root, camera);
     });
-  try {
+  const upload = async () => {
+    // A link failure can end the transaction while a gesture suspends upload.
+    // Recheck ownership after each yield, before touching any scratch state.
+    if (!(await checkpoint()) || !active) return;
+    const { buffers, clipped } = collectVisible(scene, camera);
+    if (!(await checkpoint()) || !active) return;
     let bytes = 0,
       remaining = buffers.size;
     for (const [geometry, size] of buffers) {
@@ -91,22 +102,44 @@ export async function stageStartup(
       submit(batch);
       batch.clear();
       bytes = 0;
-      if (!(await checkpoint())) return;
+      if (remaining && (!(await checkpoint()) || !active)) return;
     }
+    return clipped;
+  };
+  try {
+    const [, clipped] = await Promise.all([programs, upload()]);
     // Local clipping is selected at draw time. Compile alone misses these
     // variants for Science World, Canada Place and the other cutaway sites.
-    if (!clipped.size) return;
+    if (!clipped?.size || !(await checkpoint())) return;
     const lit = makeLightingScene(scene, camera);
+    const proxies: T.Mesh[] = [];
+    let remaining = clipped.size;
+    let limit = 2;
+    let deadline = performance.now() + sliceMs;
+    let draws = 0;
     for (const [material, geometry] of clipped) {
       const proxy = new T.Mesh(geometry, material);
       proxy.frustumCulled = false;
       proxy.layers.mask = camera.layers.mask;
-      lit.add(proxy);
+      proxies.push(proxy);
+      if (--remaining && proxies.length < Math.min(limit, 8 - draws)) continue;
+      lit.add(...proxies);
       submit(lit);
-      lit.remove(proxy);
-      if (!(await checkpoint())) return;
+      lit.remove(...proxies);
+      draws += proxies.length;
+      proxies.length = 0;
+      // Cheap materials share a tiny render and a scheduling turn. Cold
+      // variants can block on a driver, so fall back to single draws then.
+      const slow = performance.now() >= deadline;
+      limit = slow ? 1 : Math.min(4, limit * 2);
+      if (remaining && (slow || draws >= 8)) {
+        if (!(await checkpoint())) return;
+        deadline = performance.now() + sliceMs;
+        draws = 0;
+      }
     }
   } finally {
+    active = false;
     batch.clear();
     invisible.dispose();
     target.dispose();

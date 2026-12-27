@@ -45,6 +45,9 @@ export async function prepareScenePrograms(
   }
   if (!pending.size) return;
   const extension = gl.getExtension('KHR_parallel_shader_compile');
+  const scheduler = (
+    globalThis as { scheduler?: { yield?: () => Promise<void> } }
+  ).scheduler;
   const pollMs = bounded(options.pollMs, 10, 1, 1000);
   const timeoutMs = bounded(options.timeoutMs, 120000, 1, 600000);
   const started = performance.now();
@@ -52,6 +55,7 @@ export async function prepareScenePrograms(
   await new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
+    let unvisited = pending.size;
     const finish = (error?: unknown) => {
       if (settled) return;
       settled = true;
@@ -72,15 +76,16 @@ export async function prepareScenePrograms(
         // Native program queries may synchronize with a busy driver. Give
         // the camera another frame between slices, and rotate incomplete
         // handles so they cannot starve later links.
-        const until = performance.now() + (options.pollBudgetMs ?? Infinity);
-        let count = pending.size;
-        let sliced = false;
+        const budget = options.pollBudgetMs;
+        const until =
+          budget && budget > 0 ? performance.now() + budget : Infinity;
+        let first = true;
         for (const [program, label] of pending) {
-          if (count-- === 0) break;
-          if (performance.now() >= until) {
-            sliced = true;
-            break;
-          }
+          if (unvisited === 0) break;
+          // Always make progress even with a coarse or throttled clock.
+          if (!first && performance.now() >= until) break;
+          unvisited--;
+          first = false;
           if (!gl.isProgram(program)) {
             pending.delete(program);
             continue;
@@ -114,7 +119,18 @@ export async function prepareScenePrograms(
           );
           return;
         }
-        timer = setTimeout(poll, sliced ? 0 : Math.min(pollMs, remaining));
+        // Give input and rendering a turn without a nested timer's minimum
+        // delay. A full pass over links still in flight keeps its backoff.
+        if (!unvisited) {
+          unvisited = pending.size;
+          timer = setTimeout(poll, Math.min(pollMs, remaining));
+        } else if (scheduler?.yield) {
+          void scheduler
+            .yield()
+            .then(poll, (error) => finish(error ?? aborted()));
+        } else {
+          timer = setTimeout(poll, 0);
+        }
       } catch (error) {
         finish(error);
       }
