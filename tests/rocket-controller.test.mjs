@@ -2103,6 +2103,27 @@ test('skipping recovery hands off the repair view once and lets the player leave
   assert.deepEqual(e.camera.position.toArray(), [400, 2, 11]);
 });
 
+test('an offshore launch keeps shoreline repairs running without moving the city camera into the trees', async (t) => {
+  const { controller: c, engine: e, resources } = setup(t);
+  const position = e.camera.position.clone();
+  const target = e.controls.target.clone();
+  c.beginPlacement('super-heavy');
+  c.startBroadcast();
+  await tick();
+  const fx = resources.effects[0];
+  fx.repairFocus = new THREE.Vector3(3, 1, 0);
+  fx.repairView = new THREE.Vector3(3, 3, 9);
+  fx.beginRepairs = () => (fx.repairing = true);
+  c.setBroadcast(false);
+  c.returnToCity();
+  assert(c.snapshot.repairing);
+  assert.equal(fx.disposed, 0);
+  assert(e.camera.position.equals(position));
+  assert(e.controls.target.equals(target));
+  assert(e.controls.enabled);
+  assert.equal(e.settings.mode, 'orbit');
+});
+
 test('a single broadcast follows the separated hardware while the upper stage stays in flight, then returns exactly once', async (t) => {
   const { controller: c, engine: e } = setup(t);
   const night = { value: 0.5 };
