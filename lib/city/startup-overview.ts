@@ -39,6 +39,11 @@ export class StartupOverview {
   private scene = new T.Scene();
   private base = new T.Group();
   private panorama = new StartupPanorama();
+  private canCache = false;
+  private seaMaterial = new T.MeshBasicMaterial({
+    color: 0x24647a,
+    toneMapped: false,
+  });
   private frame = 0;
   private changed = true;
   private lastHud = -Infinity;
@@ -180,10 +185,7 @@ export class StartupOverview {
     this.home = city.controls.target.clone();
     scene.background = new T.Color(0xc4deea);
     scene.fog = new T.FogExp2(0xc4deea, 0.000035);
-    const sea = new T.Mesh(
-      makeSeaGeometry(),
-      new T.MeshBasicMaterial({ color: 0x24647a, toneMapped: false }),
-    );
+    const sea = new T.Mesh(makeSeaGeometry(), this.seaMaterial);
     this.sea = openingSea(sea.material);
     sea.rotation.x = -Math.PI / 2;
     scene.add(sea);
@@ -450,7 +452,13 @@ export class StartupOverview {
       const camera = this.travel.camera ?? this.city.camera;
       if (
         snowOnly &&
-        this.panorama.draw(this.city.renderer, this.scene, camera, this.base)
+        this.panorama.draw(
+          this.city.renderer,
+          this.scene,
+          camera,
+          this.base,
+          this.seaMaterial,
+        )
       )
         return;
       this.city.renderer.render(this.scene, camera);
@@ -615,6 +623,7 @@ export class StartupOverview {
       this.lastHeight !== container.clientHeight;
     if (!dirty && !snowFrame) return;
     const cacheable =
+      this.canCache &&
       snowfall &&
       !this.tile &&
       !this.travel.mode &&
@@ -708,6 +717,7 @@ export class StartupOverview {
     this.focus(id === 'overview' ? null : id, this.city.controls.target);
   }
   interactive() {
+    this.canCache = true;
     this.shortcuts.interactive();
     // Prepare the actors in the first quiet gap only. A continuous drag
     // must never pay for speculative controller or shader initialization.

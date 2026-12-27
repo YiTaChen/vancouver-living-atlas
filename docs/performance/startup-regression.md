@@ -55,3 +55,7 @@ bash tools/check-startup-commits.sh "$BASE_SHA" "$HEAD_SHA"
 ```
 
 The script resolves both commits, exports them into temporary directories, installs locked dependencies, builds without deploying and runs five paired winter starts on the same machine. It uses the candidate's harness, writes `outputs/startup-*.json` and propagates the gate exit status. Collect that file even if the gate fails. Both builds execute repository code, so keep credentials out of this job and run only reviewed commits.
+
+## Native pixel check
+
+Run `node tools/check-winter-panorama.mjs dist/client` separately from timing on a GPU supporting the panorama cache. It keeps the city in preview, fixes the two animation clocks inside the test browser and compares the first direct snow draw with three later restored frames. This catches missing depth after browser presentation and shoreline ties, including defects invisible to frame counters. The command requires an actual cache restore. Use the normal functional checks on devices that take the direct fallback.

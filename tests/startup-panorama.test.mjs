@@ -1,10 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Scene, Group, Color, PerspectiveCamera } from 'three';
+import {
+  Scene,
+  Group,
+  Color,
+  PerspectiveCamera,
+  MeshBasicMaterial,
+  LessDepth,
+  LessEqualDepth,
+} from 'three';
 import { StartupPanorama } from '../lib/city/startup-panorama.ts';
 
 function fixture() {
   const scene = new Scene();
+  const water = new MeshBasicMaterial();
   const camera = new PerspectiveCamera();
   const sky = (scene.background = new Color(0x95a5b3));
   const [base, sea, lights, snow, hidden] = Array.from(
@@ -57,7 +66,9 @@ function fixture() {
     getContext: () => gl,
     getRenderTarget: () => null,
     getScissorTest: () => false,
+    clear: () => calls.push('clear'),
     render(root, view) {
+      assert.equal(water.depthFunc, base.visible ? LessEqualDepth : LessDepth);
       assert.equal(root, scene);
       assert.equal(view, camera);
       assert.equal(hidden.visible, false);
@@ -74,8 +85,9 @@ function fixture() {
     calls,
     cache,
     renderer,
-    draw: () => cache.draw(renderer, scene, camera, base),
+    draw: () => cache.draw(renderer, scene, camera, base, water),
     check: () => {
+      assert.equal(water.depthFunc, LessEqualDepth);
       assert.equal(scene.background, sky);
       assert.equal(renderer.autoClear, true);
       assert.equal(hidden.visible, false);
@@ -98,6 +110,7 @@ test('only the static city is reused, keeping live water, Christmas lights, snow
     'save',
     'restore',
     'animation',
+    'clear',
     'restore',
     'animation',
     'city',

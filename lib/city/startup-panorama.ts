@@ -1,4 +1,4 @@
-import type * as T from 'three';
+import * as T from 'three';
 
 // Preserve the already shaded pixels AND the real depth buffer. Water, holiday
 // lights and snow can keep animating and testing against the original skyline.
@@ -93,6 +93,7 @@ export class StartupPanorama {
     scene: T.Scene,
     camera: T.Camera,
     base: T.Group,
+    sea: T.MeshBasicMaterial,
   ) {
     if (
       this.disabled ||
@@ -139,15 +140,26 @@ export class StartupPanorama {
         performance.mark('atlas.panorama-cached');
       }
       this.valid = true;
-    } else this.buffer.restore();
+    } else {
+      // A non-preserved canvas is discarded after presentation. Explicitly
+      // start the new frame first, or the browser can clear the restored
+      // depth on the first draw and paint the ocean over the entire city.
+      renderer.clear();
+      this.buffer.restore();
+    }
     const clear = renderer.autoClear;
     const background = scene.background;
+    const depthFunc = sea.depthFunc;
     try {
+      // The direct pass draws the sea first with LEQUAL, so the ground
+      // wins depth ties at the shoreline. Draw it last with LESS here.
+      sea.depthFunc = T.LessDepth;
       base.visible = false;
       renderer.autoClear = false;
       scene.background = null;
       renderer.render(scene, camera);
     } finally {
+      sea.depthFunc = depthFunc;
       base.visible = true;
       scene.background = background;
       renderer.autoClear = clear;
