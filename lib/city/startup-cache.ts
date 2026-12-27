@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { unpackGeometry, type Surface } from './startup-surfaces';
 import { transfer } from './startup-transfer';
-import { OVERVIEW_LANES } from './startup-preloads';
 import { SurfaceDecoder } from './startup-decoder';
 export { unpackGeometry } from './startup-surfaces';
 import { RESIDENTIAL_GROUND_LIMITS } from './residential-ground-plan';
@@ -78,9 +77,7 @@ async function readBytes(
   urgent: Urgency,
   timeoutMs?: number,
 ) {
-  const overview = part === cityPack?.overview;
-  const foreground = () =>
-    overview || (typeof urgent === 'function' ? urgent() : urgent);
+  const foreground = () => (typeof urgent === 'function' ? urgent() : urgent);
   const download = async (
     chunk: Chunk,
     retry = !!part.split,
@@ -89,10 +86,10 @@ async function readBytes(
     const bytes = await transfer(
       '/data/startup/' + chunk.file,
       signal,
-      high,
-      // Only a silent connection expires. Allow far more time for each
-      // opening fragment than for the smaller, interactive district pieces.
-      timeoutMs ?? (high && !overview ? 4000 : 15000),
+      high || part === cityPack?.overview,
+      // A stalled first map blocks all exploration. Retry silence sooner,
+      // while transfer() still extends the timer on every received chunk.
+      timeoutMs ?? (high ? 4000 : part === cityPack?.overview ? 10000 : 15000),
       fetch,
       stale.has(chunk),
     );
@@ -112,9 +109,6 @@ async function readBytes(
   const chunks = [part, ...part.split.tail];
   const buffers: ArrayBuffer[] = [];
   const fragment = async (chunk: Chunk) => {
-    // The one-shot overview has no district retry queue. Do not retain its
-    // larger buffers in the cache if a sibling fails or the engine exits.
-    if (overview) return download(chunk);
     const bytes = partial.get(chunk) ?? (await download(chunk));
     partial.set(chunk, bytes);
     if (partial.size > 12) partial.delete(partial.keys().next().value!);
@@ -125,8 +119,7 @@ async function readBytes(
   while (buffers.length < chunks.length) {
     signal.throwIfAborted();
     const start = buffers.length;
-    const lanes = overview ? OVERVIEW_LANES : foreground() ? 2 : 1;
-    const batch = chunks.slice(start, start + lanes);
+    const batch = chunks.slice(start, start + (foreground() ? 2 : 1));
     for (const result of await Promise.allSettled(batch.map(fragment))) {
       if (result.status === 'rejected') throw result.reason;
       buffers.push(result.value);
