@@ -326,6 +326,8 @@ export function* causewaySteps(e: CityEngine) {
     false,
     true,
     true,
+    {},
+    'rail-quads',
   );
   e.data.lionsRailingSpans = railing.spans;
 
@@ -563,6 +565,8 @@ export function* causewayBufferSteps(
       kind === 'asphalt',
       true,
       !kind.startsWith('paint'),
+      {},
+      kind === 'rails' ? 'rail-quads' : 'triangles',
     );
     if (parkTreeClearance && kind === 'asphalt')
       for (const mesh of e.roads.children.slice(before))

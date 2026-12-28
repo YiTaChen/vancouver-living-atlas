@@ -134,7 +134,7 @@ export class SkyTrainTravel {
         city.navigation?.groundHeight(x, z) ?? city.elevation(x, z),
       prepareOwner: (data) =>
         city.interiors?.prepareWaterfrontStationAuthority?.(data),
-      warmOwner: (group) => city.prepareStationPrograms?.(group),
+      warmOwner: (group) => this.warmStation(group),
       scene: city.scene,
       fetchStation: async (id, signal) => {
         const model = city.startupModels?.take(id);
@@ -167,6 +167,9 @@ export class SkyTrainTravel {
     canvas.addEventListener('pointerup', this.pointerEnd);
     canvas.addEventListener('pointercancel', this.pointerEnd);
     canvas.addEventListener('lostpointercapture', this.pointerEnd);
+  }
+  protected warmStation(group: THREE.Group) {
+    return this.city.prepareStationPrograms?.(group);
   }
   get active() {
     return this.phase !== 'idle' && this.phase !== 'error';

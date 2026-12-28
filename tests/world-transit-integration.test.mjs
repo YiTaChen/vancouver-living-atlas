@@ -261,8 +261,21 @@ test('a failed station recovers on reconnect with one live fleet and one owner p
       const moving = fleet.find((v) => v.proxy.visible && v.state.speedMps > 0);
       assert.ok(moving);
       const before = moving.proxy.position.clone();
+      const car = moving.cars[0];
+      const matrices = t.mock.method(car, 'updateMatrixWorld');
       tick(travel, 10);
       assert.ok(moving.proxy.position.distanceTo(before) > 0.1, 'recovered service moves along its route');
+      assert.equal(matrices.mock.callCount(), 0, 'simulation never propagates stale car poses');
+      moving.proxy.updateMatrixWorld(true);
+      assert.equal(matrices.mock.callCount(), 1, 'one render traversal updates this car');
+      const expected = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() };
+      const distance = moving.progress * moving.path.length;
+      if (moving.path.sampleCarDistance)
+        moving.path.sampleCarDistance(distance, car.userData.offset, expected);
+      else
+        moving.path.sampleDistance(distance + car.userData.offset * moving.path.start.motionSign, expected);
+      assert.ok(new THREE.Vector3().setFromMatrixPosition(car.matrixWorld).distanceTo(expected.position) < 1e-7);
+      assert.ok(new THREE.Quaternion().setFromRotationMatrix(car.matrixWorld).angleTo(expected.quaternion) < 1e-6);
       city.camera.position.copy(moving.proxy.position);
       const sample = recordAudio(city);
       const trains = sample(0);
@@ -339,19 +352,47 @@ test('a temporary route failure retries automatically and a later station prepar
             throw new TypeError('temporary network failure');
           return read(url, init);
         };
-        city.prepareStationPrograms = async () => {
+        const watched = new Set();
+        const warmed = new Map();
+        city.prepareTravelOccluders = (group) => watched.add(group);
+        city.travelOcclusion = {
+          releaseSubtree: (group) => watched.delete(group),
+        };
+        city.prepareStationPrograms = async (group) => {
+          assert.equal(group.parent, null, 'station is still private');
+          assert.ok(watched.has(group), 'warm the cutaway material variant');
+          const lights = [];
+          group.traverse((node) => {
+            if (node.isPointLight) lights.push(node);
+          });
+          assert.ok(lights.every((light) => !light.visible), 'only the permanent city light pool contributes');
+          warmed.set(group, lights);
+          if (!prepared) {
+            // Change quality during the first frame break. The private
+            // warmup must stop before touching this non-WebGL renderer.
+            city.composer = {};
+            await Promise.resolve();
+            city.settings.quality = 'high';
+          }
           if (++prepared === 3) throw new Error('station GPU preparation interrupted');
         };
         await travel.load();
         assert.equal(requests, 2);
         assert.equal(travel.ready, true);
         assert.equal(travel.stations.owners.length, 2);
+        assert.equal(watched.size, 2, 'cancelled shader preparation releases its private group');
         const retained = travel.stations.owners[0], fleet = [...travel.fleet];
         assert.equal(travel.snapshot().error, 'service-unavailable');
         const retry = travel.load();
         assert.equal(travel.load(), retry);
         await retry;
         assert.equal(prepared, 8, 'only the interrupted owner was prepared twice');
+        assert.equal(watched.size, 7);
+        for (const { group } of travel.stations.owners) {
+          assert.ok(watched.has(group), 'published station remains enrolled');
+          assert.deepEqual(travel.lightSources.get(group), warmed.get(group));
+        }
+        assert.ok([...warmed.values()].some((lights) => lights.length > 0));
         assert.equal(travel.stations.owners[0], retained);
         assert.equal(travel.fleet.length, fleet.length);
         fleet.forEach((v, i) => assert.equal(travel.fleet[i], v));

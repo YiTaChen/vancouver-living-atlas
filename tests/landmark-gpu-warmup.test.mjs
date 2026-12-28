@@ -465,6 +465,54 @@ test('direct rendering warms canvas shaders and uploads into RGBA8, without an H
 
 const { stageStartup } = await import(cityModule('stage-startup'));
 
+test('station staging uses the private instanced cutaway, releasing only scratch resources even when interrupted', async () => {
+  for (const fail of [false, true]) {
+    const { renderer, scene, camera } = setup();
+    const group = new THREE.Group();
+    const geometry = new THREE.BoxGeometry();
+    const material = new THREE.MeshStandardMaterial({
+      clippingPlanes: [new THREE.Plane()],
+    });
+    const source = new THREE.InstancedMesh(geometry, material, 6);
+    source.setColorAt(0, new THREE.Color(0xff0000));
+    group.add(source);
+    scene.add(new THREE.Mesh(geometry, material.clone()));
+    const released = [];
+    for (const asset of [geometry, material, source])
+      asset.addEventListener('dispose', () => released.push(asset));
+    const before = snapshot(renderer);
+    renderer.onRender = (lit) => {
+      assert.equal(lit.environment, scene.environment);
+      const { objects, target } = renderer.calls.at(-1);
+      assert.equal(objects.length, 1, 'do not redraw the main scene');
+      const [proxy] = objects;
+      assert.equal(proxy.material, material);
+      assert.equal(proxy.geometry, geometry);
+      assert.equal(proxy.count, 1);
+      assert.equal(proxy.instanceColor.count, 1);
+      assert.notEqual(proxy.instanceMatrix, source.instanceMatrix);
+      proxy.addEventListener('dispose', () => released.push('instance'));
+      target.addEventListener('dispose', () => released.push('target'));
+      if (fail) throw new Error('lost during station staging');
+    };
+    const pending = stageStartup(
+      renderer,
+      scene,
+      camera,
+      async () => true,
+      Promise.resolve(),
+      group,
+    );
+    if (fail) await assert.rejects(pending, /lost during station staging/);
+    else await pending;
+    assert.equal(group.parent, null);
+    assert.equal(source.parent, group);
+    assert.equal(source.count, 6);
+    assert.deepEqual(released, ['instance', 'target']);
+    assert.deepEqual(snapshot(renderer), before);
+  }
+});
+
 test('city staging uploads shared visible geometry once, then warms each clipped material without touching city ownership', async () => {
   const { renderer, scene, camera } = setup();
   const geometry = new THREE.SphereGeometry(3, 64, 32);

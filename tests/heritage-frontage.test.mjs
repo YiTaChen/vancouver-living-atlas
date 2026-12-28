@@ -6,7 +6,9 @@ const { heritageFrontage, HERITAGE_RELIEF } = await import(
   cityModule('heritage-frontage')
 );
 const { createProfile } = await import(cityModule('facade-profile'));
-const { createStreetfronts } = await import(cityModule('streetfronts'));
+const { createStreetfronts, frontageSteps } = await import(
+  cityModule('streetfronts')
+);
 const { unproject } = await import(cityModule('geo'));
 const profile = createProfile({
   key: 'heritage-fixture',
@@ -145,6 +147,7 @@ function canvas() {
       ),
   };
 }
+const mockDocument = () => ({ createElement: canvas });
 function fixture() {
   const roads = new THREE.Group();
   const pavement = new THREE.Mesh(
@@ -187,6 +190,34 @@ function fixture() {
   };
 }
 
+test('cancelling a large frontage cell before publication leaves no partial meshes or textures', (t) => {
+  const prior = globalThis.document;
+  globalThis.document = mockDocument();
+  t.mock.method(THREE.TextureLoader.prototype, 'load', () => new THREE.Texture());
+  try {
+    const host = fixture();
+    const steps = frontageSteps(host);
+    assert.equal(steps.next().done, false);
+    assert.equal(steps.next().done, false, 'pause within the relief cell');
+    steps.return();
+    assert.equal(host.landmarks.children.length, 0);
+    assert.equal(host.extraTextures.size, 0);
+    const kit = createStreetfronts(host);
+    const mesh = host.landmarks.getObjectByProperty('isInstancedMesh', true);
+    assert.ok(mesh.count > 512);
+    assert.equal(mesh.instanceMatrix.count, mesh.count);
+    assert.equal(mesh.instanceColor.count, mesh.count);
+    const matrix = new THREE.Matrix4();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      assert.ok(matrix.determinant() > 0, 'every instance has a real transform');
+    }
+    kit.dispose();
+  } finally {
+    globalThis.document = prior;
+  }
+});
+
 test('opaque finishes share a spatial draw while GLB toggles hide only their own fallback', (t) => {
   t.mock.method(
     THREE.TextureLoader.prototype,
@@ -194,7 +225,7 @@ test('opaque finishes share a spatial draw while GLB toggles hide only their own
     () => new THREE.Texture(),
   );
   const prior = globalThis.document;
-  globalThis.document = { createElement: canvas };
+  globalThis.document = mockDocument();
   try {
     const host = fixture();
     const kit = createStreetfronts(host);
@@ -249,7 +280,7 @@ test('opaque finishes share a spatial draw while GLB toggles hide only their own
 test('all accepted fallback doors reserve an approach even in Compatible graphics or when a taller GLB bay cannot fit', (t) => {
   t.mock.method(THREE.TextureLoader.prototype, 'load', () => new THREE.Texture());
   const prior = globalThis.document;
-  globalThis.document = { createElement: canvas };
+  globalThis.document = mockDocument();
   try {
     for (const compatible of [false,true]) {
       const host=fixture();host.compatibleGraphics=compatible;

@@ -43,3 +43,11 @@ export function clearOrbitGesture(controls: OrbitControls) {
   if (keys) controls.listenToKeyEvents(keys);
   controls.cursorStyle = controls.cursorStyle;
 }
+
+/** OrbitControls applies its damping per update. At a fixed 7% a single pan
+ * takes more than a second to settle on a 30 Hz screen. Decay the remaining
+ * rotation/pan by elapsed time, keeping a small tail on long frames. */
+export function orbitDamping(frameMs: number) {
+  const elapsed = frameMs > 0 ? Math.min(frameMs, 50) : 1000 / 60;
+  return -Math.expm1(-elapsed / 60);
+}

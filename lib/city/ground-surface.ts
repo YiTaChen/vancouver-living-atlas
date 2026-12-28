@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { gridCellKey } from './grid-cell-key';
 import { finishSteps } from './startup-steps';
 
 /** Same explicit floor set for walking and map placement. Elevated routes are
@@ -30,16 +31,9 @@ export interface GroundSurfaceIndexOptions {
  * Build after their transforms are final. Bridge decks should use their own
  * surface logic. Vertex positions are shared; cells contain triangle IDs only.
  */
-// Avoid millions of transient strings for the local grid. Outside its range
-// use the unbounded key to preserve imported or translated mesh coordinates.
-function cellKey(x: number, z: number) {
-  return x >= -32768 && x < 32768 && z >= -32768 && z < 32768
-    ? x * 65536 + z
-    : `${x},${z}`;
-}
 export class GroundSurfaceIndex {
   private readonly cellMetres: number;
-  private readonly cells = new Map<string, number[]>();
+  private readonly cells = new Map<number | string, number[]>();
   private vertices!: Float64Array;
   private triangles!: Uint32Array;
   private inverseAreas!: Float64Array;
@@ -112,7 +106,6 @@ export class GroundSurfaceIndex {
         ? new Float64Array(capacity * 3)
         : null;
     let used = 0;
-    const bins = new Map<string | number, number[]>();
     const p = new THREE.Vector3();
     let vertexOffset = 0,
       work = 0;
@@ -248,14 +241,10 @@ export class GroundSurfaceIndex {
         }
         for (let x = x0; x <= x1; x++)
           for (let z = z0; z <= z1; z++) {
-            const key = cellKey(x, z),
-              cell = bins.get(key);
+            const key = gridCellKey(x, z),
+              cell = this.cells.get(key);
             if (cell) cell.push(id);
-            else {
-              const first = [id];
-              bins.set(key, first);
-              this.cells.set(`${x},${z}`, first);
-            }
+            else this.cells.set(key, [id]);
           }
       }
       vertexOffset += position.count;
@@ -272,7 +261,10 @@ export class GroundSurfaceIndex {
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(anchorY))
       return undefined;
     const cell = this.cells.get(
-      `${Math.floor(x / this.cellMetres)},${Math.floor(z / this.cellMetres)}`,
+      gridCellKey(
+        Math.floor(x / this.cellMetres),
+        Math.floor(z / this.cellMetres),
+      ),
     );
     let highest = this.base?.sample(x, z, anchorY);
     if (!cell) return highest;
@@ -352,7 +344,7 @@ export class GroundSurfaceIndex {
       vertices = this.vertices;
     for (let x = x0; x <= x1; x++)
       for (let z = z0; z <= z1; z++) {
-        const cell = this.cells.get(`${x},${z}`);
+        const cell = this.cells.get(gridCellKey(x, z));
         if (!cell) continue;
         for (const id of cell) {
           if (seen.has(id)) continue;
@@ -459,7 +451,7 @@ export class GroundSurfaceIndex {
     const ids = new Set<number>();
     for (let x = x0 * bins; x < (x1 + 1) * bins; x++)
       for (let z = z0 * bins; z < (z1 + 1) * bins; z++)
-        for (const id of this.cells.get(`${x},${z}`) || []) {
+        for (const id of this.cells.get(gridCellKey(x, z)) || []) {
           ids.add(id);
           if (ids.size > budget) return -1;
         }

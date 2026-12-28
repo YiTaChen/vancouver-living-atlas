@@ -1,3 +1,4 @@
+import { orbitDamping } from './orbit-lifecycle';
 import * as T from 'three';
 import { sampleAtmosphere } from './atmosphere';
 import type { OverviewInset } from './minimap';
@@ -49,6 +50,7 @@ export class StartupOverview {
   private lastHud = -Infinity;
   private sampledAt = performance.now();
   private renderedFrames = 0;
+  private previousOrbitFrame = 0;
   private sampleDrawAt = 0;
   private probeUntil = 0;
   private night = 0;
@@ -477,7 +479,13 @@ export class StartupOverview {
       return;
     }
     const frameStart = performance.now();
-    if (!this.travel.active) controls.update();
+    if (!this.travel.active) {
+      controls.dampingFactor = orbitDamping(
+        frameStart - this.previousOrbitFrame,
+      );
+      controls.update();
+    }
+    this.previousOrbitFrame = frameStart;
     this.travel.update();
     const { autoQuality, settings } = this.city;
     // Choosing a departure still shows the map. Cap an actual flight on its

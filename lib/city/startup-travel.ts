@@ -125,21 +125,18 @@ export class StartupTravel {
   // Run in a quiet overview or at an idle geometry checkpoint. Do not create a queue
   // dependency on the flight packet, and never block an actual selection.
   warm(quiet: () => boolean = () => true) {
-    if (this.mode || !this.inputs || this.local || this.closed) return;
+    // Once the permanent controller exists, speculative preview programs
+    // could still be linking when the preview is disposed at handoff.
+    // A real selection continues to prepare its own actors below.
+    const available = () =>
+      !this.mode && !this.local && !this.closed && !this.city.navigation;
+    if (!this.inputs || !available()) return;
     void this.inputs
       .prepare(false, false, false)
       .then(async (data) => {
-        if (
-          !quiet() ||
-          this.closed ||
-          this.mode ||
-          this.local ||
-          !this.city.data.elevation
-        )
-          return;
+        if (!quiet() || !available() || !this.city.data.elevation) return;
         const waterWorld = await this.prepareWater(data);
-        if (!quiet() || this.closed || this.mode || this.local || !waterWorld)
-          return;
+        if (!quiet() || !available() || !waterWorld) return;
         const local = this.world(data, waterWorld);
         this.compileActor(local, 'drive');
         performance.mark('atlas.travel-warm');

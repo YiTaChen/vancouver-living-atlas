@@ -5,6 +5,7 @@ import { getCityMaterialLibrary } from './material-library';
 import { cityReliefMaterial } from './city-surface-material';
 import { replacedBuilding } from './replaced-buildings';
 import type { CityEngine } from './engine';
+import type { Feature } from './types';
 import {
   StreetscapeKit,
   type StreetBaySource,
@@ -78,10 +79,6 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
       source: activeSource,
     });
   };
-  const identityMaterial = createShopIdentityMaterial(
-    document.createElement('canvas'),
-  );
-  e.extraTextures.add(identityMaterial.map!);
   const signBatches = new Map<string, (ShopPanel & { source?: Fallback })[]>();
   const sidewalkMeshes: THREE.Mesh[] = [];
   e.roads.traverse((o) => {
@@ -92,7 +89,7 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
     )
       sidewalkMeshes.push(o);
   });
-  const sidewalks = new GroundSurfaceIndex(sidewalkMeshes),
+  const sidewalks = yield* GroundSurfaceIndex.createSteps(sidewalkMeshes),
     profiles = e.data.buildingProfiles as Map<string, Profile>,
     foundations = e.data.buildingFoundations as Map<string, number>;
   let featureIndex = 0;
@@ -122,7 +119,7 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
         )
       )
         continue;
-      let area = ring.reduce((s, a, i) => {
+      const area = ring.reduce((s, a, i) => {
         const b = ring[(i + 1) % ring.length];
         return s + a[0] * b[1] - b[0] * a[1];
       }, 0);
@@ -208,7 +205,7 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
           }) as [number | null, number | null, number | null];
           const entry = fitEntrance(profile, extent, ground, jambs);
           if (!entry) continue;
-          approaches.push({x, z, yaw});
+          approaches.push({ x, z, yaw });
           acceptedOpenings.push({ center: u, threshold: entry.thresholdY });
           const threshold = streetBayThreshold(
             profile,
@@ -396,54 +393,62 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
     }
   }
   yield;
-  const detailGeometry = batches.size
-      ? new THREE.BoxGeometry(1, 1, 1)
-      : undefined,
-    detailTransform = new THREE.Object3D();
-  const detailMaterial = batches.size
-    ? cityReliefMaterial(getCityMaterialLibrary(e))
-    : undefined;
+  const detailTransform = new THREE.Object3D();
+  let detailMaterial: THREE.MeshStandardMaterial | undefined;
   const detailColor = new THREE.Color();
   for (const { instances } of batches.values()) {
-    const geometry = detailGeometry!.clone();
-    geometry.setAttribute(
-      'aReliefSurface',
-      new THREE.InstancedBufferAttribute(
-        new Float32Array(instances.map((instance) => instance.surface)),
-        1,
-      ),
-    );
-    geometry.setAttribute(
-      'aReliefSize',
-      new THREE.InstancedBufferAttribute(
-        new Float32Array(
-          instances.flatMap((instance) => instance.values.slice(0, 3)),
-        ),
-        3,
-      ),
-    );
-    const mesh = new THREE.InstancedMesh(
-      geometry,
-      detailMaterial!,
-      instances.length,
-    );
-    mesh.name = 'Gastown heritage facade relief';
-    mesh.userData.heritageRelief = true;
-    instances.forEach(
-      ({ values: [w, h, d, x, y, z, yaw], color, source }, i) => {
-        detailTransform.position.set(x, y, z);
-        detailTransform.scale.set(w, h, d);
-        detailTransform.rotation.set(0, yaw, 0);
-        detailTransform.updateMatrix();
-        mesh.setMatrixAt(i, detailTransform.matrix);
-        mesh.setColorAt(i, detailColor.setHex(color));
-        source?.handles.push({
-          mesh,
+    // Keep unfinished cells CPU-only. If the generator is cancelled at a
+    // yield, every existing GPU resource already belongs to the city.
+    const surfaces = new Float32Array(instances.length);
+    const sizes = new Float32Array(instances.length * 3);
+    const colors = new Float32Array(instances.length * 3);
+    const matrices = new Float32Array(instances.length * 16);
+    const handles: {
+      source: Fallback;
+      index: number;
+      matrix: THREE.Matrix4;
+    }[] = [];
+    for (let i = 0; i < instances.length; i++) {
+      if (i && i % 512 === 0) yield;
+      const { values, surface, color, source } = instances[i];
+      const [w, h, d, x, y, z, yaw] = values;
+      surfaces[i] = surface;
+      sizes[i * 3] = w;
+      sizes[i * 3 + 1] = h;
+      sizes[i * 3 + 2] = d;
+      detailTransform.position.set(x, y, z);
+      detailTransform.scale.set(w, h, d);
+      detailTransform.rotation.set(0, yaw, 0);
+      detailTransform.updateMatrix();
+      matrices.set(detailTransform.matrix.elements, i * 16);
+      detailColor.setHex(color).toArray(colors, i * 3);
+      if (source)
+        handles.push({
+          source,
           index: i,
           matrix: detailTransform.matrix.clone(),
         });
-      },
+    }
+    const geometry = new THREE.BoxGeometry(1, 1, 1);
+    geometry.setAttribute(
+      'aReliefSurface',
+      new THREE.InstancedBufferAttribute(surfaces, 1),
     );
+    geometry.setAttribute(
+      'aReliefSize',
+      new THREE.InstancedBufferAttribute(sizes, 3),
+    );
+    // Three initializes each instance to identity. Supply our final buffers
+    // directly so thousands of matrices are written only once per cell.
+    detailMaterial ??= cityReliefMaterial(getCityMaterialLibrary(e));
+    const mesh = new THREE.InstancedMesh(geometry, detailMaterial, 0);
+    mesh.instanceMatrix = new THREE.InstancedBufferAttribute(matrices, 16);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(colors, 3);
+    mesh.count = instances.length;
+    mesh.name = 'Gastown heritage facade relief';
+    mesh.userData.heritageRelief = true;
+    for (const { source, index, matrix } of handles)
+      source.handles.push({ mesh, index, matrix });
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
@@ -453,8 +458,12 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
     lod.addLevel(mesh, 0);
     lod.addLevel(new THREE.Group(), 900);
     e.landmarks.add(lod);
+    yield;
   }
-  detailGeometry?.dispose();
+  const identityMaterial = createShopIdentityMaterial(
+    document.createElement('canvas'),
+  );
+  e.extraTextures.add(identityMaterial.map!);
   for (const instances of signBatches.values()) {
     const mesh = createShopPanelBatch(instances, identityMaterial);
     instances.forEach(({ matrix, source }, index) => {
@@ -462,6 +471,7 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
     });
     mesh.computeBoundingSphere();
     e.landmarks.add(mesh);
+    yield;
   }
   // Modern entries use the same measured wall and pavement tests. Their opaque
   // shallow back panel covers the body shader's generic ground glazing. There
@@ -535,7 +545,7 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
         }
         if (!accepted) continue;
         const { x, z, threshold } = accepted;
-        approaches.push({x, z, yaw: Math.atan2(nx, nz)});
+        approaches.push({ x, z, yaw: Math.atan2(nx, nz) });
         modernLocations.add(location);
         sources.push({
           id: sources.length,
@@ -554,9 +564,14 @@ export function* frontageSteps(e: CityEngine, loader?: StreetBayLoader) {
       }
     }
   }
-  e.data.streetFrontageApproaches = [...new Map(approaches.map((approach) => [
-    `${approach.x.toFixed(2)}:${approach.z.toFixed(2)}:${approach.yaw.toFixed(3)}`, approach,
-  ])).values()];
+  e.data.streetFrontageApproaches = [
+    ...new Map(
+      approaches.map((approach) => [
+        `${approach.x.toFixed(2)}:${approach.z.toFixed(2)}:${approach.yaw.toFixed(3)}`,
+        approach,
+      ]),
+    ).values(),
+  ];
   yield;
   // Gastown's steam clock, positioned from its map location. Original clock-face art.
   const [cx, cz] = project([-123.10865, 49.28443]),
@@ -648,17 +663,15 @@ export function* roofDetailSteps(
       d: number;
       seed: number;
     }[] = [],
-    highest = new Map<string, any>();
+    highest = new Map<string, Feature>();
   for (const f of e.data.buildings.features) {
     yield;
     if (replacedBuilding(f.properties)) continue;
     const key = String(
       f.properties.structureId ?? f.properties.buildingId ?? f.properties.id,
     );
-    if (
-      !highest.has(key) ||
-      highest.get(key).properties.height < f.properties.height
-    )
+    const previous = highest.get(key);
+    if (!previous || previous.properties.height < f.properties.height)
       highest.set(key, f);
   }
   for (const [key, f] of highest) {
