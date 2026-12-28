@@ -1,14 +1,19 @@
 import type { Point } from './road-graph';
+import { gridCellKey } from './grid-cell-key';
 export type HeightField = (x: number, z: number) => number;
 
 /** A single piecewise-planar relief field. Its fixed SW/NE diagonal is shared by
  * asphalt, sidewalk, paint and curb geometry, including T-junction vertices. */
 export function gridHeightField(raw: HeightField, cell = 12): HeightField {
-  const cache = new Map<string, number>();
+  const cache = new Map<number | string, number>();
   const vertex = (x: number, z: number) => {
-    const key = `${x},${z}`;
-    if (!cache.has(key)) cache.set(key, raw(x * cell, z * cell));
-    return cache.get(key)!;
+    const key = gridCellKey(x, z);
+    let y = cache.get(key);
+    if (y === undefined) {
+      y = raw(x * cell, z * cell);
+      cache.set(key, y);
+    }
+    return y;
   };
   return (x, z) => {
     const gx = Math.floor(x / cell),

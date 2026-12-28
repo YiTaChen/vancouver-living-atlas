@@ -109,6 +109,9 @@ type RocketSurfaceGeometry = {
 /** One active mission. No launch assets are downloaded or compiled during ordinary city startup. */
 export class RocketController {
   state: RocketState | null = null;
+  get repairing() {
+    return this.effects?.repairing ?? false;
+  }
   active = false;
   placing = false;
   kind: RocketKind = 'small';

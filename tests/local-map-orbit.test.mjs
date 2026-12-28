@@ -22,7 +22,7 @@ assert(
   'Update the method boundaries if engine.ts is reorganized',
 );
 const code = ts.transpileModule(
-  `import * as THREE from ${JSON.stringify(threeURL)};\nexport class FrameHarness {\n${source.slice(start, end)}\n}`,
+  `import * as THREE from ${JSON.stringify(threeURL)};\nimport { orbitDamping } from ${JSON.stringify(cityModule('orbit-lifecycle'))};\nexport class FrameHarness {\n${source.slice(start, end)}\n}`,
   {
     compilerOptions: {
       module: ts.ModuleKind.ESNext,

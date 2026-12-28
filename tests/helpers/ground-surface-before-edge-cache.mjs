@@ -1,10 +1,16 @@
 // Frozen numerical reference from 28b3bb55, before invariant edge caching.
 // Only used to prove exact preservation and measure the arithmetic optimization.
+// Read the current index key format for both samplers, keeping the math frozen.
+import { cityModule } from './city-modules.mjs';
+const { gridCellKey } = await import(cityModule('grid-cell-key'));
+
 class GroundSurfaceBeforeEdgeCache {
   sample(x, z, anchorY) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(anchorY))
       return undefined;
-    const cell = this.cells.get(`${Math.floor(x / 64)},${Math.floor(z / 64)}`);
+    const cell = this.cells.get(
+      gridCellKey(Math.floor(x / 64), Math.floor(z / 64)),
+    );
     if (!cell) return undefined;
     let highest;
     const vertices = this.vertices;
@@ -67,7 +73,7 @@ class GroundSurfaceBeforeEdgeCache {
     const ids = new Set();
     for (let x = x0; x <= x1; x++)
       for (let z = z0; z <= z1; z++)
-        for (const id of this.cells.get(`${x},${z}`) || []) {
+        for (const id of this.cells.get(gridCellKey(x, z)) || []) {
           ids.add(id);
           if (ids.size > 16_384) return false;
         }

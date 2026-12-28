@@ -10,7 +10,7 @@ import { SkyTrainWorldTravel as SkyTrainTravel } from './skytrain-world-travel';
 import { FlightController } from './flight-controller';
 import type { TeslaController } from './tesla-controller';
 import type { RocketController } from './rocket-controller';
-import { clearOrbitGesture } from './orbit-lifecycle';
+import { clearOrbitGesture, orbitDamping } from './orbit-lifecycle';
 import { paintStartupProgress } from './startup-progress';
 import { GraphicsUnavailableError } from './startup-error';
 import { ScenePreparationQueue } from './scene-preparation';
@@ -99,7 +99,8 @@ import { DEFAULT_LOCALE, translate, viewText, type Locale } from '../i18n';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import type { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { OrbitRenderPass } from './orbit-render-pass';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -433,6 +434,9 @@ export class CityEngine {
             : null,
         });
       }
+      // Three lazily reads and caches this driver limit. Query it before
+      // shader linking can make the first textured draw wait on that queue.
+      this.renderer.capabilities.getMaxAnisotropy();
       this.compatibleGraphics =
         isMobileGraphics(navigator.userAgent, navigator.maxTouchPoints) ||
         new URLSearchParams(location.search).get('graphics') === 'compatible' ||
@@ -465,7 +469,7 @@ export class CityEngine {
       this.travelReturn = new TravelReturn(this);
       this.travelReturn.attach();
       this.controls.enableDamping = true;
-      this.controls.dampingFactor = 0.07;
+      this.controls.dampingFactor = orbitDamping(0);
       this.controls.minDistance = 28;
       this.controls.maxDistance = 18000;
       this.controls.maxPolarAngle = Math.PI * 0.485;
@@ -477,6 +481,9 @@ export class CityEngine {
         this.transition = null;
       });
       this.sky.scale.setScalar(35000);
+      // The dome projects to the far plane. Let already opaque surfaces
+      // reject hidden atmospheric fragments before shading clouds.
+      this.sky.renderOrder = 10000;
       installAtmosphereSky(this.sky);
       applyAtmosphereSky(
         this.sky,
@@ -1457,7 +1464,7 @@ export class CityEngine {
   ensureComposer() {
     if (!this.compatibleGraphics && !this.composer) {
       this.composer = new EffectComposer(this.renderer);
-      this.renderPass = new RenderPass(this.scene, this.camera);
+      this.renderPass = new OrbitRenderPass(this);
       this.composer.addPass(this.renderPass);
       this.composer.addPass(new OutputPass());
       this.fxaa = new ShaderPass(FXAAShader);
@@ -2653,7 +2660,10 @@ export class CityEngine {
               72 ** 2)
         )
           this.controls.maxPolarAngle = Math.PI * 0.485;
-        if (!this.transition) this.controls.update();
+        if (!this.transition) {
+          this.controls.dampingFactor = orbitDamping(time - this.lastTime);
+          this.controls.update();
+        }
       } else if (
         this.settings.mode !== 'flight' &&
         this.settings.mode !== 'tesla' &&

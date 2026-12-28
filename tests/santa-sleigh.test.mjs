@@ -3,7 +3,55 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
 
-const { makeSleigh, makeGift } = await import(cityModule('santa-sleigh'));
+const { makeSleigh, makeGift, sleighSteps } = await import(
+  cityModule('santa-sleigh')
+);
+
+void test('staged sleigh publishes only the complete sculpt with the original vertex and joint order', () => {
+  const staged = sleighSteps();
+  let count = 0;
+  let result = staged.next();
+  while (!result.done) {
+    assert.equal(result.value, undefined);
+    count++;
+    result = staged.next();
+  }
+  assert.ok(count >= 12, 'carriage details and driver are interruptible');
+  const cancelled = sleighSteps();
+  for (let i = 0; i < count - 1; i++) cancelled.next();
+  cancelled.return();
+  assert.deepEqual(cancelled.next(), { done: true, value: undefined });
+
+  const actual = result.value;
+  const expected = makeSleigh();
+  const parts = (model) => {
+    const all = [];
+    model.group.traverse((node) => {
+      if (node.isMesh) all.push(node);
+    });
+    return all;
+  };
+  try {
+    const reference = parts(expected);
+    const built = parts(actual);
+    assert.deepEqual(
+      built.map((m) => [m.name, m.parent.name]),
+      reference.map((m) => [m.name, m.parent.name]),
+    );
+    built.forEach(({ geometry }, index) => {
+      const original = reference[index].geometry;
+      assert.deepEqual(geometry.index.array, original.index.array);
+      for (const name of ['position', 'normal', 'pigment', 'finish'])
+        assert.deepEqual(
+          geometry.attributes[name].array,
+          original.attributes[name].array,
+        );
+    });
+  } finally {
+    actual.dispose();
+    expected.dispose();
+  }
+});
 
 void test('Sleigh rests on the shoes and keeps the reins and lanterns on the team mounts', () => {
   const { group, update, dispose } = makeSleigh();

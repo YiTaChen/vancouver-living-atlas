@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { runSteps } from './startup-steps';
+import { stageStartup } from './stage-startup';
 import { SkyTrainTravel } from './skytrain-travel';
 import { walkBodyYaw } from './walk-motion';
 import type { SoundscapeTrain } from './soundscape-policy';
@@ -607,7 +608,9 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
     path.sampleDistance(distance, this.poseScratch);
     vehicle.proxy.position.copy(this.poseScratch.position);
     vehicle.proxy.quaternion.copy(this.poseScratch.quaternion);
-    vehicle.proxy.updateMatrixWorld(true);
+    // Only the parent matrix is needed to convert each new car pose to local
+    // space. The render traversal will update the cars after their poses change.
+    vehicle.proxy.updateWorldMatrix(false, false, true);
     this.inverseProxyMatrix.copy(vehicle.proxy.matrixWorld).invert();
     for (const car of vehicle.cars) {
       if (path.sampleCarDistance)
@@ -680,6 +683,55 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       vehicle.retryAt = this.worldTime + 5;
     } finally {
       vehicle.loading = false;
+    }
+  }
+  protected override async warmStation(group: THREE.Group) {
+    // compile() counts lights from the private group as well as the city.
+    // Use the same four pooled lights and travel cutaway shader as the
+    // published station or its first visible draw has to compile again.
+    const cutaway = this.city.travelOcclusion;
+    try {
+      this.captureLights(group);
+      const programs = super.warmStation(group);
+      const { composer, settings } = this.city;
+      // The first station introduces the shared local-clipping variants.
+      // Warm its visible materials privately before publishing the hall.
+      // Skip the optional work for direct rendering and active travellers.
+      if (
+        programs &&
+        composer &&
+        !this.stations.owners.length &&
+        settings.mode === 'orbit'
+      ) {
+        const quality = settings.quality;
+        const available = () =>
+          !this.disposed &&
+          !this.city.disposed &&
+          !this.city.contextLost &&
+          !this.city.pageSuspended &&
+          !document.hidden &&
+          this.city.composer === composer &&
+          this.city.settings.quality === quality &&
+          this.city.settings.mode === 'orbit';
+        await stageStartup(
+          this.city.renderer,
+          this.city.scene,
+          this.city.camera,
+          async () => {
+            if (!available()) return false;
+            await nextTransitFrame();
+            return available();
+          },
+          programs,
+          group,
+        );
+      } else await programs;
+    } finally {
+      // The station registry can still cancel before attaching the owner.
+      // Release temporary listeners. Publication enrolls the group again
+      // using the already prepared geometry and material hooks.
+      cutaway?.releaseSubtree(group);
+      this.lightSources.delete(group);
     }
   }
   private captureLights(root: THREE.Object3D) {

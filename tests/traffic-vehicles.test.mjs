@@ -159,11 +159,23 @@ test('deferred fleet packing uses final camera turns and teleports without resim
   const packedZ = () => {
     const positions = [],
       matrix = new THREE.Matrix4();
-    for (const batch of fleet.batches)
+    for (const batch of fleet.batches) {
+      const [paint, glass, rubber] = batch.meshes;
+      for (const mesh of [glass, rubber]) {
+        assert.equal(mesh.instanceMatrix, paint.instanceMatrix);
+        assert.equal(
+          mesh.geometry.getAttribute('trafficTravel'),
+          paint.geometry.getAttribute('trafficTravel'),
+        );
+        assert.equal(mesh.count, paint.count);
+        assert.equal(mesh.visible, paint.count > 0);
+        assert.equal(mesh.instanceColor, null);
+      }
       for (let i = 0; i < batch.meshes[0].count; i++) {
         batch.meshes[0].getMatrixAt(i, matrix);
         positions.push(matrix.elements[14]);
       }
+    }
     return positions.sort((x, y) => x - y);
   };
   try {

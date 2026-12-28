@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { finishSteps } from './startup-steps';
 
 type V = [number, number, number];
 type Ring = [number, number, number, number, number]; // y, x, z, radii X and Z
@@ -298,6 +299,10 @@ class Sculpt {
   }
 
   mesh(name: string, material: T.Material) {
+    return finishSteps(this.meshSteps(name, material));
+  }
+
+  *meshSteps(name: string, material: T.Material) {
     const g = new T.BufferGeometry();
     for (const [name, data, n] of [
       ['position', this.xyz, 3],
@@ -308,6 +313,7 @@ class Sculpt {
       g.setAttribute(name, new T.Float32BufferAttribute(data, n));
     }
     g.setIndex(this.indices);
+    yield;
     g.computeBoundingSphere();
     for (const primitive of [
       this.medium,
@@ -537,7 +543,7 @@ function lantern(w: Sculpt, s: number) {
   w.oval(pearl, [x, y - 0.153, z], [0.122, 0.02, 0.122], undefined, 0.6, 0.29);
 }
 
-function filigree(w: Sculpt, s: number) {
+function* filigree(w: Sculpt, s: number) {
   const side = (path: [number, number][], z = 0.691): V[] =>
     path.map(([x, y]) => [x, y, s * z]);
   w.wire(gold, 0.039, side(rail, 0.658), 0.79, 0.086, 53);
@@ -623,6 +629,7 @@ function filigree(w: Sculpt, s: number) {
       0.13,
     );
   }
+  yield;
   // A gilded compass rose with an enamel field and raised crystal boss.
   const cx = -0.092,
     cy = 0.704;
@@ -662,7 +669,7 @@ function filigree(w: Sculpt, s: number) {
   }
 }
 
-function runner(w: Sculpt, s: number) {
+function* runner(w: Sculpt, s: number) {
   const z = 0.552 * s;
   const rail: V[] = [
     [-1.554, 0.233, z],
@@ -691,6 +698,7 @@ function runner(w: Sculpt, s: number) {
     50,
   );
   w.oval(champagne, [1.42, 0.454, z], [0.057, 0.057, 0.064], undefined, 0.83);
+  yield;
   w.oval(
     brass,
     [-1.554, 0.231, z],
@@ -766,9 +774,10 @@ function runner(w: Sculpt, s: number) {
   }
 }
 
-function carriage(w: Sculpt) {
+function* carriage(w: Sculpt) {
   w.block(oxblood, [-0.048, 0.528, 0], [2.28, 0.176, 1.255], 0.082, 0.28);
   w.block(0x743024, [-0.079, 0.639, 0], [2.193, 0.101, 1.213], 0.031, 0.28);
+  yield;
   // Rolled rear back and prow shells enclose a fully lined footwell.
   for (const [points, colour] of [
     [
@@ -803,6 +812,7 @@ function carriage(w: Sculpt) {
       0.28,
     );
   }
+  yield;
   for (const [x, y] of [
     [-1.397, 1.237],
     [1.37, 1.218],
@@ -832,6 +842,7 @@ function carriage(w: Sculpt) {
       16,
     );
   }
+  yield;
   w.block(oxblood, [-0.186, 0.886, 0], [0.77, 0.355, 1.13], 0.092, 0.24);
   w.block(pine, [-0.19, 1.051, 0], [0.838, 0.17, 1.171], 0.077, 0.13);
   w.block(
@@ -862,6 +873,7 @@ function carriage(w: Sculpt) {
     0.12,
     16,
   );
+  yield;
   const side = new T.Shape([...rail, ...sill].map((p) => new T.Vector2(...p)));
   for (const s of [-1, 1]) {
     w.shape(
@@ -876,8 +888,11 @@ function carriage(w: Sculpt) {
       [0, 0, s * 0.628 - 0.0275],
       0.245,
     );
-    filigree(w, s);
-    runner(w, s);
+    yield;
+    yield* filigree(w, s);
+    yield;
+    yield* runner(w, s);
+    yield;
     lantern(w, s);
     w.torus(gold, [1.42, 0.87, s * 0.59], 0.062, 0.014);
     w.wire(
@@ -891,6 +906,7 @@ function carriage(w: Sculpt) {
       0,
       3,
     );
+    yield;
   }
   // Raised luggage-board trim and mirrored gilded swags across the back.
   for (const side of [-1, 1]) {
@@ -952,6 +968,7 @@ function carriage(w: Sculpt) {
       0.076,
     );
   }
+  yield;
   // Front wreath around a luminous brass star.
   w.shape(
     new T.TorusGeometry(0.188, 0.043, 8, 30).rotateY(Math.PI / 2),
@@ -1007,7 +1024,7 @@ function carriage(w: Sculpt) {
   }
 }
 
-function cargo(w: Sculpt) {
+function* cargo(w: Sculpt) {
   const x = -0.947,
     z = -0.185;
   w.loft(
@@ -1063,15 +1080,18 @@ function cargo(w: Sculpt) {
     );
   }
   w.block(oxblood, [-0.938, 0.75, 0.296], [0.588, 0.188, 0.579], 0.027, 0.15);
+  yield;
   parcel(w, 3, -0.985, 0.837, 0.35, 0.48, false);
   parcel(w, 2, -0.984, 1.222, 0.361, 0.436, false);
+  yield;
   parcel(w, 0, -1.117, 1.572, 0.34, 0.293);
+  yield;
   parcel(w, 4, -0.821, 1.572, 0.358, 0.259);
 }
 
 // The round cheeks and smile are visible between the raised moustache and
 // the lower crescent of the beard. Every lock has its own curved silhouette.
-function face() {
+function* face() {
   const w = new Sculpt();
   w.oval(peach, [0, 0.004, 0], [0.303, 0.332, 0.327]);
   w.oval(cream, [-0.164, -0.027, 0], [0.208, 0.307, 0.345]);
@@ -1091,6 +1111,7 @@ function face() {
     );
   }
   w.oval(cream, [0.141, -0.237, 0], [0.246, 0.256, 0.306], [0, 0, 0.296]);
+  yield;
   for (const s of [-1, 1]) {
     w.oval(peach, [-0.026, -0.003, s * 0.317], [0.069, 0.092, 0.055]);
     w.oval(rouge, [-0.012, -0.009, s * 0.36], [0.035, 0.058, 0.018]);
@@ -1176,6 +1197,7 @@ function face() {
       [0.306, -0.114, s * 0.295, 0.002],
     ]);
   }
+  yield;
   // Layer the curls, tapering towards a wind-swept centre tuft.
   for (let i = -4; i <= 4; i++) {
     const d = i / 4,
@@ -1227,6 +1249,7 @@ function face() {
   );
   w.oval(0xff9971, [0.352, 0.006, 0], [0.085, 0.076, 0.099], undefined, 0.056);
   w.oval(0xffbd94, [0.415, 0.032, 0.019], [0.021, 0.019, 0.041]);
+  yield;
   w.stroke(
     scarlet,
     [
@@ -1290,7 +1313,7 @@ function pompom() {
   return w;
 }
 
-function driver(w: Sculpt) {
+function* driver(w: Sculpt) {
   for (const s of [-1, 1]) {
     const z = s * 0.219;
     w.stroke(
@@ -1369,6 +1392,7 @@ function driver(w: Sculpt) {
     [0.292, 1.516, 0],
     [0.176, 1.709, 0],
   ]);
+  yield;
   // Leather belt, buckle framework, prong and pearl shirt studs.
   w.loft(
     boot,
@@ -1399,6 +1423,7 @@ function driver(w: Sculpt) {
       [0.102, 0.095, 0.106],
     );
   }
+  yield;
   // The far mitten holds both leather reins. Endpoints match the team's
   // traces exactly; the waving arm is articulated separately.
   w.stroke(
@@ -1498,19 +1523,35 @@ function mitten() {
 }
 
 export function makeSleigh() {
+  return finishSteps(sleighSteps());
+}
+
+// Only the completed model leaves this generator. Nothing is attached to the
+// city or uploaded to the renderer while the sculpting work is in progress.
+export function* sleighSteps() {
   const group = new T.Group();
   group.name = 'The North Wind';
   group.userData.sheltered = true;
   const material = lacquer();
   const fixed = new Sculpt();
-  carriage(fixed);
-  cargo(fixed);
-  driver(fixed);
-  const cabin = fixed.mesh('Gilded sleigh and driver', material);
-  const head = face().mesh('Santa • smile and spectacles', material);
+  yield;
+  yield* carriage(fixed);
+  yield;
+  yield* cargo(fixed);
+  yield;
+  yield* driver(fixed);
+  yield;
+  const cabin = yield* fixed.meshSteps('Gilded sleigh and driver', material);
+  yield;
+  const portrait = yield* face();
+  yield;
+  const head = portrait.mesh('Santa • smile and spectacles', material);
+  yield;
   const bob = pompom().mesh('Wool tassel', material);
   const sleeve = upperArm().mesh('Velvet sleeve', material);
+  yield;
   const glove = mitten().mesh('Waving mitten', material);
+  yield;
   const box = new Sculpt();
   parcel(box, 0, 0, 0, 0, 0.85);
   const held = box.mesh('Parcel in hand', material);

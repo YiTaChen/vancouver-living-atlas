@@ -73,6 +73,9 @@ const fakeThreeURL = moduleURL(`
       this.domElement = f.canvas;
       this.shadowMap = {};
       this.info = {};
+      this.capabilities = {
+        getMaxAnisotropy() { f.anisotropyReads++; return 16; }
+      };
       f.renderer = this;
     }
     setPixelRatio() {}
@@ -84,7 +87,7 @@ const code = ts.transpileModule(
   `
   import * as THREE from ${JSON.stringify(fakeThreeURL)};
   import { GraphicsUnavailableError } from ${JSON.stringify(cityModule('startup-error'))};
-  import { clearOrbitGesture } from ${JSON.stringify(cityModule('orbit-lifecycle'))};
+  import { clearOrbitGesture, orbitDamping } from ${JSON.stringify(cityModule('orbit-lifecycle'))};
   import { SnowCover } from ${JSON.stringify(cityModule('snow-cover'))};
   import { CityClock } from ${JSON.stringify(cityModule('clock'))};
   import { createStartupDataLoader } from ${JSON.stringify(cityModule('startup-data'))};
@@ -196,6 +199,7 @@ function setup({
     failure,
     load,
     rendererAttempts: 0,
+    anisotropyReads: 0,
     rendererDisposals: 0,
     controlDisposals: 0,
     canvasRemovals: 0,
@@ -288,6 +292,7 @@ test('constructor failures cannot retain document listeners, canvases or acquire
         return true;
       });
       assert.equal(f.rendererAttempts, 1, 'no fallback or renderer retry');
+      assert.equal(f.anisotropyReads, fail === 'renderer' ? 0 : 1);
       assert.deepEqual(f.rendererOptions, {
         antialias: false,
         alpha: false,

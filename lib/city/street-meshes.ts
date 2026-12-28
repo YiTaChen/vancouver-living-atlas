@@ -2,6 +2,61 @@ import * as THREE from 'three';
 import { finishSteps } from './startup-steps';
 import type { CityEngine } from './engine';
 
+/** Railing beams emit faces as ABC, ACD. Each triangle is assigned to a
+ * street cell separately, so neighbours can disappear at cell boundaries.
+ * Compare actual corners after flat normals are computed. This keeps every
+ * crease and needs no whole-bridge vertex table. */
+function* indexRailFaces(geometry: THREE.BufferGeometry) {
+  const { position, normal } = geometry.attributes;
+  if (
+    geometry.index ||
+    !normal ||
+    Object.keys(geometry.attributes).length !== 2
+  )
+    return;
+  const p = position.array,
+    n = normal.array,
+    count = position.count;
+  const indices =
+    count < 65535 ? new Uint16Array(count) : new Uint32Array(count);
+  let unique = 0;
+  for (let i = 0; i < count; i++) {
+    if (i && i % 24576 === 0) yield;
+    const src = 3 * i;
+    if (i >= 3 && i % 3 !== 2) {
+      const previous = indices[i - (i % 3 === 0 ? 3 : 2)];
+      const other = 3 * previous;
+      if (
+        p[src] === p[other] &&
+        p[src + 1] === p[other + 1] &&
+        p[src + 2] === p[other + 2] &&
+        n[src] === n[other] &&
+        n[src + 1] === n[other + 1] &&
+        n[src + 2] === n[other + 2]
+      ) {
+        indices[i] = previous;
+        continue;
+      }
+    }
+    const dst = 3 * unique;
+    indices[i] = unique++;
+    for (let k = 0; k < 3; k++) {
+      p[dst + k] = p[src + k];
+      n[dst + k] = n[src + k];
+    }
+  }
+  if (unique === count) return;
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.setAttribute(
+    'position',
+    new THREE.BufferAttribute(p.slice(0, unique * 3), 3),
+  );
+  geometry.setAttribute(
+    'normal',
+    new THREE.BufferAttribute(n.slice(0, unique * 3), 3),
+  );
+}
+
 /** Share materials, but give static road geometry local bounds. A street camera
  * should not submit every newly detailed road triangle across the peninsula. */
 export function addStreetMeshes(...args: Parameters<typeof streetMeshSteps>) {
@@ -19,6 +74,7 @@ export function* streetMeshSteps(
   protectedSurface = false,
   castShadow = protectedSurface,
   attributes: Record<string, { array: number[]; itemSize: number }> = {},
+  topology: 'triangles' | 'rail-quads' = 'triangles',
 ) {
   const cells = new Map<
     string,
@@ -75,6 +131,7 @@ export function* streetMeshSteps(
     mesh.userData.asphaltSurface = asphaltSurface;
     mesh.userData.protectedSurface = protectedSurface;
     mesh.castShadow = castShadow;
+    if (topology === 'rail-quads') yield* indexRailFaces(mesh.geometry);
     mesh.geometry.computeBoundingSphere();
     e.roads.add(mesh);
     meshes.push(mesh);

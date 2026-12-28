@@ -21,7 +21,9 @@ export type TrafficVehiclePoseVisitor = (
 
 const roles = ['paint', 'glass', 'rubber'] as const;
 type Role = (typeof roles)[number];
-const palette = [0xdeddd4, 0x424e58, 0x83877d, 0x983f34, 0xcfb476, 0x314a57];
+const palette = [
+  0xdeddd4, 0x424e58, 0x83877d, 0x983f34, 0xcfb476, 0x314a57,
+].map((hex) => new THREE.Color(hex));
 export const TRAFFIC_VEHICLE_ASSETS = [
   {
     model: 'sedan',
@@ -235,6 +237,7 @@ type Batch = {
   model: string;
   lod: number;
   meshes: THREE.InstancedMesh[];
+  travel: THREE.InstancedBufferAttribute;
   triangles: number;
 };
 type Loader = (url: string) => Promise<Pick<GLTF, 'scene'>>;
@@ -266,7 +269,6 @@ export class TrafficVehicleAssets {
   private readonly wheelTravel: Float64Array;
   private posesReady = false;
   private readonly dummy = new THREE.Object3D();
-  private readonly color = new THREE.Color();
   private readonly forward = new THREE.Vector3();
   private readonly up = new THREE.Vector3();
   private readonly right = new THREE.Vector3();
@@ -348,6 +350,10 @@ export class TrafficVehicleAssets {
           model: asset.model,
           lod: asset.lod,
           meshes: [],
+          travel: new THREE.InstancedBufferAttribute(
+            new Float32Array(capacity),
+            1,
+          ).setUsage(THREE.DynamicDrawUsage),
           triangles: 0,
         };
       roles.forEach((role, index) => {
@@ -362,14 +368,11 @@ export class TrafficVehicleAssets {
         mesh.frustumCulled = false;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        geometry[role].setAttribute(
-          'trafficTravel',
-          new THREE.InstancedBufferAttribute(
-            new Float32Array(capacity),
-            1,
-          ).setUsage(THREE.DynamicDrawUsage),
-        );
+        // All three parts of a car use the same slots, transforms and wheel
+        // travel for the whole lifetime of the batch. Only paint has a tint.
+        if (index === 0) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        else mesh.instanceMatrix = batch.meshes[0].instanceMatrix;
+        geometry[role].setAttribute('trafficTravel', batch.travel);
         batch.triangles += geometry[role].getAttribute('position').count / 3;
         batch.meshes.push(mesh);
         this.group.add(mesh);
@@ -465,8 +468,7 @@ export class TrafficVehicleAssets {
       !this.posesReady
     )
       return false;
-    for (const batch of this.batches)
-      for (const mesh of batch.meshes) mesh.count = 0;
+    for (const batch of this.batches) batch.meshes[0].count = 0;
     this.stats.lodCounts.fill(0);
     this.stats.triangles = 0;
     this.stats.drawCalls = 0;
@@ -500,36 +502,27 @@ export class TrafficVehicleAssets {
         batch = this.batches.find(
           (item) => item.model === model && item.lod === lod,
         )!,
-        slot = batch.meshes[0].count;
+        paint = batch.meshes[0],
+        slot = paint.count++;
       this.dummy.matrix.fromArray(this.poseMatrices, offset);
-      this.color.setHex(palette[Math.floor(hash(i) * palette.length)]);
-      for (let roleIndex = 0; roleIndex < batch.meshes.length; roleIndex++) {
-        const mesh = batch.meshes[roleIndex];
-        mesh.setMatrixAt(slot, this.dummy.matrix);
-        if (roleIndex === 0) mesh.setColorAt(slot, this.color);
-        // Modulo limits long-running float precision loss; every wheel of a
-        // template has the same radius and uses its own original center.
-        mesh.geometry
-          .getAttribute('trafficTravel')
-          .setX(slot, this.wheelTravel[i]);
-        mesh.count++;
-      }
+      paint.setMatrixAt(slot, this.dummy.matrix);
+      paint.setColorAt(slot, palette[Math.floor(hash(i) * palette.length)]);
+      batch.travel.setX(slot, this.wheelTravel[i]);
       this.stats.lodCounts[lod]++;
       this.stats.triangles += batch.triangles;
     }
-    for (const batch of this.batches)
+    for (const batch of this.batches) {
+      const paint = batch.meshes[0];
       for (const mesh of batch.meshes) {
+        mesh.count = paint.count;
         mesh.visible = mesh.count > 0;
-        if (!mesh.count) continue;
-        mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-        (
-          mesh.geometry.getAttribute(
-            'trafficTravel',
-          ) as THREE.InstancedBufferAttribute
-        ).needsUpdate = true;
-        this.stats.drawCalls++;
       }
+      if (!paint.count) continue;
+      paint.instanceMatrix.needsUpdate = true;
+      if (paint.instanceColor) paint.instanceColor.needsUpdate = true;
+      batch.travel.needsUpdate = true;
+      this.stats.drawCalls += batch.meshes.length;
+    }
     return true;
   }
 

@@ -4,6 +4,24 @@ import { cityModule } from './helpers/city-modules.mjs';
 const { drapeTriangles, gridHeightField, splitGridLine } = await import(
   cityModule('surface-meshing')
 );
+
+test('height caches keep negative and remote cells distinct across the packed range', () => {
+  const raw = (x, z) => 2 * x + z;
+  const height = gridHeightField(raw, 1);
+  // The first and third pair would alias if z overflowed into x.
+  for (const [x, z] of [
+    [1, -32768],
+    [-1, 32767],
+    [0, 32768],
+    [0, -32769],
+    [-32768, 0],
+    [32768, 0],
+  ]) {
+    assert.equal(height(x, z), raw(x, z));
+    assert.equal(height(x + 0.25, z + 0.5), raw(x + 0.25, z + 0.5));
+  }
+});
+
 test('draped triangles preserve area, face up and sample relief within a bounded cell', () => {
   const height = gridHeightField((x, z) => 2 + Math.sin(x / 20) * 3 + z * 0.09);
   const mesh = drapeTriangles(

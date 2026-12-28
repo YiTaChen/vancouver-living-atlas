@@ -28,7 +28,7 @@ assert.equal(members.length, names.length);
 const code = ts.transpileModule(
   `
   import * as THREE from ${JSON.stringify(import.meta.resolve('three'))};
-  import { clearOrbitGesture } from ${JSON.stringify(cityModule('orbit-lifecycle'))};
+  import { clearOrbitGesture, orbitDamping } from ${JSON.stringify(cityModule('orbit-lifecycle'))};
   import { retryCityMaterials } from ${JSON.stringify(cityModule('material-library'))};
   import { minimapPose } from ${JSON.stringify(cityModule('minimap'))};
   import { unproject } from ${JSON.stringify(cityModule('geo'))};

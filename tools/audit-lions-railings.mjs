@@ -20,7 +20,7 @@ for(const [side,id] of [['east',70954668],['west',70954672]]) {
  report.sides.push({side,sourceLength,railLength,gaps,maxJoinError,spans:spans.length});
 }
 let triangles=0,batches=0;
-e.roads.traverse(m=>{if(m.name.startsWith('Lions Gate outer pedestrian railing')){triangles+=m.geometry.getAttribute('position').count/3;batches++;}});
+e.roads.traverse(m=>{if(m.name.startsWith('Lions Gate outer pedestrian railing')){triangles+=(m.geometry.index?.count??m.geometry.getAttribute('position').count)/3;batches++;}});
 Object.assign(report,{triangles,batches});
 const i=process.argv.indexOf('--output');if(i>=0)fs.writeFileSync(process.argv[i+1],JSON.stringify(report,null,2)+'\n');
 console.log(JSON.stringify(report,null,2));nav.destroy();

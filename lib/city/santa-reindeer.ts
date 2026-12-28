@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { finishSteps } from './startup-steps';
 
 const tau = Math.PI * 2;
 const flanks = [-1, 1];
@@ -176,13 +177,16 @@ class Team {
       r * 0.11,
     );
   }
-  finish() {
+  *finish() {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
     g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3));
     g.setAttribute('rig', new T.Float32BufferAttribute(this.rig, 2));
+    yield;
     g.setIndex(this.triangles);
+    yield;
     g.computeVertexNormals();
+    yield;
     g.computeBoundingSphere();
     g.boundingSphere!.radius += 0.85;
     return g;
@@ -376,7 +380,7 @@ function head(b: Team, coat: number) {
   }
 }
 
-function animal(b: Team) {
+function* animal(b: Team) {
   const coat = coats[b.animal];
   b.joint = 0;
   b.loft(
@@ -435,6 +439,7 @@ function animal(b: Team) {
         6,
       );
     }
+  yield;
   // Saddle girth and broad collar with hand-spaced collar bells.
   b.band(wine, [0.184, 1.138, 0], 0.01, 0.364, 0.284, 0.114, amber);
   b.band(red, [0.51, 1.481, 0], 0.981, 0.289, 0.218, 0.099, gold);
@@ -495,7 +500,9 @@ function animal(b: Team) {
     ],
     9,
   );
+  yield;
   head(b, coat);
+  yield;
   for (let i = 0; i < 4; i++) leg(b, coat, i);
 }
 
@@ -861,6 +868,12 @@ function ruby(night: { value: number }) {
 }
 
 export function makeReindeer() {
+  return finishSteps(reindeerSteps());
+}
+
+// Build into the same indexed arrays in joint order. An interrupted build
+// never publishes a partial team or uploads any buffers.
+export function* reindeerSteps() {
   const group = new T.Group();
   group.name = 'Holiday caribou team';
   group.userData.sheltered = true;
@@ -871,12 +884,14 @@ export function makeReindeer() {
   const model = new Team();
   for (let i = 0; i < count; i++) {
     model.animal = i;
-    animal(model);
+    yield* animal(model);
+    yield;
   }
   const night = { value: 0 };
   const material = finish(poses, night);
-  const team = new T.Mesh(model.finish(), material);
+  const team = new T.Mesh(yield* model.finish(), material);
   team.name = 'Caribou • four in hand';
+  yield;
   const traces = makeTraces(poses);
   const lines = new T.Mesh(traces.geometry, material);
   lines.name = 'Caribou • traces and reins';

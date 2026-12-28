@@ -27,7 +27,10 @@ import {
   type TreeRoadSurface,
   type TreeRoadPolygon,
 } from './park-tree-road-clearance';
-import { createCanopyGeometry } from './assets/tree-canopy';
+import {
+  createCanopyGeometry,
+  prepareConiferOrbit,
+} from './assets/tree-canopy';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CityEngine } from './engine';
 import { project, rings, lines, inPolygon, hash } from './geo';
@@ -478,6 +481,7 @@ export function* natureSteps(
     trees,
     (t) => e.elevation(t.x, t.z),
     createForestShapes(),
+    () => (e.settings.mode === 'orbit' ? e.camera : undefined),
   );
   e.stats.trees = trees.length;
   if (e.detailedTrees) e.detailedTrees.installCity(trees);
@@ -498,7 +502,10 @@ export function* forestSteps<T extends ForestTree>(
     needles,
     leaves,
   }: ReturnType<typeof createForestShapes>,
+  orbitCamera?: () => THREE.PerspectiveCamera | undefined,
 ) {
+  const prepareConifer =
+    orbitCamera && prepareConiferOrbit(conifer, orbitCamera);
   const cells = new Map<string, typeof trees>();
   for (const t of trees) {
     const key = Math.floor(t.x / 350) + ',' + Math.floor(t.z / 350);
@@ -551,7 +558,10 @@ export function* forestSteps<T extends ForestTree>(
         lod.addLevel(mesh, 0);
         lod.addLevel(low, 500);
         vegetation.add(lod);
-      } else vegetation.add(mesh);
+      } else {
+        prepareConifer?.(mesh);
+        vegetation.add(mesh);
+      }
     }
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, cell.length);
     for (let i = 0; i < cell.length; i++) {
