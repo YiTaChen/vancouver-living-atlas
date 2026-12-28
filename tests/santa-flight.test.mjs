@@ -113,7 +113,7 @@ void test('automatic flights leave the camera alone, explicit tracking yields to
     camera: new T.PerspectiveCamera(42, 1.6, 2, 45000),
     controls: { target: new T.Vector3(), minDistance: 28, enabled: true },
     settings: { mode: 'drive', buildings: true },
-    renderer: { domElement: { height: 900 } },
+    renderer: { compile() {}, domElement: { height: 900 } },
     snowCover: { night: { value: 1 } },
   };
   const ready = function* () {
@@ -162,7 +162,7 @@ void test('leaving follow does not restart the fade or bypass culling during a d
     camera: new T.PerspectiveCamera(42, 1.6, 2, 45000),
     controls: { target: new T.Vector3(), minDistance: 28, enabled: true },
     settings: { mode: 'orbit', buildings: true },
-    renderer: { domElement: { height: 900 } },
+    renderer: { compile() {}, domElement: { height: 900 } },
     snowCover: { night: { value: 1 } },
   };
   const run = makeSanta(
@@ -175,7 +175,8 @@ void test('leaving follow does not restart the fade or bypass culling during a d
   const rig = run.group.getObjectByName('Santa and his sleigh team');
   const gift = () => run.group.getObjectByName('Ribboned parcel');
   run.watch();
-  for (let i = 0; i < 12 && !rig.visible; i++) run.update(0.1);
+  // Advance the same 1.2-second window at display cadence while the team builds.
+  for (let i = 0; i < 72 && !rig.visible; i++) run.update(1 / 60);
   assert.ok(run.following && rig.visible);
   approx(rig.scale.x, 1);
   run.stopWatching();
@@ -207,7 +208,7 @@ void test('the portrait panorama keeps a distant wake without submitting the ful
     camera: new T.PerspectiveCamera(42, 0.46, 2, 45000),
     controls: { target: new T.Vector3(), minDistance: 28, enabled: true },
     settings: { mode: 'orbit', buildings: true },
-    renderer: { domElement: { height: 844 } },
+    renderer: { compile() {}, domElement: { height: 844 } },
     snowCover: { night: { value: 1 } },
   };
   const start = e.camera.position.set(6280, 11500, 7630).clone();
@@ -229,4 +230,97 @@ void test('the portrait panorama keeps a distant wake without submitting the ful
   assert.ok(wake.geometry.drawRange.count > 2);
   assert.ok(Number.isFinite(wake.geometry.attributes.position.getX(2)));
   run.dispose();
+});
+
+void test('the countdown stages a hidden team and queues its HDR programs only once before the first flight', (t) => {
+  let now = 0;
+  // Advance the budget clock so each update can admit just one construction step.
+  t.mock.method(performance, 'now', () => (now += 10));
+  t.mock.method(Math, 'random', () => 0.5);
+  let queued;
+  const previous = {},
+    target = {};
+  let bound = previous,
+    compiledAt = 0,
+    frame = 0;
+  const e = {
+    camera: new T.PerspectiveCamera(42, 1.6, 2, 45000),
+    controls: { target: new T.Vector3(), minDistance: 28, enabled: true },
+    settings: { mode: 'orbit', buildings: true },
+    scene: new T.Scene(),
+    composer: { readBuffer: target },
+    landmarkWarmup: {
+      prepare(proxies, signal, holder) {
+        assert.equal(holder, run.group);
+        assert.equal(proxies.parent, null);
+        assert.equal(rig.visible, false);
+        assert.equal(queued, undefined);
+        assert.ok(frame > compiledAt);
+        const shaders = new Set(proxies.children.map((o) => o.material));
+        assert.equal(proxies.children.length, 5);
+        assert.equal(shaders.size, 5);
+        run.group.traverse((o) => {
+          if (o.material) assert.ok(shaders.has(o.material));
+        });
+        queued = signal;
+        return Promise.resolve();
+      },
+    },
+    renderer: {
+      domElement: { height: 900 },
+      getRenderTarget: () => bound,
+      setRenderTarget(value) {
+        bound = value;
+      },
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      getClearColor: (c) => c,
+      getClearAlpha: () => 1,
+      setClearColor() {},
+      xr: { enabled: false },
+      info: { autoReset: true, render: {} },
+      shadowMap: { enabled: false },
+      compile(group, camera, scene) {
+        assert.equal(compiledAt, 0);
+        assert.equal(group, run.group);
+        assert.equal(camera, e.camera);
+        assert.equal(scene, e.scene);
+        assert.equal(bound, target);
+        assert.equal(team.children.length, 2);
+        assert.equal(rig.visible, false);
+        compiledAt = frame;
+      },
+    },
+    snowCover: { night: { value: 1 } },
+  };
+  const ready = function* () {
+    return core;
+  };
+  const run = makeSanta(e, ready());
+  const rig = run.group.children[0],
+    team = rig.children[0];
+  for (frame = 1; frame <= 470; frame++) {
+    run.update(0.05);
+    assert.equal(bound, previous);
+    assert.equal(rig.visible, false);
+    if (frame < 380) assert.equal(team.children.length, 0);
+  }
+  assert.ok(compiledAt > 380 && compiledAt < 470);
+  assert.equal(queued.aborted, false);
+  for (let i = 0; i < 50 && !rig.visible; i++) run.update(0.05);
+  assert.ok(rig.visible);
+  assert.equal(queued.aborted, true);
+  run.watch();
+  for (let i = 0; i < 15; i++) run.update(0.05);
+  assert.ok(rig.visible);
+  run.dispose();
+
+  const cancelled = makeSanta(e, ready());
+  cancelled.watch();
+  const pending = cancelled.group.children[0].children[0];
+  for (let i = 0; i < 65 && !pending.children.length; i++)
+    cancelled.update(0.05);
+  assert.equal(pending.children.length, 1);
+  cancelled.dispose();
+  assert.equal(pending.children.length, 0);
 });

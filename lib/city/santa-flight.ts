@@ -1,7 +1,8 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
-import { makeSleigh, makeGift } from './santa-sleigh';
-import { makeReindeer } from './santa-reindeer';
+import { sleighSteps, makeGift, type makeSleigh } from './santa-sleigh';
+import { withRendererState } from './renderer-state';
+import { reindeerSteps, type makeReindeer } from './santa-reindeer';
 import { roofMapSteps, type RoofSite, type RoofMap } from './santa-roofs';
 import { makeWake, roofPatch } from './santa-lights';
 import {
@@ -113,6 +114,52 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
   let map: RoofMap | undefined;
   let sleigh: ReturnType<typeof makeSleigh> | undefined,
     deer: ReturnType<typeof makeReindeer> | undefined;
+  // Assemble off camera during the countdown. The route and camera still
+  // start together, only after both models and all their joints are present.
+  function* prepareTeam() {
+    sleigh = yield* sleighSteps();
+    team.add(sleigh.group);
+    yield;
+    deer = yield* reindeerSteps();
+    team.add(deer.group);
+    yield;
+    // Queue the same output variants as the next visible draw.
+    const compile = () => e.renderer.compile(group, e.camera, e.scene);
+    const target = e.composer?.readBuffer;
+    if (target) {
+      warmFrames = 6;
+      withRendererState(e.renderer, () => {
+        e.renderer.setRenderTarget(target);
+        compile();
+      });
+    } else compile();
+  }
+  const preparation = prepareTeam();
+  let prepared = false;
+  let warmFrames = 0;
+  let warming: AbortController | undefined;
+  function stageMaterials() {
+    // Let the links run before the first draw asks the driver for uniforms.
+    // Use the existing post-frame budget and just one proxy per material.
+    // A proxy borrows its buffers. The actual team stays in the hidden rig.
+    if (!e.composer || !e.landmarkWarmup) return;
+    const seen = new Set<T.Material | T.Material[]>();
+    const proxies = new T.Group();
+    group.traverse((o) => {
+      if (
+        !(o instanceof T.Mesh || o instanceof T.Points) ||
+        seen.has(o.material)
+      )
+        return;
+      seen.add(o.material);
+      proxies.add(o.clone(false));
+    });
+    warming = new AbortController();
+    void e.landmarkWarmup.prepare(proxies, warming.signal, group).catch(() => {
+      // Cancellation, context loss or an unsupported warm-up target leaves
+      // the regular render path responsible for the remaining uploads.
+    });
+  }
   let countDown = 13 + 22 * Math.random();
   let planning: ReturnType<typeof deliveryRoute> | undefined;
   let legs: Leg[] = [];
@@ -216,19 +263,21 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
   function advance(dt: number, map: RoofMap, night: number) {
     if (!legs.length) {
       countDown -= dt;
-      if (countDown > 0) return;
-      // Spread the two articulated models over separate frames and build
-      // them once, only when the first encounter is due.
-      if (!sleigh) {
-        sleigh = makeSleigh();
-        team.add(sleigh.group);
+      if (!prepared && countDown <= 5) {
+        const until = performance.now() + (following ? 6 : 1.5);
+        do {
+          prepared = !!preparation.next().done;
+        } while (!prepared && performance.now() < until);
         return;
       }
-      if (!deer) {
-        deer = makeReindeer();
-        team.add(deer.group);
+      if (countDown > 0) {
+        if (warmFrames > 0 && --warmFrames === 0 && countDown > 1)
+          stageMaterials();
         return;
       }
+      warmFrames = 0;
+      warming?.abort();
+      warming = undefined;
       if (!planning) {
         const focus = playerFocus(e);
         if (!e.settings.buildings || (!following && Math.random() < 0.36))
@@ -344,6 +393,8 @@ export function makeSanta(e: CityEngine, roofs = roofMapSteps(e)) {
       return following;
     },
     dispose() {
+      warming?.abort();
+      preparation.return();
       group.removeFromParent();
       wake.dispose();
       shadow.geometry.dispose();

@@ -3,7 +3,43 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import { cityModule } from './helpers/city-modules.mjs';
 
-const { makeReindeer } = await import(cityModule('santa-reindeer'));
+const { makeReindeer, reindeerSteps } = await import(
+  cityModule('santa-reindeer')
+);
+
+void test('staging yields within each animal and preserves all joint and trace buffers', () => {
+  const staged = reindeerSteps();
+  let count = 0;
+  let result = staged.next();
+  while (!result.done) {
+    assert.equal(result.value, undefined);
+    count++;
+    result = staged.next();
+  }
+  assert.ok(count >= 12, 'body, head and legs are separate steps');
+  const cancelled = reindeerSteps();
+  for (let i = 0; i < count - 1; i++) cancelled.next();
+  cancelled.return();
+  assert.deepEqual(cancelled.next(), { done: true, value: undefined });
+
+  const actual = result.value;
+  const expected = makeReindeer();
+  try {
+    assert.deepEqual(
+      actual.group.children.map((m) => m.name),
+      expected.group.children.map((m) => m.name),
+    );
+    actual.group.children.forEach(({ geometry }, index) => {
+      const original = expected.group.children[index].geometry;
+      assert.deepEqual(geometry.index.array, original.index.array);
+      for (const [name, attribute] of Object.entries(original.attributes))
+        assert.deepEqual(geometry.attributes[name].array, attribute.array);
+    });
+  } finally {
+    actual.dispose();
+    expected.dispose();
+  }
+});
 
 function at(m, x, y, z) {
   return new T.Vector3(m.x * x - m.y * y + m.z, m.y * x + m.x * y + m.w, z);
