@@ -410,116 +410,131 @@ test('resetting the clock origin preserves quality and permits later bounded cha
   assert.equal(h.policy.snapshot().resolutionScale, 0.8);
 });
 
-await test('opening samples need steady rendered frames, respect caps and can back off', () => {
-  const policy = new AutoQualityController();
-  let now = 0;
-  const play = (count, frameMs, allowed) => {
-    for (let i = 0; i < count; i++)
-      policy.observeOpening((now += 55), frameMs, allowed);
-    return policy.snapshot();
-  };
-  assert.equal(play(50, 16, false).quality, 'balanced');
-  policy.resetTiming();
-  assert.equal(play(21, 16, true).quality, 'balanced');
-  assert.equal(play(5, 16, true).quality, 'high');
-  assert.equal(play(25, 49, true).quality, 'balanced');
-  assert.equal(play(65, 16, true).quality, 'balanced');
-  assert.equal(policy.snapshot().highPromotions, 1);
-  assert.equal(play(65, 55, false).resolutionScale, 0.8);
-});
-
-await test('continuous high-refresh previews can accumulate the opening evaluation time', () => {
-  for (const hz of [100, 120, 144, 240, 360]) {
-    const policy = new AutoQualityController();
+test('a fast opening cannot promote the full city even on high refresh displays', () => {
+  for (const hz of [60, 100, 120, 144, 240, 360]) {
+    const h = harness();
     const frameMs = 1000 / hz;
-    for (let frame = 1; frame <= hz * 2; frame++) {
-      policy.observeOpening(frame * frameMs, frameMs, true);
-      if (frame * frameMs < 500)
-        assert.equal(policy.snapshot().quality, 'balanced');
-    }
-    assert.equal(policy.snapshot().quality, 'high', String(hz));
-    assert.equal(policy.snapshot().changes, 1);
+    for (let i = 1; i <= hz * 4; i++)
+      h.policy.observeOpening(i * frameMs, frameMs);
+    assert.equal(h.policy.snapshot().changes, 0, String(hz));
+    assert.equal(h.policy.snapshot().samples, 0);
+    assert.equal(h.run(18000).quality, 'balanced');
+    assert.equal(h.run(4000).quality, 'high');
   }
 });
 
-await test('flight and graphics caps apply on the first preview draw and survive the city handoff', () => {
+test('flight and graphics caps apply on the first preview draw and survive handoff', () => {
   for (const [mode, cap, reason] of [
     ['flight', 'high', 'flight-cap'],
     ['orbit', 'balanced', 'quality-cap'],
   ]) {
-    const policy = new AutoQualityController();
-    for (let i = 1; i <= 25; i++) policy.observeOpening(i * 55, 16, true);
-    assert.equal(policy.snapshot().quality, 'high');
-    // An input gesture alone should not undo a stable promotion.
-    assert.equal(policy.observeOpening(1420, 16, false), false);
-    assert.equal(policy.snapshot().quality, 'high');
-    assert.equal(
-      policy.observeOpening(1430, undefined, false, mode, cap),
-      true,
-    );
-    const opening = policy.snapshot();
+    const h = harness();
+    assert.equal(h.run(22000).quality, 'high');
+    assert.equal(h.policy.observeOpening(h.now(), undefined, mode, cap), true);
+    const opening = h.policy.snapshot();
     assert.equal(opening.quality, 'balanced');
     assert.equal(opening.reason, reason);
     assert.equal(opening.failedHighUpgrades, 0);
     for (let i = 1; i <= 90; i++)
-      policy.observeOpening(1430 + i * 16, 16, true, mode, cap);
-    const full = policy.observe({
-      nowMs: 3000,
-      frameMs: 0,
-      mode,
-      speedMps: 40,
-      altitudeM: 120,
-      moving: true,
-      visible: true,
-      transitioning: false,
-      maxQuality: cap,
-    });
+      h.policy.observeOpening(h.now() + i * 16, 16, mode, cap);
+    const full = h.run(24000, frame60, { mode, maxQuality: cap });
     assert.equal(full.changes, opening.changes);
     assert.equal(full.quality, opening.quality);
     assert.equal(full.resolutionScale, opening.resolutionScale);
   }
 });
 
-await test('a new preview camera does not inherit slow draws from the previous mode', () => {
-  const policy = new AutoQualityController();
-  for (let i = 1; i <= 21; i++)
-    policy.observeOpening(i * 55, 48, false, 'orbit');
-  assert.equal(policy.observeOpening(1210, 48, false, 'drive'), false);
+test('a new preview camera does not inherit slow draws from the previous mode', () => {
+  const p = new AutoQualityController();
+  for (let i = 1; i <= 21; i++) p.observeOpening(i * 55, 48, 'orbit');
+  assert.equal(p.observeOpening(1210, 48, 'drive'), false);
   for (let i = 1; i <= 100; i++)
-    policy.observeOpening(1210 + i * 16, undefined, false, 'drive');
-  assert.equal(policy.snapshot().mode, 'drive');
-  assert.equal(policy.snapshot().changes, 0);
+    p.observeOpening(1210 + i * 16, undefined, 'drive');
+  assert.equal(p.snapshot().mode, 'drive');
+  assert.equal(p.snapshot().changes, 0);
 });
 
-await test('only stable and contiguous local draws earn the early Auto promotion', () => {
-  for (const frameMs of [16, 24]) {
-    const p = new AutoQualityController();
-    for (let i = 1; i <= 20; i++) p.observeOpening(i * frameMs, frameMs, true);
-    for (let i = 1; i <= 20; i++)
-      p.observeOpening(3000 + i * frameMs, frameMs, true);
-    assert.equal(
-      p.snapshot().quality,
-      'balanced',
-      'never stitch two short samples across idle time',
-    );
-    for (let i = 21; i <= 34; i++)
-      p.observeOpening(3000 + i * frameMs, frameMs, true);
-    assert.equal(p.snapshot().quality, frameMs === 16 ? 'high' : 'balanced');
-  }
-});
-
-await test('opening distinguishes a cold upload, sustained overload and sparse redraws', () => {
+test('opening distinguishes a cold upload, sustained overload, gaps and sparse redraws', () => {
   const fast = new AutoQualityController();
-  fast.observeOpening(100, 100, true);
-  for (let i = 1; i <= 33; i++) fast.observeOpening(100 + i * 16, 16, true);
-  assert.equal(fast.snapshot().quality, 'high');
-  const slow = new AutoQualityController();
-  const sparse = new AutoQualityController();
-  for (let i = 1; i <= 12; i++) {
-    slow.observeOpening(i * 120, 120, true);
-    sparse.observeOpening(i * 120, 16, true);
+  fast.observeOpening(100, 100);
+  for (let i = 1; i <= 100; i++) fast.observeOpening(100 + i * 16, 16);
+  assert.equal(fast.snapshot().changes, 0);
+  for (const interval of [45, 120]) {
+    const p = new AutoQualityController();
+    for (let i = 1; i <= 7; i++) p.observeOpening(i * interval, interval);
+    for (let i = 1; i <= 7; i++)
+      p.observeOpening(3000 + i * interval, interval);
+    assert.equal(p.snapshot().changes, 0);
+    for (let i = 8; i <= 70; i++)
+      p.observeOpening(3000 + i * interval, interval);
+    assert.equal(p.snapshot().resolutionScale, 0.8);
+    assert.equal(p.snapshot().changes, 1);
   }
-  assert.equal(slow.snapshot().resolutionScale, 0.8);
-  assert.equal(sparse.snapshot().resolutionScale, 1);
-  assert.equal(sparse.snapshot().quality, 'balanced');
+  const sparse = new AutoQualityController();
+  for (let i = 1; i <= 12; i++) sparse.observeOpening(i * 120, 16);
+  assert.equal(sparse.snapshot().changes, 0);
+});
+
+const view = (key, interacting = false) => ({ scene: { key, interacting } });
+test('a new district starts at Balanced, and only verified settings survive a visit', () => {
+  const h = harness();
+  assert.equal(h.run(22000, frame60, view('plaza')).quality, 'high');
+  assert.equal(h.step(frame60, view('market')).quality, 'balanced');
+  // The brief period at High has not qualified yet.
+  let state = h.run(27000, frame60, view('plaza'));
+  assert.equal(state.quality, 'high');
+  assert.equal(state.sceneHits, 1);
+  assert.equal(h.step(frame60, view('market')).quality, 'balanced');
+  state = h.step(frame60, { ...view('plaza', true), transitioning: true });
+  assert.equal(state.sceneHits, 2);
+  assert.equal(state.quality, 'balanced');
+  assert.equal(state.sampleCount, 0);
+  assert.equal(h.step(frame60, view('plaza')).quality, 'high');
+  assert.equal(
+    h.step(frame60, { ...view('plaza'), maxQuality: 'balanced' }).quality,
+    'balanced',
+  );
+});
+
+test('a sustained gesture does not spend accumulated headroom or trigger ordinary resizes', () => {
+  const h = harness();
+  h.run(19000, frame60, view('overview'));
+  h.run(30000, frame60, view('overview', true));
+  h.run(11000, 40);
+  assert.equal(h.events.length, 0);
+  assert.equal(h.run(5000, frame60, view('overview')).changes, 0);
+  assert.equal(h.run(18000).quality, 'high');
+  assert.equal(h.run(2000, 70, view('overview', true)).changes, 1);
+  assert.equal(h.run(4000, 70).quality, 'balanced');
+  assert.equal(h.run(5000, 70).resolutionScale, 0.8);
+});
+
+test('a slow preview can recover resolution before detail, never during camera motion', () => {
+  const h = harness();
+  for (let i = 1; i <= 40; i++) h.policy.observeOpening(i * 55, 55);
+  assert.equal(
+    h.run(30000, frame60, view('gallery', true)).resolutionScale,
+    0.8,
+  );
+  assert.equal(h.run(11000, frame60, view('gallery')).resolutionScale, 1);
+  assert.equal(h.policy.snapshot().quality, 'balanced');
+  assert.equal(h.run(23000).quality, 'high');
+  assert.deepEqual(
+    h.events.map((e) => e.reason),
+    ['restore-resolution', 'raise-quality'],
+  );
+});
+
+test('a failed recalled High is backed off locally and cannot strand a different view', () => {
+  const h = harness();
+  h.run(28000, frame60, view('plaza'));
+  h.run(28000, frame60, view('market'));
+  assert.equal(h.step(frame60, view('plaza')).quality, 'high');
+  assert.equal(h.run(6400, 90, view('plaza')).quality, 'balanced');
+  assert.ok(h.policy.snapshot().highRetryMs > 0);
+  assert.equal(h.step(frame60, view('market')).quality, 'high');
+  assert.equal(h.policy.snapshot().highRetryMs, 0);
+  assert.equal(h.run(30000, frame60, view('plaza')).quality, 'balanced');
+  assert.ok(h.policy.snapshot().highRetryMs > 0);
+  assert.equal(h.run(40000).quality, 'high');
 });

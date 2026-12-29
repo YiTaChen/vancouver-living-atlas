@@ -365,7 +365,9 @@ export class ChristmasLayer {
         });
     }
     if (this.e.uniforms?.gallery) {
-      const active = Number(!!this.gallery?.group.visible);
+      const active = Number(
+        !!this.gallery?.group.visible && this.gallery.facadeReady,
+      );
       if (this.e.uniforms.gallery.value !== active)
         this.e.renderer.shadowMap.needsUpdate = true;
       this.e.uniforms.gallery.value = active;
@@ -382,7 +384,11 @@ export class ChristmasLayer {
       tree.visible =
         tree.scale.x > 1.4 ||
         camera.position.distanceToSquared(tree.position) < 750 ** 2;
-      if (tree === this.trees[0] && this.gallery?.group.visible)
+      if (
+        tree === this.trees[0] &&
+        this.gallery?.group.visible &&
+        this.gallery.firReady
+      )
         tree.visible = false;
       if (i && camera.position.distanceToSquared(tree.position) < 135 ** 2)
         close = i;

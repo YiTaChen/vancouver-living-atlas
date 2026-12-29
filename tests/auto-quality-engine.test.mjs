@@ -24,11 +24,13 @@ const names = [
   'pixelRatio',
   'resizeQuality',
   'updateAutoQuality',
+  'prepareScenePrograms',
   'applySettings',
 ];
 const fields = [
   'settings',
   'autoQuality',
+  'qualityView',
   'sceneryMotionTracker',
   'sceneryMotion',
   'detailWorkBudget',
@@ -46,6 +48,9 @@ const members = cls.members
 assert.equal(members.length, names.length + fields.length);
 const compiled = ts.transpileModule(
   `
+import {prepareScenePrograms} from '${cityModule('prepare-scene-programs')}';
+import {withRendererState} from '${cityModule('renderer-state')}';
+import {AutoSceneTracker} from '${cityModule('auto-scene')}';
 import {AutoQualityController} from '${cityModule('auto-quality')}';
 import {SceneryMotionTracker, DetailWorkBudget} from '${cityModule('scenery-motion')}';
 import {DEFAULT_SETTINGS} from '${cityModule('types')}';
@@ -290,4 +295,47 @@ test('bus passenger motion feeds drive scenery budgets and speed despite walking
   e.busVisit.aboard = false;
   e.updateAutoQuality(1200, 17);
   assert.equal(e.sceneryMotion.mode, 'walk');
+});
+
+test('travel preparation uses the actual HDR target and restores the live renderer before waiting', async () => {
+  const { e } = fixture();
+  const previous = {},
+    buffer = {},
+    train = new THREE.Group();
+  const compiled = [];
+  let target = previous;
+  e.scene = new THREE.Scene();
+  e.loadAbort = new AbortController();
+  e.composer.readBuffer = buffer;
+  Object.assign(e.renderer, {
+    getRenderTarget: () => target,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    setRenderTarget: (value) => {
+      target = value;
+    },
+    getClearColor: (color) => color,
+    getClearAlpha: () => 1,
+    setClearColor() {},
+    xr: { enabled: false },
+    info: { render: {}, programs: [] },
+    getContext: () => ({ isContextLost: () => false }),
+    compile(subject, camera, world) {
+      compiled.push({ subject, camera, world, target });
+    },
+  });
+  const ready = e.prepareScenePrograms(train);
+  assert.equal(target, previous);
+  await ready;
+  assert.deepEqual(compiled[0], {
+    subject: train,
+    camera: e.camera,
+    world: e.scene,
+    target: buffer,
+  });
+  await e.prepareScenePrograms();
+  assert.equal(compiled[1].target, previous);
+  e.composer = null;
+  await e.prepareScenePrograms(train);
+  assert.equal(compiled[2].target, previous);
 });

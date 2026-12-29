@@ -1,7 +1,9 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
 import type { makeShopfronts } from './festival-shops';
-import { visitorFabric, visitorModel } from './gallery-crowd';
+import { visitorFabric, visitorModelSteps } from './gallery-crowd';
+import { advanceFestival } from './festival-steps';
+import { finishSteps } from './startup-steps';
 import { festivalIntensity, nearestStreet } from './festival-districts';
 import { hash } from './geo';
 
@@ -14,7 +16,7 @@ const limit = 17;
 
 // A small group browsing a window, carrying a parcel or pointing at the
 // lights. Colours, poses and heights depend on the frontage, not camera order.
-export function makeShoppers(e: CityEngine) {
+export function makeShoppers(e: CityEngine, staged = false) {
   const group = new T.Group();
   group.name = 'Christmas window shoppers';
   group.userData.sheltered = true;
@@ -22,20 +24,7 @@ export function makeShoppers(e: CityEngine) {
   const pose = new T.Object3D();
   const tint = new T.Color();
   const shapes = ['shop', 'point', 'cocoa', 'chat'] as const;
-  const people = shapes.map((shape) => {
-    const geo = visitorModel(shape, !!e.compatibleGraphics);
-    for (const attr of ['knit', 'complexion'])
-      geo.setAttribute(
-        attr,
-        new T.InstancedBufferAttribute(new Float32Array(limit * 3), 3),
-      );
-    const mesh = new T.InstancedMesh(geo, fabric, limit);
-    mesh.count = 0;
-    mesh.name = 'Holiday shoppers / ' + shape;
-    mesh.raycast = () => {};
-    group.add(mesh);
-    return mesh;
-  });
+  const people: T.InstancedMesh[] = [];
   const shadow = new T.CircleGeometry(0.43, 14)
     .rotateX(-Math.PI / 2)
     .translate(0, 0.023, 0);
@@ -53,12 +42,33 @@ export function makeShoppers(e: CityEngine) {
   );
   shade.count = 0;
   shade.raycast = () => {};
-  group.add(shade);
+  function* populate() {
+    const models = yield* visitorModelSteps(shapes, !!e.compatibleGraphics);
+    for (const [shape, geo] of models) {
+      for (const attr of ['knit', 'complexion'])
+        geo.setAttribute(
+          attr,
+          new T.InstancedBufferAttribute(new Float32Array(limit * 3), 3),
+        );
+      const mesh = new T.InstancedMesh(geo, fabric, limit);
+      mesh.count = 0;
+      mesh.name = 'Holiday shoppers / ' + shape;
+      mesh.raycast = () => {};
+      people.push(mesh);
+      group.add(mesh);
+    }
+    group.add(shade);
+  }
+  const stages = populate();
+  let disposed = false;
+  let ready = !staged;
+  if (ready) finishSteps(stages);
   let previous: Fronts | undefined;
   let budget = 0;
   const nearby: T.Vector3[] = [];
   const last = new T.Vector3(Infinity, Infinity, Infinity);
   function update(camera: T.Camera, selected: Fronts) {
+    if (disposed) return;
     const pos = camera.position;
     time.value = performance.now() * 0.001;
     glow.value = 0.035 + 0.53 * e.snowCover.night.value;
@@ -66,6 +76,10 @@ export function makeShoppers(e: CityEngine) {
     if (!group.visible) {
       previous = undefined;
       return;
+    }
+    if (!ready) {
+      ready = advanceFestival(stages);
+      if (!ready) return;
     }
     const max = e.settings.quality === 'balanced' ? 11 : limit;
     if (
@@ -166,6 +180,9 @@ export function makeShoppers(e: CityEngine) {
     group,
     update,
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      stages.return();
       for (const m of [...people, shade]) {
         m.dispose();
         m.geometry.dispose();

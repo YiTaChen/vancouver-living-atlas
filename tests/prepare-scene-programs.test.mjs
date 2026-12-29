@@ -341,6 +341,54 @@ await test('station warmup polls just the newly introduced variants', async () =
   assert.deepEqual(f.calls, []);
 });
 
+test('arriving cabins skip all driver queries for verified city handles but check replacements', async (t) => {
+  const clock = timers(t);
+  const f = fixture({ ready: true });
+  const check = t.mock.method(f.gl, 'isProgram');
+  await prepare(f);
+  check.mock.resetCalls();
+  f.calls.length = 0;
+  await prepare(f, { pollBudgetMs: 3 });
+  assert.equal(f.compiles(), 2, 'still compile the new group');
+  assert.equal(check.mock.callCount(), 0);
+  assert.equal(f.calls.length, 0);
+  assert.equal(clock.pending.size, 0);
+
+  // A recycled wrapper or identical shader name must not hide a bad link.
+  const replacement = { alive: true, ready: true, linked: false };
+  f.program.program = replacement;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const pending = prepare(f, { pollBudgetMs: 3 });
+    assert.equal(check.mock.callCount(), attempt, 'first poll is deferred');
+    clock.run();
+    await assert.rejects(pending, /Scene shader link failed/);
+    assert.equal(check.mock.calls[attempt].arguments[0], replacement);
+  }
+  assert.equal(clock.pending.size, 0);
+  f.material.dispose();
+});
+
+test('concurrent cabin warmups still wait for shared links, then reuse verified results', async (t) => {
+  const clock = timers(t);
+  const f = fixture();
+  const check = t.mock.method(f.gl, 'isProgram');
+  const first = prepare(f, { pollBudgetMs: 3 });
+  const second = prepare(f, { pollBudgetMs: 3 });
+  clock.run();
+  clock.run();
+  assert.equal(clock.pending.size, 2, 'both cabins still need this shader');
+  f.raw.ready = true;
+  clock.run();
+  await first;
+  check.mock.resetCalls();
+  clock.run();
+  await second;
+  assert.equal(check.mock.callCount(), 0);
+  assert.equal(f.calls.filter(([, query]) => query === LINK).length, 1);
+  assert.equal(clock.pending.size, 0);
+  f.material.dispose();
+});
+
 test('budgeted polling rotates incomplete handles even when a single query exceeds the budget', async (t) => {
   const clock = timers(t);
   const f = fixture();

@@ -1,3 +1,5 @@
+import type { AutoScene } from './auto-scene';
+import { AutoSceneMemory, type SceneProfile } from './auto-scene-memory';
 import type { VisualQuality } from './quality';
 
 export type AutoQualityMode = 'orbit' | 'walk' | 'drive' | 'boat' | 'flight';
@@ -14,6 +16,8 @@ export interface AutoQualityObservation {
   moving: boolean;
   visible: boolean;
   transitioning: boolean;
+  /** Full-city view after navigation and camera updates. */
+  scene?: AutoScene;
   /** Compatible graphics can cap the tier while keeping adaptive resolution. */
   maxQuality?: AutoTier;
 }
@@ -44,6 +48,9 @@ export interface AutoQualitySnapshot {
   failedHighUpgrades: number;
   /** Retry delay counts only accepted foreground elapsed time. */
   highRetryMs: number;
+  sceneVisits: number;
+  sceneHits: number;
+  interacting: boolean;
 }
 
 interface FrameSample {
@@ -61,9 +68,6 @@ const MODES: readonly AutoQualityMode[] = [
 const SCALES: readonly ResolutionScale[] = [1, 0.8, 0.65];
 const WINDOW_MS = 6_000;
 const WINDOW_CAPACITY = 240;
-// A continuous 360 Hz render needs 343 samples to span 950 ms. Keep the
-// opening history independent of the steady-state percentile window.
-const OPENING_CAPACITY = 384;
 const WARMUP_MS = 2_000;
 const EVALUATION_MS = 500;
 const COOLDOWN_MS = 4_000;
@@ -107,14 +111,68 @@ export class AutoQualityController {
   private lastFrame: number | null = null;
 
   private opening: FrameSample[] = [];
-  private openingUpgrade = false;
+  private scene = '';
+  private visits = 0;
+  private hits = 0;
+  private interacting = false;
+  private verified = false;
+  private pending?: SceneProfile;
+  private readonly backoff = new Map<
+    string,
+    { retry: number; failures: number }
+  >();
+
+  constructor(private readonly memory = new AutoSceneMemory()) {}
+
+  flush() {
+    this.memory.flush();
+  }
+
+  private enter(scene: AutoScene) {
+    // A slow view must neither penalize another district nor be retried at
+    // High just because the user has gone elsewhere and back.
+    const prior = this.backoff.get(scene.key);
+    this.failedPromotions = prior?.failures ?? 0;
+    this.retryAt = prior?.retry ?? 0;
+    this.nextChangeAt = this.foregroundMs;
+    this.scene = scene.key;
+    this.visits++;
+    this.verified = false;
+    this.clearTiming('scene-entry');
+    const hint = this.memory.read(this.scene);
+    this.pending =
+      hint &&
+      (hint.quality !== 'high' ||
+        (this.cap() === 'high' && this.foregroundMs >= this.retryAt))
+        ? hint
+        : undefined;
+    if (this.pending) this.hits++;
+    // Unknown views use the base geometry without increasing pixel cost.
+    // An animated flight must not turn on destination shadows en route.
+    if (!this.pending || scene.interacting)
+      this.change('balanced', this.scale, 'scene-entry');
+  }
+
+  private updateScene(scene: AutoScene) {
+    const changed = scene.key !== this.scene;
+    if (changed) this.enter(scene);
+    if (!scene.interacting && this.pending) {
+      const profile = this.pending;
+      this.pending = undefined;
+      this.change(profile.quality, profile.resolutionScale, 'scene-recall');
+    }
+    // Measurements from the drag should never resize a newly resting view.
+    if (!changed && this.interacting !== scene.interacting)
+      this.clearTiming(scene.interacting ? 'camera-motion' : 'camera-rest');
+    this.interacting = scene.interacting;
+    return changed;
+  }
 
   /** Only the RAF immediately following a submitted local draw qualifies.
    * The mode cap still applies before the first draw or after an idle gap. */
   observeOpening(
     nowMs: number,
     frameMs: number | undefined,
-    allowHigh: boolean,
     mode: AutoQualityMode = this.mode,
     maxQuality: AutoTier = this.maxQuality,
   ) {
@@ -143,55 +201,21 @@ export class AutoQualityController {
       this.opening.length = 0;
     this.opening.push({ nowMs, frameMs });
     while (
-      this.opening.length > OPENING_CAPACITY ||
+      this.opening.length > WINDOW_CAPACITY ||
       this.opening[0].nowMs < nowMs - 1500
     )
       this.opening.shift();
-    const span = nowMs - this.opening[0].nowMs;
-    // A dense run of inexpensive local draws can promote before the city
-    // resumes. Ignore the initial upload only after a fresh half-second of
-    // stable frames. An idle gap must never count towards this fast path.
-    let sample = this.opening;
-    if (span < 500) return false;
-    if (span < 950) {
-      if (!allowHigh || this.quality !== 'balanced' || sample.length < 28)
-        return false;
-      const lastSlow = sample.findLastIndex((s) => s.frameMs > 21);
-      if (
-        sample.length - lastSlow <= 28 ||
-        nowMs - sample[lastSlow + 1].nowMs < 500
-      )
-        return false;
-      sample = sample.slice(lastSlow + 1);
-    } else if (sample.length < 22) {
-      // Sustained single-digit FPS cannot supply 22 samples inside 1.5 s.
-      // Only allow a downgrade on this path, never promote sparse frames.
-      if (sample.length < 5 || sample.some((s) => s.frameMs < 80)) return false;
-    }
-    const sorted = sample.map((s) => s.frameMs).sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
-    const tail = sorted[Math.ceil(sorted.length * 0.95) - 1];
-    if (median > 38 && this.scale === 1) {
-      if (this.quality === 'high') {
-        this.failedPromotions++;
-        this.retryAt = this.foregroundMs + 60000;
-        this.change('balanced', 1, 'opening-lower-quality');
-      } else this.change('balanced', 0.8, 'opening-lower-resolution');
-    } else if (
-      allowHigh &&
-      !this.openingUpgrade &&
-      this.quality === 'balanced' &&
-      this.scale === 1 &&
-      this.foregroundMs >= this.retryAt &&
-      this.cap() === 'high' &&
-      median <= 18 &&
-      tail <= 22 &&
-      sorted.at(-1)! < 70
-    ) {
-      this.promotions++;
-      this.openingUpgrade = true;
-      this.change('high', 1, 'opening-raise-quality');
-    } else return false;
+    // A cheap preview can detect overload, but it cannot establish spare
+    // capacity for the full city, its shadows, or its near-field geometry.
+    if (this.scale !== 1 || nowMs - this.opening[0].nowMs < 950) return false;
+    if (
+      this.opening.length < 22 &&
+      (this.opening.length < 5 || this.opening.some((s) => s.frameMs < 80))
+    )
+      return false;
+    const sorted = this.opening.map((s) => s.frameMs).sort((a, b) => a - b);
+    if (sorted[Math.floor(sorted.length / 2)] <= 38) return false;
+    this.change('balanced', 0.8, 'opening-lower-resolution');
     this.decisions++;
     return true;
   }
@@ -204,6 +228,11 @@ export class AutoQualityController {
 
     this.syncContext(input.mode, input.maxQuality ?? 'high');
     this.moving = input.moving;
+    if (input.visible && input.scene && this.updateScene(input.scene)) {
+      // The incoming interval was spent rendering the previous view.
+      this.excluded++;
+      return this.snapshot();
+    }
     if (!input.visible || input.transitioning) {
       this.excluded++;
       return this.resetTiming(!input.visible ? 'hidden' : 'transition');
@@ -270,6 +299,9 @@ export class AutoQualityController {
       highPromotions: this.promotions,
       failedHighUpgrades: this.failedPromotions,
       highRetryMs: Math.max(0, this.retryAt - this.foregroundMs),
+      sceneVisits: this.visits,
+      sceneHits: this.hits,
+      interacting: this.interacting,
     };
   }
 
@@ -365,6 +397,28 @@ export class AutoQualityController {
     // more expensive and retains its separate 20% margin and longer dwell.
     const resolutionHeadroom = this.p95 <= targetMs * 0.9;
     const highHeadroom = this.p95 <= targetMs * 0.8;
+    // Leave ordinary gestures at a single resolution. Only prolonged severe
+    // overload can trigger the existing bounded fallback during a gesture.
+    if (this.interacting && this.median <= targetMs * 1.8) {
+      this.slowSince = this.headroomSince = this.highHeadroomSince = null;
+      this.reason = 'camera-motion';
+      return;
+    }
+    if (
+      this.scene &&
+      !this.verified &&
+      !this.interacting &&
+      !slow &&
+      this.warmupMs >= 4500 &&
+      sorted.length >= 45 &&
+      this.p95 < targetMs * 1.65
+    ) {
+      this.memory.remember(this.scene, {
+        quality: this.quality,
+        resolutionScale: this.scale,
+      });
+      this.verified = true;
+    }
     if (slow) {
       this.headroomSince = null;
       this.highHeadroomSince = null;
@@ -401,6 +455,15 @@ export class AutoQualityController {
       this.retryAt =
         this.foregroundMs +
         Math.min(240_000, 60_000 * 2 ** Math.min(2, this.failedPromotions - 1));
+      if (this.scene) {
+        this.backoff.delete(this.scene);
+        this.backoff.set(this.scene, {
+          retry: this.retryAt,
+          failures: this.failedPromotions,
+        });
+        if (this.backoff.size > 48)
+          this.backoff.delete(this.backoff.keys().next().value!);
+      }
       this.change('balanced', this.scale, 'lower-quality');
     } else {
       const nextScale = SCALES[SCALES.indexOf(this.scale) + 1];
@@ -442,6 +505,7 @@ export class AutoQualityController {
     reason: string,
   ): void {
     if (quality === this.quality && scale === this.scale) return;
+    this.verified = false;
     this.quality = quality;
     this.scale = scale;
     this.changes++;

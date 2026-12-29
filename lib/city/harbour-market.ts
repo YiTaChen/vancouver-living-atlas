@@ -1,8 +1,9 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
-import { makeVisitors } from './gallery-crowd';
+import { visitorSteps } from './gallery-crowd';
+import { advanceFestival } from './festival-steps';
 import { makeGroveTree } from './gallery-grove';
-import { makeBooth } from './gallery-sides';
+import { boothSteps } from './gallery-sides';
 import { FestivalLights, randomSequence } from './gallery-tree';
 
 type Floor = (x: number, z: number) => number;
@@ -812,38 +813,40 @@ export function makeHarbourMarket(e: CityEngine) {
     circles: number[][] = [];
   const addBox = ([x, z, a]: Site, w: number, d: number) =>
     boxes.push([x, z, Math.cos(a), Math.sin(a), w, d]);
+  // Keep the centre aisle open and reserve all of the solid footprints on
+  // arrival, even if a walker moves faster than the stalls can be drawn.
+  for (const site of huts) addBox(site, 2.07, 1.42);
+  for (const site of gateway) addBox(site, 2.22, 1.4);
+  for (const [x, z] of masts) circles.push([x, z, 0.15]);
+  for (const [x, z] of maples) circles.push([x, z, 0.28]);
 
   let crowd: T.Group | undefined;
-  function* build() {
+  function* build(): Generator<true | void, void> {
     const lane = makeLane(floor, night, seconds, screen);
     group.add(lane, pools(floor, night, e.snowCover.depth));
     e.snowCover.watch(lane.getObjectByName('Market roofs')!);
     updates.push(lane.userData.updateNight);
-    for (const site of huts) addBox(site, 2.07, 1.42);
-    for (const [x, z] of masts) circles.push([x, z, 0.15]);
     e.renderer.shadowMap.needsUpdate = true;
     for (const site of gateway) {
-      yield;
+      yield true;
       const [x, z, a] = site;
-      const booth = makeBooth(Math.sign(x));
+      const booth = yield* boothSteps(Math.sign(x));
       booth.name = x < 0 ? 'Harbour • hot chocolate' : 'Harbour • ornaments';
       booth.position.set(x, floor(x, z) - 0.023, z);
       booth.rotation.y = a;
       e.snowCover.watch(booth.getObjectByName('Tensioned canvas')!);
       updates.push(booth.userData.updateNight);
       group.add(booth);
-      addBox(site, 2.22, 1.4);
     }
     e.renderer.shadowMap.needsUpdate = true;
     for (const [i, [x, z]] of maples.entries()) {
-      yield;
+      yield true;
       const maple = makeGroveTree(471 + i, night, seconds, screen);
       maple.position.set(x, floor(x, z), z);
       group.add(maple);
-      circles.push([x, z, 0.28]);
     }
-    yield;
-    crowd = makeVisitors('market');
+    yield true;
+    crowd = yield* visitorSteps('market');
     crowd.userData.setFloor(floor);
     group.add(crowd);
   }
@@ -871,7 +874,7 @@ export function makeHarbourMarket(e: CityEngine) {
       if (!group.visible) return;
       seconds.value = performance.now() * 0.001;
       screen.value = e.renderer.domElement.height;
-      if (!done) done = !!stages.next().done;
+      if (!done) done = advanceFestival(stages);
       if (crowd) {
         crowd.visible =
           camera.position.distanceToSquared(group.position) < 95 ** 2;
@@ -883,6 +886,7 @@ export function makeHarbourMarket(e: CityEngine) {
     dispose() {
       stages.return();
       done = true;
+      crowd = undefined;
       updates.length = boxes.length = circles.length = 0;
       group.removeFromParent();
       const resources = new Set<T.BufferGeometry | T.Material>();

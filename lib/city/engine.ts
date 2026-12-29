@@ -90,6 +90,7 @@ import { createSkyTrainGuidewayUniforms } from './skytrain-guideway-clearance';
 import type { DetailedTrees } from './detailed-trees';
 import { QUALITY, qualityPixelRatio } from './quality';
 import { AutoQualityController } from './auto-quality';
+import { AutoSceneTracker } from './auto-scene';
 import {
   SceneryMotionTracker,
   DetailWorkBudget,
@@ -325,6 +326,7 @@ export class CityEngine {
   private readonly occlusionSubject = new THREE.Vector3();
   settings = { ...DEFAULT_SETTINGS };
   readonly autoQuality = new AutoQualityController();
+  private readonly qualityView = new AutoSceneTracker();
   private autoTimingNeedsAnchor = true;
   private readonly sceneryMotionTracker = new SceneryMotionTracker();
   sceneryMotion: SceneryMotionState | null = null;
@@ -445,7 +447,9 @@ export class CityEngine {
       this.renderer.domElement.dataset.graphics = this.compatibleGraphics
         ? 'compatible'
         : 'hdr';
-      this.renderer.setPixelRatio(this.pixelRatio());
+      this.lastAppliedPixelRatio = this.pixelRatio();
+      if (this.lastAppliedPixelRatio !== 1)
+        this.renderer.setPixelRatio(this.lastAppliedPixelRatio);
       this.renderer.setSize(container.clientWidth, container.clientHeight);
       this.renderer.info.autoReset = false;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -477,6 +481,7 @@ export class CityEngine {
       this.controls.zoomSpeed = 0.75;
       this.controls.rotateSpeed = 0.65;
       this.controls.addEventListener('start', () => {
+        this.qualityView.gesture(performance.now());
         this.christmas?.releaseSanta();
         this.transition = null;
       });
@@ -546,14 +551,19 @@ export class CityEngine {
       this.scene.background = new THREE.Color(0xbdd9e3);
       this.scene.fog = new THREE.FogExp2(0xbdd9e3, 0.000027);
       this.flyTo('overview', false);
+      const logicalSize = new THREE.Vector2();
       this.resizeObserver = new ResizeObserver(() => {
         if (this.disposed || this.contextLost) return;
         const w = container.clientWidth,
           h = container.clientHeight;
-        this.camera.aspect = w / h;
-        this.camera.updateProjectionMatrix();
-        this.renderer.setSize(w, h);
-        this.composer?.setSize(w, h);
+        if (!w || !h) return;
+        this.renderer.getSize(logicalSize);
+        if (logicalSize.x !== w || logicalSize.y !== h) {
+          this.camera.aspect = w / h;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(w, h);
+          this.composer?.setSize(w, h);
+        }
         this.resizeQuality();
       });
       this.resizeObserver.observe(container);
@@ -1386,6 +1396,9 @@ export class CityEngine {
     this.autoTimingNeedsAnchor = !foreground || frameMs <= 0;
     const previous = this.autoQuality.snapshot();
     const decision = this.autoQuality.observe({
+      scene: this.overview
+        ? undefined
+        : this.qualityView.sample(this, mode, time),
       nowMs: time,
       frameMs: sampledFrameMs,
       mode,
@@ -1725,11 +1738,21 @@ export class CityEngine {
     });
   }
   prepareScenePrograms(subject: THREE.Object3D = this.scene) {
-    return prepareScenePrograms(this.renderer, subject, this.camera, {
-      targetScene: this.scene,
-      pollBudgetMs: this.overview ? 5 : undefined,
-      signal: this.loadAbort.signal,
-      unavailable: () => this.disposed || this.contextLost,
+    const compile = () =>
+      prepareScenePrograms(this.renderer, subject, this.camera, {
+        targetScene: this.scene,
+        pollBudgetMs:
+          subject !== this.scene ? 3 : this.overview ? 5 : undefined,
+        signal: this.loadAbort.signal,
+        unavailable: () => this.disposed || this.contextLost,
+      });
+    // A streamed train will be drawn into the HDR buffer. Compiling it for
+    // the canvas here would leave the actual variant cold on its first draw.
+    const buffer = this.composer?.readBuffer;
+    if (subject === this.scene || !buffer) return compile();
+    return withRendererState(this.renderer, () => {
+      this.renderer.setRenderTarget(buffer);
+      return compile();
     });
   }
   onLand(x: number, z: number) {
@@ -2086,6 +2109,7 @@ export class CityEngine {
         toTarget: target,
       };
     else {
+      this.qualityView?.cut();
       // Drain the old pan/rotation inertia before a direct jump. Otherwise
       // OrbitControls keeps displacing the newly selected district every frame.
       if (this.overview && this.controls.enableDamping) {
@@ -2975,6 +2999,7 @@ export class CityEngine {
   destroy() {
     document.removeEventListener('visibilitychange', this.visibilityChange);
     if (this.disposed) return;
+    this.autoQuality?.flush?.();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.dispose();
     }

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { finishSteps } from './startup-steps';
 
 const tau = Math.PI * 2;
 const palette = [
@@ -16,16 +17,46 @@ export function randomSequence(seed: number) {
 // Each light has a sharp filament, soft optical halo and a slow independent
 // phase. Surface brightness falls with distance as the LEDs become subpixel.
 export class FestivalLights {
-  private xyz: number[] = [];
-  private rgb: number[] = [];
-  private phase: number[] = [];
-  private colour = new T.Color();
+  private xyz: Float32Array;
+  private rgb: Float32Array;
+  private phase: Float32Array;
+  private used = 0;
+  private colours = new Map<number, T.Color>();
   private random = randomSequence(7143);
+
+  constructor(capacity = 64) {
+    this.xyz = new Float32Array(capacity * 3);
+    this.rgb = new Float32Array(capacity * 3);
+    this.phase = new Float32Array(capacity * 3);
+  }
+
   add(x: number, y: number, z: number, hex: number, size = 1, glitter = 0.26) {
-    this.colour.setHex(hex);
-    this.xyz.push(x, y, z);
-    this.rgb.push(this.colour.r, this.colour.g, this.colour.b);
-    this.phase.push(this.random() * tau, size, glitter);
+    let colour = this.colours.get(hex);
+    if (!colour) {
+      colour = new T.Color().setHex(hex);
+      this.colours.set(hex, colour);
+    }
+    const i = this.used;
+    if (i === this.xyz.length) {
+      const grow = (buffer: Float32Array) => {
+        const next = new Float32Array(Math.max(3, 2 * i));
+        next.set(buffer);
+        return next;
+      };
+      this.xyz = grow(this.xyz);
+      this.rgb = grow(this.rgb);
+      this.phase = grow(this.phase);
+    }
+    this.xyz[i] = x;
+    this.xyz[i + 1] = y;
+    this.xyz[i + 2] = z;
+    this.rgb[i] = colour.r;
+    this.rgb[i + 1] = colour.g;
+    this.rgb[i + 2] = colour.b;
+    this.phase[i] = this.random() * tau;
+    this.phase[i + 1] = size;
+    this.phase[i + 2] = glitter;
+    this.used += 3;
   }
   points(
     night: { value: number },
@@ -33,9 +64,18 @@ export class FestivalLights {
     screen: { value: number },
   ) {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
-    g.setAttribute('tint', new T.Float32BufferAttribute(this.rgb, 3));
-    g.setAttribute('pulse', new T.Float32BufferAttribute(this.phase, 3));
+    g.setAttribute(
+      'position',
+      new T.BufferAttribute(this.xyz.subarray(0, this.used), 3),
+    );
+    g.setAttribute(
+      'tint',
+      new T.BufferAttribute(this.rgb.subarray(0, this.used), 3),
+    );
+    g.setAttribute(
+      'pulse',
+      new T.BufferAttribute(this.phase.subarray(0, this.used), 3),
+    );
     const mat = new T.ShaderMaterial({
       uniforms: { night, seconds, screen },
       transparent: true,
@@ -142,13 +182,13 @@ function tipMap() {
   return map;
 }
 
-function needleShell(random: () => number, main: boolean) {
-  const pos: number[] = [],
-    col: number[] = [],
-    uv: number[] = [],
-    ix: number[] = [];
-  const tint = new T.Color();
+function* needleShell(random: () => number, main: boolean) {
   const count = main ? 5400 : 1200;
+  const pos = new Float32Array(count * 12),
+    col = new Float32Array(count * 12),
+    uv = new Float32Array(count * 8),
+    ix = new Uint16Array(count * 6);
+  const tint = new T.Color();
   for (let i = 0; i < count; i++) {
     const t = 1 - Math.sqrt(random()),
       a = i * 2.39996323;
@@ -160,40 +200,51 @@ function needleShell(random: () => number, main: boolean) {
       depth = 0.38 + random() * 0.43;
     const rise = (random() - 0.4) * 0.77 + t * 0.56,
       roll = (random() - 0.5) * 0.48;
-    const offset = pos.length / 3;
+    const offset = i * 4;
     const green = random();
     tint.setRGB(
       0.012 + green * 0.018,
       0.062 + green * 0.122,
       0.032 + green * 0.064,
     );
-    for (const [u, v] of [
-      [-1, 0],
-      [1, 0],
-      [-1, 1],
-      [1, 1],
-    ]) {
+    for (let j = 0; j < 4; j++) {
+      const u = j % 2 ? 1 : -1;
+      const v = j >> 1;
       const r = radius - 0.6 + v * (depth + 0.42);
       const x = width * u;
-      pos.push(c * r - s * x, base + rise * v + roll * x, s * r + c * x);
-      uv.push((u + 1) * 0.5, v);
+      const index = (offset + j) * 3;
+      pos[index] = c * r - s * x;
+      pos[index + 1] = base + rise * v + roll * x;
+      pos[index + 2] = s * r + c * x;
+      uv[(offset + j) * 2] = (u + 1) * 0.5;
+      uv[(offset + j) * 2 + 1] = v;
       const k = 0.54 + v * 0.64;
-      col.push(tint.r * k, tint.g * k, tint.b * k);
+      col[index] = tint.r * k;
+      col[index + 1] = tint.g * k;
+      col[index + 2] = tint.b * k;
     }
-    ix.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
+    ix[i * 6] = offset;
+    ix[i * 6 + 1] = ix[i * 6 + 4] = offset + 1;
+    ix[i * 6 + 2] = ix[i * 6 + 3] = offset + 2;
+    ix[i * 6 + 5] = offset + 3;
+    if (i % 900 === 899) yield;
   }
   const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new T.Float32BufferAttribute(col, 3));
-  g.setIndex(ix);
+  g.setAttribute('position', new T.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  g.setAttribute('color', new T.BufferAttribute(col, 3));
+  g.setIndex(new T.BufferAttribute(ix, 1));
   g.computeVertexNormals();
+  if (main) {
+    yield;
+    g.computeBoundingSphere();
+  }
   return g;
 }
 
 // Hexagonal LED rosettes sit above the branches on tangent frames. The
 // double outline of the eight-point star stays open against the sky.
-function snowLights(leds: FestivalLights, main: boolean) {
+function* snowLights(leds: FestivalLights, main: boolean) {
   const xyz: number[] = [],
     indices: number[] = [];
   function frame(a: number, y: number, r: number, scale: number, kind: number) {
@@ -286,9 +337,11 @@ function snowLights(leds: FestivalLights, main: boolean) {
           (0.69 + 0.16 * Math.cos(3.1 * k + row)) * (1 - 0.032 * row),
           (row + k) % 2,
         );
+        if (k % 6 === 5) yield;
       }
     }
   }
+  yield;
   frame(-0.36, 22.39, 0.015, 0.82, 2);
   frame(Math.PI / 2 - 0.36, 22.39, 0.015, 0.82, 2);
   const g = new T.BufferGeometry();
@@ -304,7 +357,13 @@ function snowLights(leds: FestivalLights, main: boolean) {
   );
 }
 
-export function festivalFir(
+export function festivalFir(...args: Parameters<typeof festivalFirSteps>) {
+  return finishSteps(festivalFirSteps(...args));
+}
+
+// The local seed and light phases advance in their original order. The
+// plaza attaches the completed group only after all its parts are ready.
+export function* festivalFirSteps(
   main: boolean,
   night: { value: number },
   snow: { value: number },
@@ -332,16 +391,21 @@ export function festivalFir(
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.6,.74,.83),snowTip*.82);`,
       );
   };
+  if (main) yield;
   const core = new T.Mesh(
     new T.ConeGeometry(6.45, 21.75, 48, 14),
     new T.MeshStandardMaterial({ color: 0x0b3529, roughness: 1 }),
   );
   core.position.y = 11.06;
   core.castShadow = true;
-  group.add(core, new T.Mesh(needleShell(random, main), tips));
-  const leds = new FestivalLights(),
-    colours = main ? palette : gold;
+  yield;
+  group.add(core, new T.Mesh(yield* needleShell(random, main), tips));
+  yield;
   const n = main ? 100000 : neighbourhood ? 14400 : 4100;
+  // Reserve room for the snowflake frames and double star, too. This is
+  // only a capacity hint; changing the design cannot truncate the lights.
+  const leds = new FestivalLights(n + (neighbourhood ? 0 : main ? 13000 : 500)),
+    colours = main ? palette : gold;
   for (let i = 0; i < n; i++) {
     const t = 1 - Math.sqrt(random()),
       a = tau * random(),
@@ -360,10 +424,19 @@ export function festivalFir(
       colours[Math.floor(random() * colours.length)],
       size,
     );
+    if (i % 5000 === 4999) yield;
   }
-  const icons = neighbourhood ? null : snowLights(leds, main);
+  const icons = neighbourhood ? null : yield* snowLights(leds, main);
   if (icons) group.add(icons);
-  group.add(leds.points(night, seconds, screen));
+  const points = leds.points(night, seconds, screen);
+  if (main) {
+    // Avoid leaving the first frustum test to scan the 100k bulbs on the
+    // same frame as both the initial geometry upload and shader setup.
+    yield;
+    points.geometry.computeBoundingSphere();
+    yield;
+  }
+  group.add(points);
   group.userData.updateNight = (n: number) => {
     tips.emissive.setRGB(0.003 * n, 0.011 * n, 0.009 * n);
     icons?.material.color

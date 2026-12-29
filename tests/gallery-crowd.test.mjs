@@ -115,13 +115,35 @@ void test('market shoppers stand clear of concessions and leave the walk to the 
   });
   const camera = new T.PerspectiveCamera();
   camera.position.copy(market.group.position);
-  for (let frame = 0; frame < 10; frame++) market.update(camera);
+  market.update(camera);
   const origin = market.group.position;
   assert.ok(market.blocked(origin.x + 12.5, origin.z + 10.6, 0.1));
   assert.ok(market.blocked(origin.x - 8, origin.z - 11.4, 0.1));
+  assert.equal(market.blocked(origin.x, origin.z, 0.4), false);
+  assert.equal(market.group.children.length, 2);
+  camera.position.y += 200;
+  for (let frame = 0; frame < 10; frame++) market.update(camera);
+  assert.equal(market.group.children.length, 2);
+  assert.equal(market.blocked(origin.x + 12.5, origin.z + 10.6, 0.1), false);
+  camera.position.copy(origin);
+  for (let frame = 0; frame < 128; frame++) {
+    market.update(camera);
+    if (market.group.getObjectByName('Harbour market shoppers')) break;
+  }
 
   const group = makeVisitors('market');
   assert.equal(group.name, 'Harbour market shoppers');
+  const staged = market.group.getObjectByName(group.name);
+  assert.deepEqual(
+    staged.children.map((mesh) => [mesh.name, mesh.count]),
+    group.children.map((mesh) => [mesh.name, mesh.count]),
+  );
+  for (const [index, mesh] of staged.children.entries()) {
+    const other = group.children[index].geometry;
+    assert.deepEqual(mesh.geometry.index.array, other.index.array);
+    for (const [key, attribute] of Object.entries(mesh.geometry.attributes))
+      assert.deepEqual(attribute.array, other.attributes[key].array);
+  }
   const { visitors, setFloor, updateNight } = group.userData;
   assert.ok(visitors.length >= 25 && visitors.length <= 32);
   const floor = (x, z) => -0.003 * x + 0.01 * z;

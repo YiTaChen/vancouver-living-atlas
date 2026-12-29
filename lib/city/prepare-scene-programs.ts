@@ -11,6 +11,11 @@ export interface SceneProgramPreparationOptions {
   timeoutMs?: number;
 }
 
+// Three links a native handle once. Recompiling a variant or restoring the
+// context creates a new handle. Remember successes only, so an arriving train
+// can share pending links without querying every warmed city program again.
+const linkedPrograms = new WeakSet<WebGLProgram>();
+
 /** Compile through Three's public API, then wait on a snapshot of native program
  * handles. Streamed assets may dispose their materials during this wait. Such
  * deleted programs are no longer needed and cannot invalidate another program's
@@ -40,7 +45,7 @@ export async function prepareScenePrograms(
   // The renderer.info array itself also changes as streaming releases resources.
   for (const entry of renderer.info.programs ?? []) {
     const program = entry.program as WebGLProgram | undefined;
-    if (program && !previous?.has(program))
+    if (program && !previous?.has(program) && !linkedPrograms.has(program))
       pending.set(program, entry.name || `program ${entry.id}`);
   }
   if (!pending.size) return;
@@ -86,7 +91,8 @@ export async function prepareScenePrograms(
           if (!first && performance.now() >= until) break;
           unvisited--;
           first = false;
-          if (!gl.isProgram(program)) {
+          // Another preparation may have verified this link since our snapshot.
+          if (linkedPrograms.has(program) || !gl.isProgram(program)) {
             pending.delete(program);
             continue;
           }
@@ -104,6 +110,7 @@ export async function prepareScenePrograms(
               `Scene shader link failed (${label})${log ? `: ${log}` : ''}`,
             );
           }
+          linkedPrograms.add(program);
           pending.delete(program);
         }
         if (!pending.size) {

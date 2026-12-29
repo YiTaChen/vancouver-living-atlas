@@ -646,6 +646,16 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       );
     }
   }
+  private servesBoardingPlatform({ state }: ServiceTrain) {
+    if (this.phase !== 'station' || this.level !== 'platform') return false;
+    const { route, phase, stopIndex, nextStopIndex } = state;
+    return (
+      route.lineId === this.line &&
+      route.direction === this.direction &&
+      route.stops[phase === 'moving' ? nextStopIndex : stopIndex].stationId ===
+        this.station
+    );
+  }
   private async detail(vehicle: ServiceTrain) {
     if (
       vehicle.loading ||
@@ -1605,26 +1615,13 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
       })),
     };
   }
-  update(dt: number) {
-    if (
-      this.disposed ||
-      this.city.contextLost ||
-      document.hidden ||
-      this.city.pageSuspended ||
-      !Number.isFinite(dt) ||
-      dt <= 0
-    )
-      return;
-    dt = Math.min(dt, 0.1);
-    if (this.pendingWaterfrontEntrance) this.alignWaterfrontEntrance();
-    const previousWalkDistance = this.walkDistance;
-    this.worldTime += dt;
-    const nav = this.city.navigation,
-      observer = this.aboard
-        ? this.train.group.position
-        : (nav?.position ?? this.city.camera.position);
+  private updateFleet(dt: number, observer: THREE.Vector3) {
     this.exteriors.setNight(this.city.uniforms.night?.value ?? 0);
-    const nearby: ServiceTrain[] = [];
+    let loaded = 0,
+      loading = false,
+      nearest: ServiceTrain | undefined,
+      nearestDistance = Infinity,
+      boarding = false;
     for (const v of this.fleet) {
       v.state = v.run.advance(dt);
       this.applyPose(v, dt);
@@ -1646,7 +1643,17 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         d < 180
       ) {
         v.lastNear = this.worldTime;
-        nearby.push(v);
+        if (!v.detail && !v.loading && this.worldTime >= v.retryAt) {
+          const atPlatform = this.servesBoardingPlatform(v);
+          if (
+            (atPlatform && !boarding) ||
+            (atPlatform === boarding && d < nearestDistance)
+          ) {
+            nearest = v;
+            nearestDistance = d;
+            boarding = atPlatform;
+          }
+        }
       }
       if (
         v.detail &&
@@ -1659,18 +1666,34 @@ export class SkyTrainWorldTravel extends SkyTrainTravel {
         v.detail = null;
         v.prepared = false;
       }
+      if (v.detail) loaded++;
+      if (v.loading) loading = true;
     }
-    nearby.sort(
-      (a, b) =>
-        a.proxy.position.distanceToSquared(observer) -
-        b.proxy.position.distanceToSquared(observer),
-    );
-    let loaded = this.fleet.filter((v) => v.detail).length;
-    for (const v of nearby)
-      if (!v.detail && this.worldTime >= v.retryAt && loaded < 3) {
-        loaded++;
-        void this.detail(v);
-      }
+    // Re-evaluate proximity every frame instead of queueing stale requests.
+    // Only one background cabin may load or link at a time. A train arriving
+    // at the passenger's platform can bypass that wait, still within the cap.
+    if (nearest && loaded < 3 && (!loading || boarding))
+      void this.detail(nearest);
+  }
+  update(dt: number) {
+    if (
+      this.disposed ||
+      this.city.contextLost ||
+      document.hidden ||
+      this.city.pageSuspended ||
+      !Number.isFinite(dt) ||
+      dt <= 0
+    )
+      return;
+    dt = Math.min(dt, 0.1);
+    if (this.pendingWaterfrontEntrance) this.alignWaterfrontEntrance();
+    const previousWalkDistance = this.walkDistance;
+    this.worldTime += dt;
+    const nav = this.city.navigation,
+      observer = this.aboard
+        ? this.train.group.position
+        : (nav?.position ?? this.city.camera.position);
+    this.updateFleet(dt, observer);
     if (this.aboard && this.occupied) {
       const state = this.occupied.state;
       this.line = state.route.lineId;
