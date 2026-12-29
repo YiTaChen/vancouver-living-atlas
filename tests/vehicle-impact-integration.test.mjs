@@ -316,6 +316,58 @@ test('independent Tesla uses the same live tree state and local front damage thr
   }
 });
 
+test('Drive only hides a broken tree between the chase camera and the car', () => {
+  const f = fixture({
+    trees: [
+      { x: 0, y: 0, z: 3.2, h: 4, conifer: false },
+      { x: 5, y: 0, z: 3.2, h: 4, conifer: false },
+      { x: 0, y: 0, z: 12, h: 4, conifer: false },
+    ],
+    lamps: [[0, 4]],
+  });
+  const { e, nav, world } = f;
+  try {
+    e.settings.mode = 'drive';
+    e.navigation = nav;
+    nav.car.visible = true;
+    nav.renderedDistance = 14;
+    nav.position.set(0, 2.8 - nav.driverEyeHeight, 8);
+    e.camera.position.set(0, 2.8, 0);
+    for (const id of ['tree:0', 'tree:1', 'tree:2', 'lamp:0'])
+      assert(world.breakProp(id, [0, 0, 15]));
+    const [tree, beside, ahead, lamp] = world.debris.children;
+    world.update(0);
+    assert.equal(tree.visible, false);
+    assert(beside.visible && ahead.visible && lamp.visible);
+
+    e.camera.position.z = 3.45;
+    world.update(0);
+    assert.equal(tree.visible, false, 'lens inside crown, past its centre');
+    nav.car.visible = false;
+    nav.renderedDistance = 0;
+    world.update(0);
+    assert(tree.visible, 'cockpit');
+    nav.car.visible = true;
+    nav.renderedDistance = 14;
+    e.settings.mode = nav.mode = 'walk';
+    world.update(0);
+    assert(tree.visible, 'walking');
+
+    e.settings.mode = nav.mode = 'drive';
+    nav.position.set(0, 0, 10);
+    // The crown rotates from (0, 2.8, 3.2) to (0, 0, 6) on landing.
+    e.camera.position.set(0, 0.2, 5);
+    for (let i = 0; i < 17; i++) world.update(0.1);
+    assert.equal(tree.visible, false, 'landed crown still in sight');
+    assert.match(sweep(world, 0, 6).surfaceId, /^debris:tree:0:/);
+    e.camera.position.set(5, 4, 0);
+    world.update(0);
+    assert(tree.visible, 'camera clear of fallen tree');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('a settled fallen log keeps a bounded low obstacle instead of its old full-height trunk', () => {
   const f = fixture();
   try {
