@@ -117,6 +117,7 @@ export class AutoQualityController {
   private interacting = false;
   private verified = false;
   private motionLimitedUntil = 0;
+  private resolutionHoldUntil = 0;
   private provisionalScale = false;
   private pending?: SceneProfile;
   private readonly backoff = new Map<
@@ -142,8 +143,16 @@ export class AutoQualityController {
     this.verified = false;
     this.clearTiming('scene-entry');
     const hint = this.memory.read(this.scene);
+    // Current pressure takes priority over a faster visit. A slow GPU can
+    // otherwise cycle 65% -> 80% -> 65% on every round trip to a saved view.
+    const deferUpgrade =
+      hint &&
+      this.foregroundMs < this.resolutionHoldUntil &&
+      (hint.resolutionScale > this.scale ||
+        (hint.quality === 'high' && this.quality !== 'high'));
     this.pending =
       hint &&
+      !deferUpgrade &&
       (hint.quality !== 'high' ||
         (this.cap() === 'high' && this.foregroundMs >= this.retryAt))
         ? hint
@@ -494,6 +503,7 @@ export class AutoQualityController {
       this.change('balanced', this.scale, 'lower-quality');
     } else {
       const nextScale = SCALES[SCALES.indexOf(this.scale) + 1];
+      this.resolutionHoldUntil = this.foregroundMs + 30_000;
       if (nextScale !== undefined)
         this.change(this.quality, nextScale, 'lower-resolution');
       else this.reason = 'resolution-floor';
@@ -512,6 +522,7 @@ export class AutoQualityController {
           ? 3_000
           : 8_000;
       if (stableMs >= dwell) {
+        this.resolutionHoldUntil = 0;
         this.provisionalScale = false;
         this.change(
           this.quality,

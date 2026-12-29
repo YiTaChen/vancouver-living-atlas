@@ -575,3 +575,18 @@ test('a cap applied during an animated recall takes precedence over a pending Hi
     'balanced',
   );
 });
+
+test('a saved scene cannot immediately undo a recent resolution fallback after a round trip', () => {
+  const h = harness();
+  for (let i = 1; i <= 40; i++) h.policy.observeOpening(i * 55, 55);
+  h.run(7800, 1000 / 30, view('gallery'));
+  assert.equal(h.policy.snapshot().resolutionScale, 0.8);
+  h.run(11800, 82);
+  assert.equal(h.policy.snapshot().resolutionScale, 0.65);
+  h.run(8600, 1000 / 30, view('market'));
+  const changes = h.policy.snapshot().changes;
+  assert.equal(h.step(frame60, view('gallery')).resolutionScale, 0.65);
+  assert.equal(h.policy.snapshot().changes, changes);
+  assert.equal(h.run(14000, frame60, view('gallery')).resolutionScale, 0.8);
+  assert.equal(h.run(14000).resolutionScale, 1);
+});
