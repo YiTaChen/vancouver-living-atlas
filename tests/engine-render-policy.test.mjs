@@ -29,6 +29,7 @@ const engine = ast.statements.find(
 );
 const names = [
   'updateShadowFrustum',
+  'shadowProgramsReady',
   'ensureSSAO',
   'applySettings',
   'updateLighting',
@@ -372,4 +373,50 @@ test('light shadow variants track Ultra, Balanced, High and the 4500m orbit thre
   e.updateShadowFrustum();
   assert.ok(e.sun.castShadow && e.renderer.shadowMap.enabled);
   assert.ok(e.renderer.shadowMap.needsUpdate);
+});
+
+test('first close-up queues visible lit programs once and never enables stale shadows after a camera change', async () => {
+  const e = fixture();
+  e.renderReady = true;
+  e.renderer.extensions = { has: () => true };
+  e.renderer.shadowMap.enabled = false;
+  e.sun.castShadow = false;
+  const parent = new THREE.Group();
+  const lit = new THREE.Mesh(
+    new THREE.BoxGeometry(),
+    new THREE.MeshStandardMaterial(),
+  );
+  const hidden = lit.clone();
+  hidden.visible = false;
+  parent.add(lit, hidden, new THREE.Mesh());
+  e.scene.add(parent);
+  let done,
+    calls = 0;
+  e.prepareStreamedPrograms = (group) => {
+    calls++;
+    assert.ok(e.sun.castShadow && e.renderer.shadowMap.enabled);
+    assert.deepEqual(group.children, [lit]);
+    return new Promise((resolve) => {
+      done = resolve;
+    });
+  };
+  e.updateShadowFrustum();
+  e.updateShadowFrustum();
+  assert.equal(lit.parent, parent);
+  assert.equal(calls, 1);
+  assert.equal(e.sun.castShadow, false);
+  assert.equal(e.renderer.shadowMap.enabled, false);
+  e.settings.quality = 'balanced';
+  done();
+  await Promise.resolve();
+  e.updateShadowFrustum();
+  assert.equal(e.sun.castShadow, false);
+  e.settings.quality = 'high';
+  e.updateShadowFrustum();
+  assert.ok(
+    e.sun.castShadow &&
+      e.renderer.shadowMap.enabled &&
+      e.renderer.shadowMap.needsUpdate,
+  );
+  assert.equal(calls, 1);
 });

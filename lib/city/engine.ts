@@ -1418,6 +1418,58 @@ export class CityEngine {
       this.resizeQuality();
     }
   }
+  private shadowWarmup?: 'pending' | 'ready';
+  private shadowProgramsReady() {
+    if (
+      !this.renderReady ||
+      this.overview ||
+      this.sun.castShadow ||
+      this.shadowWarmup === 'ready'
+    )
+      return true;
+    if (this.shadowWarmup === 'pending') return false;
+    if (!this.renderer.extensions.has('KHR_parallel_shader_compile'))
+      return true;
+
+    // The first close High view changes the lighting program of practically
+    // every lit surface. Queue the links together before any draw requests
+    // uniforms. Borrow visible leaf meshes without cloning or reparenting.
+    const batch = new THREE.Group();
+    const lit = (material: THREE.Material) =>
+      material instanceof THREE.MeshStandardMaterial ||
+      material instanceof THREE.MeshLambertMaterial ||
+      material instanceof THREE.MeshPhongMaterial ||
+      material instanceof THREE.MeshToonMaterial ||
+      material instanceof THREE.ShadowMaterial ||
+      (material instanceof THREE.ShaderMaterial && material.lights);
+    this.scene.traverseVisible((obj) => {
+      if (!(obj instanceof THREE.Mesh) || obj.children.length) return;
+      const m = obj.material;
+      if (Array.isArray(m) ? m.every(lit) : lit(m)) batch.children.push(obj);
+    });
+    if (!batch.children.length) return true;
+    const map = this.renderer.shadowMap;
+    const enabled = map.enabled;
+    this.shadowWarmup = 'pending';
+    const finish = () => {
+      this.shadowWarmup = 'ready';
+    };
+    try {
+      this.sun.castShadow = map.enabled = true;
+      const pending = this.prepareStreamedPrograms(batch);
+      if (!pending) {
+        finish();
+        return true;
+      }
+      void pending.then(finish, finish);
+    } finally {
+      // The next live draw selects the unshadowed variants by light count.
+      // Completion only permits a future request; it never changes a view.
+      this.sun.castShadow = false;
+      map.enabled = enabled;
+    }
+    return false;
+  }
   updateShadowFrustum(
     view = this.camera,
     target = this.controls.target,
@@ -1425,7 +1477,10 @@ export class CityEngine {
   ) {
     const detailed =
       !this.compatibleGraphics && this.settings.quality !== 'balanced';
-    const shadows = detailed && view.position.distanceTo(target) < 4500;
+    const shadows =
+      detailed &&
+      view.position.distanceTo(target) < 4500 &&
+      this.shadowProgramsReady();
     // Three invalidates lit material programs when the shadow-casting light
     // count changes. Toggling the renderer alone can leave a shadow sampler
     // pointing at a map already released during an Ultra resolution change.
