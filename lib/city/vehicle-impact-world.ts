@@ -20,8 +20,13 @@ export class VehicleImpactWorld {
   revision = 0;
   private world: TeslaWorld;
   private debrisWorld: TeslaWorld | null = null;
+  private readonly sight = new THREE.Line3();
+  private readonly inverseFall = new THREE.Quaternion();
+  private readonly origin = new THREE.Vector3();
+  private readonly closest = new THREE.Vector3();
   private fallen: {
     group: THREE.Group;
+    crown?: THREE.Mesh<THREE.IcosahedronGeometry>;
     axis: THREE.Vector3;
     elapsed: number;
     prop: ImpactProp;
@@ -149,8 +154,9 @@ export class VehicleImpactWorld {
     );
     trunk.position.y = prop.heightM / 2 + 0.12;
     group.add(trunk);
+    let crown: THREE.Mesh<THREE.IcosahedronGeometry> | undefined;
     if (prop.kind === 'tree') {
-      const crown = new THREE.Mesh(
+      crown = new THREE.Mesh(
         new THREE.IcosahedronGeometry(prop.heightM * 0.22, 0),
         new THREE.MeshStandardMaterial({ color: 0x365235, roughness: 1 }),
       );
@@ -171,11 +177,34 @@ export class VehicleImpactWorld {
     this.debris.add(group);
     this.fallen.push({
       group,
+      crown,
       axis: new THREE.Vector3(d.z, 0, -d.x),
       elapsed: 0,
       prop,
     });
     return true;
+  }
+  // A falling canopy can pass directly through the chase camera. Test the
+  // camera-to-driver segment in crown space, including a lens inside the crown.
+  // Only the render group is cut away. Its rotation and collider stay live.
+  private obscuresDriver(
+    group: THREE.Group,
+    crown: THREE.Mesh<THREE.IcosahedronGeometry>,
+  ) {
+    const nav = this.e.navigation;
+    if (this.e.settings.mode !== 'drive' || !nav?.car.visible) return false;
+    const line = this.sight.set(this.e.camera.position, nav.position);
+    line.end.y += nav.driverEyeHeight;
+    this.inverseFall.copy(group.quaternion).invert();
+    line.start.sub(group.position).applyQuaternion(this.inverseFall);
+    line.end.sub(group.position).applyQuaternion(this.inverseFall);
+    line.start.sub(crown.position).divide(crown.scale);
+    line.end.sub(crown.position).divide(crown.scale);
+    const t = line.closestPointToPointParameter(this.origin, false);
+    if (t > 1) return false; // Keep trees ahead of the vehicle in view.
+    line.at(Math.max(0, t), this.closest);
+    const radius = crown.geometry.parameters.radius + 0.12;
+    return this.closest.lengthSq() <= radius * radius;
   }
   update(dt: number) {
     if (this.disposed) return;
@@ -201,7 +230,8 @@ export class VehicleImpactWorld {
       }
       fall.group.visible =
         this.e.camera.position.distanceToSquared(fall.group.position) <
-        450 * 450;
+          450 * 450 &&
+        (!fall.crown || !this.obscuresDriver(fall.group, fall.crown));
     }
     if (changed) this.rebuildDebris();
   }
