@@ -52,9 +52,35 @@ void test('plaza detail loads only on approach, follows live weather, and return
   assert.equal(requests, 1);
   assert.equal(fallback.visible, true);
   await tick();
-  for (let i = 0; i < 15; i++) layer.update();
+  const plaza = layer.group.getObjectByName('Georgia Street • tree lighting');
+  assert.equal(plaza.children.length, 0);
+  let treeFirst = false;
+  for (let i = 0; i < 320; i++) {
+    layer.update();
+    const tree = plaza.children[0];
+    const replaced = !!plaza.getObjectByName('Vancouver Art Gallery');
+    assert.equal(fallback.visible, !tree);
+    assert.equal(city.uniforms.gallery.value, Number(replaced));
+    assert.ok(layer.blocked(...plazaWorld(...booths[0]), 0.35));
+    if (tree && !replaced) treeFirst = true;
+    if (plaza.getObjectByName('Gallery visitors')) break;
+  }
+  assert.ok(treeFirst);
+  assert.equal(plaza.getObjectByName('Gallery visitors').children.length, 7);
   const facade = layer.group.getObjectByName('Vancouver Art Gallery');
   assert.ok(facade?.visible);
+  const stands = plaza.getObjectsByProperty('name', 'Cedar stand and wares');
+  assert.equal(stands.length, 2);
+  assert.equal(facade.children.length, 5);
+  for (const { geometry } of [...facade.children, ...stands]) {
+    const baseline = geometry.clone();
+    baseline.computeVertexNormals();
+    assert.deepEqual(
+      geometry.attributes.normal.array,
+      baseline.attributes.normal.array,
+    );
+    baseline.dispose();
+  }
   assert.equal(city.uniforms.gallery.value, 1);
   assert.equal(fallback.visible, false);
   let leds;
@@ -106,6 +132,28 @@ void test('plaza detail loads only on approach, follows live weather, and return
   assert.equal(releases, 1);
   assert.equal(city.uniforms.gallery.value, 0);
   assert.equal(city.uniforms.festival.value, 0);
+});
+
+void test('stopping the plaza between the tree and portico releases the tree and cancels the portico', async () => {
+  const { makeGallery } = await import(cityModule('gallery-plaza'));
+  const city = fixture();
+  const gallery = makeGallery(city);
+  city.camera.position.copy(gallery.group.position);
+  for (let i = 0; !gallery.firReady && i < 64; i++) gallery.update(city.camera);
+  assert.ok(gallery.firReady);
+  assert.equal(gallery.facadeReady, false);
+  let released = 0;
+  gallery.group.children[0].children[0].geometry.addEventListener(
+    'dispose',
+    () => released++,
+  );
+  gallery.dispose();
+  gallery.update(city.camera);
+  assert.equal(gallery.firReady, false);
+  assert.equal(released, 1);
+  assert.equal(gallery.group.children.length, 0);
+  assert.equal(gallery.facadeReady, false);
+  city.snowCover.dispose();
 });
 void test('walking shortcut checks a clear arrival before entering and leaves weather and time alone', () => {
   const city = fixture();
@@ -201,4 +249,42 @@ void test('night bounce uses the sampled coat and can be removed after changing 
   material.dispose();
   next.material.dispose();
   city.snowCover.dispose();
+});
+
+test('GPU preparation keeps the original tree and courthouse until each replacement is ready', async () => {
+  const { makeGallery } = await import(cityModule('gallery-plaza'));
+  const city = fixture();
+  const pending = [];
+  city.prepareStreamedPrograms = (part) =>
+    new Promise((resolve) => {
+      assert.equal(part.visible, false);
+      pending.push({ part, resolve });
+    });
+  const plaza = makeGallery(city);
+  city.camera.position.copy(plaza.group.position);
+  const step = () => plaza.update(city.camera);
+  for (let i = 0; i < 75 && !pending.length; i++) step();
+  assert.equal(pending.length, 1);
+  for (let i = 0; i < 8; i++) step();
+  assert.equal(plaza.firReady, false);
+  pending[0].resolve();
+  await tick();
+  step();
+  assert.equal(plaza.firReady, true);
+  assert.equal(pending[0].part.visible, true);
+  for (let i = 0; i < 100 && pending.length < 2; i++) step();
+  assert.equal(pending.length, 2);
+  assert.equal(plaza.facadeReady, false);
+  pending[1].resolve();
+  await tick();
+  step();
+  assert.equal(plaza.facadeReady, true);
+  for (let i = 0; i < 100 && pending.length < 3; i++) step();
+  assert.equal(pending.length, 3);
+  plaza.dispose();
+  pending[2].resolve();
+  await tick();
+  step();
+  assert.equal(plaza.group.children.length, 0);
+  assert.equal(plaza.facadeReady, false);
 });

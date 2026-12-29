@@ -29,6 +29,7 @@ const engine = ast.statements.find(
 );
 const names = [
   'updateShadowFrustum',
+  'shadowProgramsReady',
   'ensureSSAO',
   'applySettings',
   'updateLighting',
@@ -346,4 +347,76 @@ test('weather changes update direct and indirect light, fog, glass, sky and envi
   material.dispose();
   e.sky.geometry.dispose();
   e.sky.material.dispose();
+});
+
+test('light shadow variants track Ultra, Balanced, High and the 4500m orbit threshold', () => {
+  const e = fixture();
+  for (const [quality, enabled] of [
+    ['ultra', true],
+    ['balanced', false],
+    ['high', true],
+    ['balanced', false],
+    ['ultra', true],
+  ]) {
+    e.renderer.shadowMap.needsUpdate = false;
+    e.applySettings({ ...e.settings, qualityMode: 'manual', quality });
+    assert.equal(e.sun.castShadow, enabled);
+    assert.equal(e.renderer.shadowMap.enabled, enabled);
+    if (enabled) assert.ok(e.renderer.shadowMap.needsUpdate);
+  }
+  e.camera.position.copy(e.controls.target).add(new THREE.Vector3(4501, 0, 0));
+  e.updateShadowFrustum();
+  assert.equal(e.sun.castShadow, false);
+  assert.equal(e.renderer.shadowMap.enabled, false);
+  e.camera.position.x -= 2;
+  e.renderer.shadowMap.needsUpdate = false;
+  e.updateShadowFrustum();
+  assert.ok(e.sun.castShadow && e.renderer.shadowMap.enabled);
+  assert.ok(e.renderer.shadowMap.needsUpdate);
+});
+
+test('first close-up queues visible lit programs once and never enables stale shadows after a camera change', async () => {
+  const e = fixture();
+  e.renderReady = true;
+  e.renderer.extensions = { has: () => true };
+  e.renderer.shadowMap.enabled = false;
+  e.sun.castShadow = false;
+  const parent = new THREE.Group();
+  const lit = new THREE.Mesh(
+    new THREE.BoxGeometry(),
+    new THREE.MeshStandardMaterial(),
+  );
+  const hidden = lit.clone();
+  hidden.visible = false;
+  parent.add(lit, hidden, new THREE.Mesh());
+  e.scene.add(parent);
+  let done,
+    calls = 0;
+  e.prepareStreamedPrograms = (group) => {
+    calls++;
+    assert.ok(e.sun.castShadow && e.renderer.shadowMap.enabled);
+    assert.deepEqual(group.children, [lit]);
+    return new Promise((resolve) => {
+      done = resolve;
+    });
+  };
+  e.updateShadowFrustum();
+  e.updateShadowFrustum();
+  assert.equal(lit.parent, parent);
+  assert.equal(calls, 1);
+  assert.equal(e.sun.castShadow, false);
+  assert.equal(e.renderer.shadowMap.enabled, false);
+  e.settings.quality = 'balanced';
+  done();
+  await Promise.resolve();
+  e.updateShadowFrustum();
+  assert.equal(e.sun.castShadow, false);
+  e.settings.quality = 'high';
+  e.updateShadowFrustum();
+  assert.ok(
+    e.sun.castShadow &&
+      e.renderer.shadowMap.enabled &&
+      e.renderer.shadowMap.needsUpdate,
+  );
+  assert.equal(calls, 1);
 });

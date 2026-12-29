@@ -294,9 +294,26 @@ void test('a quality change immediately caps shoppers on the same visible block'
   e.settings.quality = 'high';
   layer.update(cam, selected);
   assert.ok(shade.count > 11);
+  const staged = makeShoppers(e, true);
+  staged.update(cam, []);
+  assert.equal(staged.group.children.length, 0);
+  for (let i = 0; i < 64 && !staged.group.children.length; i++)
+    staged.update(cam, selected);
+  assert.deepEqual(
+    staged.group.children.map((m) => [m.name, m.count, m.instanceMatrix.array]),
+    layer.group.children.map((m) => [m.name, m.count, m.instanceMatrix.array]),
+  );
   e.settings.quality = 'balanced';
   layer.update(cam, selected);
+  staged.update(cam, selected);
   assert.equal(shade.count, 11);
+  assert.equal(staged.group.children.at(-1).count, 11);
+  staged.dispose();
+  const cancelled = makeShoppers(e, true);
+  cancelled.update(cam, selected);
+  cancelled.dispose();
+  cancelled.update(cam, selected);
+  assert.equal(cancelled.group.children.length, 0);
   layer.dispose();
   e.snowCover.dispose();
 });

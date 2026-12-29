@@ -90,6 +90,7 @@ import { createSkyTrainGuidewayUniforms } from './skytrain-guideway-clearance';
 import type { DetailedTrees } from './detailed-trees';
 import { QUALITY, qualityPixelRatio } from './quality';
 import { AutoQualityController } from './auto-quality';
+import { AutoSceneTracker } from './auto-scene';
 import {
   SceneryMotionTracker,
   DetailWorkBudget,
@@ -325,6 +326,7 @@ export class CityEngine {
   private readonly occlusionSubject = new THREE.Vector3();
   settings = { ...DEFAULT_SETTINGS };
   readonly autoQuality = new AutoQualityController();
+  private readonly qualityView = new AutoSceneTracker();
   private autoTimingNeedsAnchor = true;
   private readonly sceneryMotionTracker = new SceneryMotionTracker();
   sceneryMotion: SceneryMotionState | null = null;
@@ -445,7 +447,9 @@ export class CityEngine {
       this.renderer.domElement.dataset.graphics = this.compatibleGraphics
         ? 'compatible'
         : 'hdr';
-      this.renderer.setPixelRatio(this.pixelRatio());
+      this.lastAppliedPixelRatio = this.pixelRatio();
+      if (this.lastAppliedPixelRatio !== 1)
+        this.renderer.setPixelRatio(this.lastAppliedPixelRatio);
       this.renderer.setSize(container.clientWidth, container.clientHeight);
       this.renderer.info.autoReset = false;
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -477,6 +481,7 @@ export class CityEngine {
       this.controls.zoomSpeed = 0.75;
       this.controls.rotateSpeed = 0.65;
       this.controls.addEventListener('start', () => {
+        this.qualityView.gesture(performance.now());
         this.christmas?.releaseSanta();
         this.transition = null;
       });
@@ -530,7 +535,7 @@ export class CityEngine {
         this.trafficGroup,
       );
       this.sun.position.set(-2500, 3600, 1400);
-      this.sun.castShadow = true;
+      this.sun.castShadow = this.renderer.shadowMap.enabled;
       Object.assign(this.sun.shadow.camera, {
         left: -2700,
         right: 2700,
@@ -546,14 +551,19 @@ export class CityEngine {
       this.scene.background = new THREE.Color(0xbdd9e3);
       this.scene.fog = new THREE.FogExp2(0xbdd9e3, 0.000027);
       this.flyTo('overview', false);
+      const logicalSize = new THREE.Vector2();
       this.resizeObserver = new ResizeObserver(() => {
         if (this.disposed || this.contextLost) return;
         const w = container.clientWidth,
           h = container.clientHeight;
-        this.camera.aspect = w / h;
-        this.camera.updateProjectionMatrix();
-        this.renderer.setSize(w, h);
-        this.composer?.setSize(w, h);
+        if (!w || !h) return;
+        this.renderer.getSize(logicalSize);
+        if (logicalSize.x !== w || logicalSize.y !== h) {
+          this.camera.aspect = w / h;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(w, h);
+          this.composer?.setSize(w, h);
+        }
         this.resizeQuality();
       });
       this.resizeObserver.observe(container);
@@ -1191,7 +1201,7 @@ export class CityEngine {
         this.scene,
         this.ssao,
         this.fxaa,
-        this.settings.quality !== 'balanced',
+        this.renderer.shadowMap.enabled,
       );
     }
     performance.mark('atlas.warmup-end');
@@ -1386,6 +1396,9 @@ export class CityEngine {
     this.autoTimingNeedsAnchor = !foreground || frameMs <= 0;
     const previous = this.autoQuality.snapshot();
     const decision = this.autoQuality.observe({
+      scene: this.overview
+        ? undefined
+        : this.qualityView.sample(this, mode, time),
       nowMs: time,
       frameMs: sampledFrameMs,
       mode,
@@ -1405,12 +1418,78 @@ export class CityEngine {
       this.resizeQuality();
     }
   }
+  private shadowWarmup?: 'pending' | 'ready';
+  private shadowProgramsReady() {
+    if (
+      !this.renderReady ||
+      this.overview ||
+      this.sun.castShadow ||
+      this.shadowWarmup === 'ready'
+    )
+      return true;
+    if (this.shadowWarmup === 'pending') return false;
+    if (!this.renderer.extensions.has('KHR_parallel_shader_compile'))
+      return true;
+
+    // The first close High view changes the lighting program of practically
+    // every lit surface. Queue the links together before any draw requests
+    // uniforms. Borrow visible leaf meshes without cloning or reparenting.
+    const batch = new THREE.Group();
+    const lit = (material: THREE.Material) =>
+      material instanceof THREE.MeshStandardMaterial ||
+      material instanceof THREE.MeshLambertMaterial ||
+      material instanceof THREE.MeshPhongMaterial ||
+      material instanceof THREE.MeshToonMaterial ||
+      material instanceof THREE.ShadowMaterial ||
+      (material instanceof THREE.ShaderMaterial && material.lights);
+    this.scene.traverseVisible((obj) => {
+      if (!(obj instanceof THREE.Mesh) || obj.children.length) return;
+      const m = obj.material;
+      if (Array.isArray(m) ? m.every(lit) : lit(m)) batch.children.push(obj);
+    });
+    if (!batch.children.length) return true;
+    const map = this.renderer.shadowMap;
+    const enabled = map.enabled;
+    this.shadowWarmup = 'pending';
+    const finish = () => {
+      this.shadowWarmup = 'ready';
+    };
+    try {
+      this.sun.castShadow = map.enabled = true;
+      const pending = this.prepareStreamedPrograms(batch);
+      if (!pending) {
+        finish();
+        return true;
+      }
+      void pending.then(finish, finish);
+    } finally {
+      // The next live draw selects the unshadowed variants by light count.
+      // Completion only permits a future request; it never changes a view.
+      this.sun.castShadow = false;
+      map.enabled = enabled;
+    }
+    return false;
+  }
   updateShadowFrustum(
     view = this.camera,
     target = this.controls.target,
     mode = this.settings.mode,
   ) {
-    if (this.compatibleGraphics || this.settings.quality === 'balanced') return;
+    const detailed =
+      !this.compatibleGraphics && this.settings.quality !== 'balanced';
+    const shadows =
+      detailed &&
+      view.position.distanceTo(target) < 4500 &&
+      this.shadowProgramsReady();
+    // Three invalidates lit material programs when the shadow-casting light
+    // count changes. Toggling the renderer alone can leave a shadow sampler
+    // pointing at a map already released during an Ultra resolution change.
+    const map = this.renderer.shadowMap;
+    if (this.sun.castShadow !== shadows || map.enabled !== shadows) {
+      this.sun.castShadow = map.enabled = shadows;
+      map.needsUpdate = shadows;
+    }
+    if (!detailed) return;
     const direction = this.sun.position.clone().sub(this.sun.target.position);
     const coverage = shadowCoverage({
       mode: this.tesla?.active
@@ -1612,14 +1691,6 @@ export class CityEngine {
     if (this.settings.traffic)
       this.traffic?.vehicleAssets.prepareRender(this.camera);
     this.renderer.info.reset();
-    const shadows =
-      !this.compatibleGraphics &&
-      this.settings.quality !== 'balanced' &&
-      this.camera.position.distanceTo(this.controls.target) < 4500;
-    if (shadows !== this.renderer.shadowMap.enabled) {
-      this.renderer.shadowMap.enabled = shadows;
-      this.renderer.shadowMap.needsUpdate = shadows;
-    }
     const ao =
       !this.compatibleGraphics &&
       this.settings.quality !== 'balanced' &&
@@ -1709,8 +1780,11 @@ export class CityEngine {
     this.travelOcclusion?.refresh([group]);
   }
   prepareStationPrograms(group: THREE.Group) {
+    return this.prepareStreamedPrograms(group);
+  }
+  prepareStreamedPrograms(group: THREE.Object3D) {
     // The initial city compile already covers stations present at startup.
-    // Later stations need the same lighting and output target as the next
+    // Later arrivals need the same lighting and output target as the next
     // composer pass before the first visible draw can request uniforms.
     if (!this.renderReady || this.disposed || this.contextLost) return;
     return withRendererState(this.renderer, () => {
@@ -1725,11 +1799,21 @@ export class CityEngine {
     });
   }
   prepareScenePrograms(subject: THREE.Object3D = this.scene) {
-    return prepareScenePrograms(this.renderer, subject, this.camera, {
-      targetScene: this.scene,
-      pollBudgetMs: this.overview ? 5 : undefined,
-      signal: this.loadAbort.signal,
-      unavailable: () => this.disposed || this.contextLost,
+    const compile = () =>
+      prepareScenePrograms(this.renderer, subject, this.camera, {
+        targetScene: this.scene,
+        pollBudgetMs:
+          subject !== this.scene ? 3 : this.overview ? 5 : undefined,
+        signal: this.loadAbort.signal,
+        unavailable: () => this.disposed || this.contextLost,
+      });
+    // A streamed train will be drawn into the HDR buffer. Compiling it for
+    // the canvas here would leave the actual variant cold on its first draw.
+    const buffer = this.composer?.readBuffer;
+    if (subject === this.scene || !buffer) return compile();
+    return withRendererState(this.renderer, () => {
+      this.renderer.setRenderTarget(buffer);
+      return compile();
     });
   }
   onLand(x: number, z: number) {
@@ -2086,6 +2170,7 @@ export class CityEngine {
         toTarget: target,
       };
     else {
+      this.qualityView?.cut();
       // Drain the old pan/rotation inertia before a direct jump. Otherwise
       // OrbitControls keeps displacing the newly selected district every frame.
       if (this.overview && this.controls.enableDamping) {
@@ -2379,10 +2464,6 @@ export class CityEngine {
     this.vegetation.visible = settings.trees;
     this.controls.autoRotate = settings.autoRotate;
     this.resizeQuality();
-    this.renderer.shadowMap.enabled =
-      !this.compatibleGraphics &&
-      this.settings.quality !== 'balanced' &&
-      this.camera.position.distanceTo(this.controls.target) < 4500;
     this.controls.autoRotateSpeed = 0.5;
     this.trafficGroup.visible = settings.traffic;
     if (this.railway) this.railway.group.visible = settings.trains;
@@ -2975,6 +3056,7 @@ export class CityEngine {
   destroy() {
     document.removeEventListener('visibilitychange', this.visibilityChange);
     if (this.disposed) return;
+    this.autoQuality?.flush?.();
     if (process.env.VANCOUVER_VISUAL_QA === '1') {
       this.startupQA?.dispose();
     }

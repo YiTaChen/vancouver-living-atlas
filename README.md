@@ -143,9 +143,12 @@ Choose quality under **Layers → Visual quality**:
 
 | Setting | Intended experience |
 | --- | --- |
+| **Auto** | Default. New views start at Balanced. Only sustained headroom in the complete city can restore resolution in steps and enable High detail. |
 | **Balanced** | Reduced decoration and rendering cost; the default geometry profile on mobile. |
-| **High detail** | Desktop default, with nearby façade and tree detail. |
+| **High detail** | Nearby façade and tree detail on supported devices. |
 | **Ultra detail** | Richer nearby landmarks, trees and façades, with higher resolution on supported renderers. |
+
+Auto holds ordinary quality changes during camera gestures, with a fallback for sustained severe overload. It can reuse a verified setting when you revisit a view. The browser keeps up to 48 coarse scene profiles locally for seven days, grouped by screen size, view, travel mode, time of day and visible layers. Manual settings bypass these hints.
 
 Phones and tablets also use a **compatible rendering path** that avoids the HDR post-processing chain and caps physical rendering resolution. Desktop can force it with `?graphics=compatible`. [Mobile rendering changes and validation](docs/visual-quality/mobile-compatible/README.md).
 

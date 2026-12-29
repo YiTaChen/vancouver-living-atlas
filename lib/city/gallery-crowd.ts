@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { makeWalker } from './assets/walker';
 import { booths } from './gallery-site';
+import { finishSteps } from './startup-steps';
 
 type Pose = 'photo' | 'cocoa' | 'watch' | 'point' | 'chat' | 'stroll' | 'shop';
 type Guest = [Pose, number, number, number, number, number, number];
@@ -272,8 +273,43 @@ function reach(arm: T.Object3D, side: number, target: T.Vector3) {
 // The same detailed faces, profile shoes and joints as street navigation.
 // Bake clothing and poses once, then instance them across the plaza.
 export function visitorModel(pose: Pose, compact: boolean) {
-  const female = pose === 'cocoa' || pose === 'watch' || pose === 'shop';
-  const { group } = makeWalker(female && !compact ? 'female' : 'male');
+  return finishSteps(visitorModelSteps([pose], compact)).get(pose)!;
+}
+
+// Reuse the two rigid walker masters only for this build. Cloning the
+// hierarchy keeps joint transforms private while sharing the CPU source data.
+export function* visitorModelSteps(poses: Iterable<Pose>, compact: boolean) {
+  const bases = new Map<string, T.Group>();
+  const models = new Map<Pose, T.BufferGeometry>();
+  let complete = false;
+  try {
+    for (const pose of poses) {
+      const female = pose === 'cocoa' || pose === 'watch' || pose === 'shop';
+      const key = female && !compact ? 'female' : 'male';
+      let base = bases.get(key);
+      if (!base) {
+        base = makeWalker(key).group;
+        bases.set(key, base);
+        yield;
+      }
+      const geometry = yield* bakeVisitor(base.clone(), pose, compact, female);
+      models.set(pose, geometry);
+      geometry.computeBoundingSphere();
+      yield;
+    }
+    complete = true;
+    return models;
+  } finally {
+    if (!complete) for (const geometry of models.values()) geometry.dispose();
+  }
+}
+
+function* bakeVisitor(
+  group: T.Group,
+  pose: Pose,
+  compact: boolean,
+  female: boolean,
+) {
   const body = group.getObjectByName('Jacket, shoulders and backpack')!;
   const head = group.getObjectByName('Face and hair')!;
   const coat = 0x2c6c70,
@@ -494,17 +530,30 @@ export function visitorModel(pose: Pose, compact: boolean) {
       ).rotation.x = -s * 0.51;
   }
 
-  const indices: number[] = [],
-    p: number[] = [],
-    n: number[] = [],
-    colors: number[] = [],
-    parts: number[] = [],
-    limbs: number[] = [];
+  yield;
+  const pieces: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = [];
+  let vertices = 0,
+    size = 0;
+  group.traverseVisible((o) => {
+    if (!walkerMesh(o)) return;
+    pieces.push(o);
+    vertices += o.geometry.attributes.position.count;
+    size += o.geometry.index?.count ?? o.geometry.attributes.position.count;
+  });
+  const indices =
+    vertices > 65535 ? new Uint32Array(size) : new Uint16Array(size);
+  const p = new Float32Array(vertices * 3),
+    n = new Float32Array(vertices * 3),
+    colors = new Float32Array(vertices * 3),
+    parts = new Float32Array(vertices),
+    limbs = pose === 'stroll' ? new Float32Array(vertices) : undefined;
   const v = new T.Vector3(),
     normal = new T.Matrix3();
   group.updateMatrixWorld();
-  group.traverseVisible((o) => {
-    if (!walkerMesh(o)) return;
+  let at = 0,
+    next = 0,
+    checkpoint = 3072;
+  for (const o of pieces) {
     const g: T.BufferGeometry = o.geometry;
     const rgb = o.material.color as T.Color;
     const id = rgb.getHex();
@@ -528,36 +577,35 @@ export function visitorModel(pose: Pose, compact: boolean) {
       : /thigh|shin|shoe/.test(bone)
         ? side
         : 0;
-    const first = p.length / 3;
+    const first = at;
     const count = g.index?.count ?? g.attributes.position.count;
     for (let i = 0; i < count; i++)
-      indices.push(first + (g.index?.getX(i) ?? i));
+      indices[next++] = first + (g.index?.getX(i) ?? i);
     for (let k = 0; k < g.attributes.position.count; k++) {
       v.fromBufferAttribute(g.attributes.position, k).applyMatrix4(
         o.matrixWorld,
       );
-      p.push(v.x, v.y, v.z);
+      v.toArray(p, at * 3);
       v.fromBufferAttribute(g.attributes.normal, k).applyNormalMatrix(normal);
-      n.push(v.x, v.y, v.z);
-      colors.push(color.r, color.g, color.b);
-      parts.push(color === rgb ? fabric : 0);
-      if (pose === 'stroll') limbs.push(limb);
+      v.toArray(n, at * 3);
+      color.toArray(colors, at * 3);
+      parts[at] = color === rgb ? fabric : 0;
+      if (limbs) limbs[at] = limb;
+      at++;
     }
-  });
-  group.traverse((o) => {
-    if (walkerMesh(o)) {
-      o.geometry.dispose();
-      o.material.dispose();
+    if (at >= checkpoint) {
+      yield;
+      checkpoint = at + 3072;
     }
-  });
+  }
+  // Only this baked geometry is rendered. Source meshes never reach the GPU.
   const result = new T.BufferGeometry();
-  result.setIndex(indices);
-  result.setAttribute('position', new T.Float32BufferAttribute(p, 3));
-  result.setAttribute('normal', new T.Float32BufferAttribute(n, 3));
-  result.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-  result.setAttribute('fabric', new T.Float32BufferAttribute(parts, 1));
-  if (limbs.length)
-    result.setAttribute('limb', new T.Float32BufferAttribute(limbs, 1));
+  result.setIndex(new T.BufferAttribute(indices, 1));
+  result.setAttribute('position', new T.BufferAttribute(p, 3));
+  result.setAttribute('normal', new T.BufferAttribute(n, 3));
+  result.setAttribute('color', new T.BufferAttribute(colors, 3));
+  result.setAttribute('fabric', new T.BufferAttribute(parts, 1));
+  if (limbs) result.setAttribute('limb', new T.BufferAttribute(limbs, 1));
   return result;
 }
 
@@ -636,6 +684,12 @@ export function visitorFabric() {
 }
 
 export function makeVisitors(layout?: 'market' | boolean): T.Group {
+  return finishSteps(visitorSteps(layout));
+}
+
+export function* visitorSteps(
+  layout?: 'market' | boolean,
+): Generator<void, T.Group> {
   const market = layout === 'market';
   const compact =
     typeof layout === 'boolean'
@@ -652,11 +706,12 @@ export function makeVisitors(layout?: 'market' | boolean): T.Group {
     anchor.scale.setScalar(size);
     return anchor;
   });
-  const { fabric, time, glow } = visitorFabric();
   const poses = new Set(guests.map(([type]) => type));
+  const models = yield* visitorModelSteps(poses, compact);
+  const { fabric, time, glow } = visitorFabric();
   const batches = [...poses].map((pose) => {
     const slots = guests.flatMap(([type], i) => (type === pose ? [i] : []));
-    const geometry = visitorModel(pose, compact);
+    const geometry = models.get(pose)!;
     const moving = pose === 'stroll';
     const mesh = new T.InstancedMesh(
       geometry,

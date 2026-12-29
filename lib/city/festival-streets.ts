@@ -108,7 +108,7 @@ export function makeStreets(e: CityEngine) {
         void import('./festival-shoppers')
           .then(({ makeShoppers }) => {
             if (disposed) return;
-            shoppers = makeShoppers(e);
+            shoppers = makeShoppers(e, true);
             group.add(shoppers.group);
           })
           .catch((error) => {

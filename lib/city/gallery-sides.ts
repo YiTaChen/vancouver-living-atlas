@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { finishSteps } from './startup-steps';
+import { festivalNormals } from './festival-steps';
 
 const tau = Math.PI * 2;
 const fir = [0x164738, 0x28664f, 0x1c5643, 0x36745b];
@@ -50,16 +52,18 @@ class Parts {
     obj.updateMatrix();
     const start = this.vertices.length / 3;
     const p = g.attributes.position;
+    this.rgb.setHex(tint);
     for (let i = 0; i < p.count; i++) {
       const v = this.point.fromBufferAttribute(p, i).applyMatrix4(obj.matrix);
-      this.vertex(v.x, v.y, v.z, tint);
+      this.vertices.push(v.x, v.y, v.z);
+      this.colors.push(this.rgb.r, this.rgb.g, this.rgb.b);
     }
     const index = g.index;
     for (let i = 0; i < (index?.count ?? p.count); i++)
       this.indices.push(start + (index ? index.getX(i) : i));
   }
 
-  geometry() {
+  *geometry() {
     const geometry = new T.BufferGeometry();
     geometry.setAttribute(
       'position',
@@ -70,7 +74,8 @@ class Parts {
       new T.Float32BufferAttribute(this.colors, 3),
     );
     geometry.setIndex(this.indices);
-    geometry.computeVertexNormals();
+    yield* festivalNormals(geometry);
+    geometry.computeBoundingSphere();
     return geometry;
   }
 }
@@ -206,6 +211,10 @@ function lettering(cocoa: boolean) {
 
 /** Art Gallery plaza concessions. Metres, origin on ground, counter faces +Z. */
 export function makeBooth(side: number) {
+  return finishSteps(boothSteps(side));
+}
+
+export function* boothSteps(side: number): Generator<void, T.Group> {
   const cocoa = side < 0;
   const group = new T.Group();
   group.name = cocoa ? 'Gallery • hot chocolate' : 'Gallery • seasonal market';
@@ -265,6 +274,7 @@ export function makeBooth(side: number) {
     [-2.23, -1.43],
   ];
   for (let face = 0; face < 4; face++) {
+    yield;
     const [x0, z0] = corners[face],
       [x1, z1] = corners[(face + 1) % 4];
     const scallops = face % 2 ? 7 : 11;
@@ -336,6 +346,7 @@ export function makeBooth(side: number) {
   }
 
   // Interlocking planks, brass corner guards, deep back wall and cedar shelves.
+  yield;
   box(timber, 0, 0.085, 0, 3.63, 0.17, 2.5);
   box(0x42271d, 0, 1.4, -1.18, 3.48, 2.62, 0.08);
   for (let i = 0; i < 22; i++) {
@@ -367,6 +378,7 @@ export function makeBooth(side: number) {
   }
   for (const z of [0.078, 0.62]) box(timber, 0, 2.678, z, 3.46, 0.099, 0.09);
   for (const sign of [-1, 1]) {
+    yield;
     box(timber, sign * 0.86, 0.67, -1.284, 1.84, 0.084, 0.06, sign * 0.469);
     body.part(
       pearl,
@@ -450,8 +462,7 @@ export function makeBooth(side: number) {
   box(gold, 0, 2.54, 1.518, 2.498, 0.572, 0.012);
   box(gold, 0, 1.836, -1.067, 1.53, 0.81, 0.058);
   box(gold, 0, 0.58, 1.2, 1.071, 0.552, 0.04);
-  const signs = lettering(cocoa);
-  if (signs) group.add(signs);
+  yield;
 
   // Swags composed of paired cedar sprays, berries, ribbon knots and warm bulbs.
   function swag(
@@ -485,6 +496,7 @@ export function makeBooth(side: number) {
     }
   }
   for (const sign of [-1, 1]) {
+    yield;
     swag(sign < 0 ? -1.79 : 0, 1.79, 0.91, 1.395, 0.235, 28);
     swag(sign < 0 ? -2.14 : 1.27, 0.87, 2.7, 1.49, 0.156, 15);
     const x = sign * 1.74;
@@ -574,8 +586,11 @@ export function makeBooth(side: number) {
     body.part(branch, ivory, x, top + 0.189, z, 0.074, 0.193, 0.074);
     bulb(x, top + 0.28, z, 0.034);
   }
+  yield;
   planter(-2.048, 1.18, cocoa ? 1.36 : 1.12);
+  yield;
   planter(2.048, 1.18, cocoa ? 1.06 : 1.49);
+  yield;
 
   function gift(
     x: number,
@@ -632,6 +647,7 @@ export function makeBooth(side: number) {
             i + row * 2 + (sign < 0 ? 1 : 0),
           );
       }
+  yield;
   if (cocoa) {
     for (const x of [-1.42, -0.99]) {
       round(timber, x, 1.116, 1.019, 0.17, 0.09);
@@ -758,7 +774,17 @@ export function makeBooth(side: number) {
     bulb(i * 0.184, 2.635 - h, 0.078, 0.041);
   }
 
-  function finish(parts: Parts, name: string) {
+  // Create the label texture and render materials only at commit, so a
+  // cancelled booth never leaves a partial sign or a detached canvas.
+  yield;
+  const bodyGeometry = yield* body.geometry();
+  yield;
+  const roofGeometry = yield* cloth.geometry();
+  const bulbGeometry = yield* light.geometry();
+  yield;
+  const signs = lettering(cocoa);
+  if (signs) group.add(signs);
+  function finish(geometry: T.BufferGeometry, name: string) {
     const warmth = { value: 0 };
     const material = new T.MeshStandardMaterial({
       vertexColors: true,
@@ -801,19 +827,19 @@ export function makeBooth(side: number) {
         `,
         );
     };
-    const mesh = new T.Mesh(parts.geometry(), material);
+    const mesh = new T.Mesh(geometry, material);
     mesh.name = name;
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
     return warmth;
   }
-  const wood = finish(body, 'Cedar stand and wares');
-  const roof = finish(cloth, 'Tensioned canvas');
+  const wood = finish(bodyGeometry, 'Cedar stand and wares');
+  const roof = finish(roofGeometry, 'Tensioned canvas');
   const lights = new T.MeshBasicMaterial({
     vertexColors: true,
     toneMapped: false,
   });
-  group.add(new T.Mesh(light.geometry(), lights));
+  group.add(new T.Mesh(bulbGeometry, lights));
   const points = new T.BufferGeometry();
   points.setAttribute('position', new T.Float32BufferAttribute(glow, 3));
   const strength = { value: 0.21 };

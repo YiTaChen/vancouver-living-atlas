@@ -11,6 +11,11 @@ export interface SceneProgramPreparationOptions {
   timeoutMs?: number;
 }
 
+// Three links a native handle once. Recompiling a variant or restoring the
+// context creates a new handle. Remember successes only, so an arriving train
+// can share pending links without querying every warmed city program again.
+const linkedPrograms = new WeakSet<WebGLProgram>();
+
 /** Compile through Three's public API, then wait on a snapshot of native program
  * handles. Streamed assets may dispose their materials during this wait. Such
  * deleted programs are no longer needed and cannot invalidate another program's
@@ -36,12 +41,17 @@ export async function prepareScenePrograms(
   renderer.compile(scene, camera, options.targetScene);
   if (unavailable()) throw aborted();
   const pending = new Map<WebGLProgram, string>();
+  const owners = options.onlyNew
+    ? new Map<WebGLProgram, { program: unknown }>()
+    : undefined;
   // Copy native handles now: Three's program wrapper clears .program on destroy.
   // The renderer.info array itself also changes as streaming releases resources.
   for (const entry of renderer.info.programs ?? []) {
     const program = entry.program as WebGLProgram | undefined;
-    if (program && !previous?.has(program))
+    if (program && !previous?.has(program) && !linkedPrograms.has(program)) {
       pending.set(program, entry.name || `program ${entry.id}`);
+      owners?.set(program, entry);
+    }
   }
   if (!pending.size) return;
   const extension = gl.getExtension('KHR_parallel_shader_compile');
@@ -86,7 +96,15 @@ export async function prepareScenePrograms(
           if (!first && performance.now() >= until) break;
           unvisited--;
           first = false;
-          if (!gl.isProgram(program)) {
+          // Another preparation may have verified this link since our snapshot.
+          // For a new private batch Three clears the wrapper on deletion.
+          // isProgram can block behind *all* outstanding GPU work. Check
+          // asynchronous KHR completion before synchronizing that handle.
+          const owner = extension && owners?.get(program);
+          if (
+            linkedPrograms.has(program) ||
+            (owner ? owner.program !== program : !gl.isProgram(program))
+          ) {
             pending.delete(program);
             continue;
           }
@@ -98,12 +116,17 @@ export async function prepareScenePrograms(
             pending.set(program, label);
             continue;
           }
+          if (owner && !gl.isProgram(program)) {
+            pending.delete(program);
+            continue;
+          }
           if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
             const log = gl.getProgramInfoLog(program)?.trim().slice(0, 2000);
             throw new Error(
               `Scene shader link failed (${label})${log ? `: ${log}` : ''}`,
             );
           }
+          linkedPrograms.add(program);
           pending.delete(program);
         }
         if (!pending.size) {

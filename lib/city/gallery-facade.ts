@@ -1,5 +1,7 @@
 import * as T from 'three';
 import facade from './gallery-facade.json';
+import { finishSteps } from './startup-steps';
+import { festivalNormals } from './festival-steps';
 
 // Finish order matches the packed placements in tools/season/gallery.py.
 const finishes = [
@@ -154,6 +156,10 @@ function materialFor(finish: number, night: { value: number }) {
 
 /** Georgia Street portico, centred at the foot of the north wall, +Z out. */
 export function makeFacade(): T.Group {
+  return finishSteps(facadeSteps());
+}
+
+export function* facadeSteps(): Generator<void, T.Group> {
   const group = new T.Group();
   group.name = 'Vancouver Art Gallery';
   const night = { value: 0 };
@@ -167,41 +173,74 @@ export function makeFacade(): T.Group {
   // Expand the reusable Blender masters once and batch by finish.
   // Placements use millimetres and milliradians; XYZ Euler in Blender
   // corresponds to ZYX in Three.
-  for (let finish = 0; finish < finishes.length; finish++) {
-    const positions: number[] = [],
-      colors: number[] = [],
-      indices: number[] = [];
-    for (let i = 0; i < parts.length; i += 12) {
-      if (parts[i + 1] !== finish) continue;
-      const [xyz, triangles] = geometry[parts[i]];
-      tint.setHex(parts[i + 2]);
-      matrix.position.fromArray(parts, i + 3).multiplyScalar(0.001);
-      matrix.scale.fromArray(parts, i + 6).multiplyScalar(0.000001);
-      matrix.rotation.set(
-        parts[i + 9] * 0.001,
-        parts[i + 10] * 0.001,
-        parts[i + 11] * 0.001,
-        'ZYX',
-      );
-      matrix.updateMatrix();
-      const start = positions.length / 3;
-      for (let j = 0; j < xyz.length; j += 3) {
-        point.fromArray(xyz, j).applyMatrix4(matrix.matrix);
-        positions.push(point.x, point.y, point.z);
-        colors.push(tint.r, tint.g, tint.b);
+  let complete = false;
+  try {
+    for (let finish = 0; finish < finishes.length; finish++) {
+      let size = 0,
+        count = 0;
+      for (let i = 0; i < parts.length; i += 12) {
+        if (parts[i + 1] !== finish) continue;
+        const [xyz, triangles] = geometry[parts[i]];
+        size += xyz.length;
+        count += triangles.length;
       }
-      for (const k of triangles) indices.push(start + k);
+      const positions = new Float32Array(size);
+      const colors = new Float32Array(size);
+      const indices =
+        size / 3 > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+      let p = 0,
+        t = 0,
+        next = 12288;
+      for (let i = 0; i < parts.length; i += 12) {
+        if (parts[i + 1] !== finish) continue;
+        const [xyz, triangles] = geometry[parts[i]];
+        tint.setHex(parts[i + 2]);
+        matrix.position.fromArray(parts, i + 3).multiplyScalar(0.001);
+        matrix.scale.fromArray(parts, i + 6).multiplyScalar(0.000001);
+        matrix.rotation.set(
+          parts[i + 9] * 0.001,
+          parts[i + 10] * 0.001,
+          parts[i + 11] * 0.001,
+          'ZYX',
+        );
+        matrix.updateMatrix();
+        const start = p / 3;
+        for (let j = 0; j < xyz.length; j += 3) {
+          point.fromArray(xyz, j).applyMatrix4(matrix.matrix);
+          point.toArray(positions, p);
+          tint.toArray(colors, p);
+          p += 3;
+        }
+        for (const k of triangles) indices[t++] = start + k;
+        if (p >= next) {
+          yield;
+          next = p + 12288;
+        }
+      }
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(positions, 3));
+      g.setAttribute('color', new T.BufferAttribute(colors, 3));
+      g.setIndex(new T.BufferAttribute(indices, 1));
+      yield* festivalNormals(g);
+      const mesh = new T.Mesh(g, materialFor(finish, night));
+      mesh.name = finishes[finish][0];
+      mesh.receiveShadow = true;
+      mesh.castShadow = finish === 0 || finish === 3;
+      group.add(mesh);
+      yield;
+      g.computeBoundingSphere();
+      yield;
     }
-    const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-    g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-    g.setIndex(indices);
-    g.computeVertexNormals();
-    const mesh = new T.Mesh(g, materialFor(finish, night));
-    mesh.name = finishes[finish][0];
-    mesh.receiveShadow = true;
-    mesh.castShadow = finish === 0 || finish === 3;
-    group.add(mesh);
+    complete = true;
+    return group;
+  } finally {
+    if (!complete) {
+      for (const mesh of group.children) {
+        if (!(mesh instanceof T.Mesh)) continue;
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      group.clear();
+    }
   }
-  return group;
 }

@@ -52,7 +52,6 @@ export class StartupOverview {
   private renderedFrames = 0;
   private previousOrbitFrame = 0;
   private sampleDrawAt = 0;
-  private probeUntil = 0;
   private night = 0;
   private baseBuildings: number;
   private baseTrees: number;
@@ -502,14 +501,12 @@ export class StartupOverview {
         this.sampleDrawAt && this.tile
           ? frameStart - this.sampleDrawAt
           : undefined,
-        !this.travel.mode && !this.held.size && frameStart - this.inputAt > 500,
         mode,
         this.city.compatibleGraphics ? 'balanced' : 'high',
       )
     ) {
       settings.quality = autoQuality.snapshot().quality;
       this.city.resizeQuality();
-      this.probeUntil = -1;
       this.changed = true;
       performance.mark('atlas.auto-opening.' + autoQuality.snapshot().reason);
     }
@@ -545,22 +542,6 @@ export class StartupOverview {
       performance.now() - frameStart < 5
     )
       this.city.architecturalDetails?.update(false, true);
-    // Once per opening, sample real local frames for a short interval.
-    // A 20 Hz on-demand water redraw alone cannot expose sustained GPU load.
-    if (
-      this.probeUntil !== -1 &&
-      this.visual &&
-      this.regions.active &&
-      settings.qualityMode === 'auto' &&
-      settings.quality === 'balanced' &&
-      !this.city.compatibleGraphics &&
-      !this.travel.mode &&
-      !this.held.size
-    ) {
-      if (!this.probeUntil) this.probeUntil = frameStart + 850;
-      if (frameStart < this.probeUntil) this.changed = true;
-      else this.probeUntil = -1;
-    }
     if (this.travel.mode && this.tile && this.visual)
       this.travel.surface(this.regions.pavements(this.priorityTarget));
     const snowfall = this.city.season.snow && this.city.season.snowfall > 0;

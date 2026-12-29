@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import type { CityEngine } from './engine';
+import { CanopyMotion } from './assets/tree-canopy';
 
 // One extra RGBA16F + depth attachment, at most 36 MiB. The live layers
 // still go through the same full-size lighting, output and FXAA passes.
@@ -11,6 +12,8 @@ export class OrbitRenderPass extends RenderPass {
   private disabled = false;
   private view = new T.Matrix4();
   private projection = new T.Matrix4();
+  private previousPose = false;
+  private moved = false;
   private valid = false;
   private light = -1;
   private accumulation = -1;
@@ -29,15 +32,18 @@ export class OrbitRenderPass extends RenderPass {
     camera.updateMatrixWorld();
     // Compare at GPU precision. Damping leaves round-off in the double
     // precision camera transform even after the projected view has settled.
-    let same = this.projection.equals(camera.projectionMatrix);
+    const sameProjection = this.projection.equals(camera.projectionMatrix);
+    let sameView = true;
     const view = camera.matrixWorldInverse.elements;
     for (let i = 0; i < 16; i++) {
       const value = Math.fround(view[i]);
-      if (value !== this.view.elements[i]) same = false;
+      if (value !== this.view.elements[i]) sameView = false;
       this.view.elements[i] = value;
     }
     this.projection.copy(camera.projectionMatrix);
-    return same;
+    this.moved = this.previousPose && !sameView;
+    this.previousPose = true;
+    return sameProjection && sameView;
   }
 
   override render(...args: Parameters<RenderPass['render']>) {
@@ -64,6 +70,7 @@ export class OrbitRenderPass extends RenderPass {
       target.width * target.height > MAX_PIXELS
     ) {
       this.valid = false;
+      this.previousPose = false;
       return super.render(...args);
     }
 
@@ -76,15 +83,37 @@ export class OrbitRenderPass extends RenderPass {
       streetOrder = roads.renderOrder,
       treeOrder = trees.renderOrder,
       buildingOrder = buildings.renderOrder;
+    let crowns: CanopyMotion | undefined;
     try {
       for (const group of this.base) group.renderOrder = -1000;
       water.depthFunc = T.LessDepth;
-      if (this.disabled || city.transition || !this.stationary()) {
+      if (this.disabled || city.transition) {
+        this.previousPose = false;
         this.valid = false;
+        return super.render(...args);
+      }
+      if (!this.stationary()) {
+        this.valid = false;
+        // Never put a motion frame into the reusable colour/depth surface.
+        // Use consecutive view matrices: the velocity tracker ignores large
+        // displacements, common on a fast drag several kilometres overhead.
+        const motion = city.sceneryMotion;
+        if (
+          this.moved &&
+          trees.visible &&
+          city.settings.qualityMode === 'auto' &&
+          motion?.auto &&
+          motion.mode === 'orbit' &&
+          motion.altitudeM > 1800
+        ) {
+          crowns = CanopyMotion.forGroup(trees);
+          crowns?.begin(this.camera, target.height);
+        }
         return super.render(...args);
       }
       if (!this.draw(renderer, target)) return super.render(...args);
     } finally {
+      crowns?.restore();
       terrain.renderOrder = landOrder;
       roads.renderOrder = streetOrder;
       trees.renderOrder = treeOrder;
