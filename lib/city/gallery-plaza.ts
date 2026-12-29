@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
 import { facadeSteps } from './gallery-facade';
-import { advanceFestival } from './festival-steps';
+import { advanceFestival, warmFestival } from './festival-steps';
 import { makeGroveTree } from './gallery-grove';
 import { makeRail } from './gallery-rail';
 import { visitorSteps } from './gallery-crowd';
@@ -78,20 +78,27 @@ export function makeGallery(e: CityEngine) {
   function* populate(): Generator<true | void, void> {
     const fir = yield* festivalFirSteps(true, night, snow, seconds, screen);
     group.add(fir, detail);
+    yield* warmFestival(e, fir);
     updates.push(fir.userData.updateNight);
     firReady = true;
     e.renderer.shadowMap.needsUpdate = true;
     yield true;
-    facade = yield* facadeSteps();
-    facade.position.set(0, floor(0, wall + 13.6) - 0.035, wall);
-    e.snowCover.watch(facade);
-    group.add(facade);
+    const building = yield* facadeSteps();
+    building.position.set(0, floor(0, wall + 13.6) - 0.035, wall);
+    e.snowCover.watch(building);
+    group.add(building);
+    yield* warmFestival(e, building);
+    facade = building;
     updates.push(facade.userData.updateNight);
     e.renderer.shadowMap.needsUpdate = true;
     yield true;
-    detail.add(makePaving(floor, night, snow));
+    const paving = makePaving(floor, night, snow);
+    detail.add(paving);
+    yield* warmFestival(e, paving);
     yield;
-    detail.add(makeRail(night, seconds, screen, floor));
+    const rails = makeRail(night, seconds, screen, floor);
+    detail.add(rails);
+    yield* warmFestival(e, rails);
     yield;
     const gold = yield* festivalFirSteps(false, night, snow, seconds, screen);
     updates.push(gold.userData.updateNight);
@@ -105,11 +112,13 @@ export function makeGallery(e: CityEngine) {
       const booth = yield* boothSteps(Math.sign(x));
       place(booth, x, z, a);
       e.snowCover.watch(booth.getObjectByName('Tensioned canvas')!);
+      yield* warmFestival(e, booth);
       updates.push(booth.userData.updateNight);
       yield true;
     }
     const canopy = makeCanopy(floor, night, seconds, screen);
     detail.add(canopy);
+    yield* warmFestival(e, canopy);
     updates.push(canopy.userData.updateNight);
     yield;
     const seats = makeSeats();
@@ -124,11 +133,13 @@ export function makeGallery(e: CityEngine) {
       place(tree, x, z, i * 4.3);
       yield;
     }
-    crowd = yield* visitorSteps();
-    for (const visitor of crowd.userData.visitors)
+    const visitors = yield* visitorSteps();
+    for (const visitor of visitors.userData.visitors)
       visitor.position.y = floor(visitor.position.x, visitor.position.z);
-    crowd.userData.setFloor(floor);
-    detail.add(crowd);
+    visitors.userData.setFloor(floor);
+    detail.add(visitors);
+    yield* warmFestival(e, visitors);
+    crowd = visitors;
     e.renderer.shadowMap.needsUpdate = true;
   }
   const stages = populate();

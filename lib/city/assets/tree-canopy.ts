@@ -3,10 +3,10 @@ import * as THREE from 'three';
 /** Original low-cost crowns for the city-wide tree instances. These are
  * botanical approximations, not surveyed individual crown shapes. The near
  * camera textured trees remain responsible for branches and individual leaves. */
-export type CanopyDetail = 'medium' | 'distant';
+export type CanopyDetail = 'medium' | 'distant' | 'motion';
 export const CANOPY_TRIANGLE_BUDGETS = {
-  broadleaf: { medium: 240, distant: 60 },
-  conifer: { medium: 42, distant: 42 },
+  broadleaf: { medium: 240, distant: 60, motion: 14 },
+  conifer: { medium: 42, distant: 42, motion: 14 },
 } as const;
 
 const TAU = Math.PI * 2;
@@ -70,7 +70,35 @@ export function createCanopyGeometry(
     colors.push(...crownColor(point.x, point.y, point.z, section));
   };
 
-  if (!conifer) {
+  if (!conifer && detail === 'motion') {
+    // Round the three lobes into a single asymmetric crown with the same
+    // tilted long axis and raised shoulders. Share the original colour ramp.
+    const peak = new THREE.Vector3(0.005, 1, -0.015),
+      base = new THREE.Vector3(-0.03, 0.45, 0.01),
+      ring = Array.from({ length: 7 }, (_, i) => {
+        const a = (i * TAU) / 7;
+        const point = new THREE.Vector3(
+          0.27 * Math.cos(a),
+          0.675 + 0.025 * Math.sin(3 * a),
+          0.205 * Math.sin(a) - 0.07 * Math.cos(a),
+        );
+        const normal = new THREE.Vector3(
+          Math.cos(a) + 0.3 * Math.sin(a),
+          0.08,
+          Math.sin(a),
+        ).normalize();
+        return { point, normal, section: i % 3 };
+      });
+    for (const [i, a] of ring.entries()) {
+      const b = ring[(i + 1) % ring.length];
+      vertex(peak, new THREE.Vector3(0, 1, 0), 0);
+      vertex(b.point, b.normal, b.section);
+      vertex(a.point, a.normal, a.section);
+      vertex(base, new THREE.Vector3(0, -1, 0), 1);
+      vertex(a.point, a.normal, a.section);
+      vertex(b.point, b.normal, b.section);
+    }
+  } else if (!conifer) {
     // Three evenly tessellated lobes retain rounded branch masses at 80 triangles each.
     // Distant icosahedra reuse the same branch positions (60 triangles total).
     const primitive =
@@ -113,19 +141,29 @@ export function createCanopyGeometry(
   } else {
     // Four closed, offset bough whorls replace three identical cone hats.
     // Five points per whorl x two fans x four tiers = 40 triangles (was 42).
-    const tiers = [
-      [0.34, 0.67, 0.25],
-      [0.49, 0.81, 0.205],
-      [0.65, 0.92, 0.15],
-      [0.8, 1.0, 0.095],
-    ];
+    const motion = detail === 'motion';
+    // Aerial motion can see only the upper fans. Retain the widest rim,
+    // an intermediate shoulder and the pointed tip at the original height.
+    const tiers = motion
+      ? [
+          [0.34, 0.69, 0.25],
+          [0.54, 0.86, 0.185],
+          [0.75, 1, 0.115],
+        ]
+      : [
+          [0.34, 0.67, 0.25],
+          [0.49, 0.81, 0.205],
+          [0.65, 0.92, 0.15],
+          [0.8, 1.0, 0.095],
+        ];
     for (const [tier, [base, tip, radius]] of tiers.entries()) {
+      const sides = motion && tier === 2 ? 4 : 5;
       const ring: THREE.Vector3[] = [],
         ringNormals: THREE.Vector3[] = [];
       const offsetX = Math.sin(tier * 1.7) * 0.012,
         offsetZ = Math.cos(tier * 2.3) * 0.009;
-      for (let side = 0; side < 5; side++) {
-        const angle = (side / 5) * TAU + tier * 1.03,
+      for (let side = 0; side < sides; side++) {
+        const angle = (side / sides) * TAU + tier * 1.03,
           reach = radius * (0.9 + Math.sin(side * 2.3 + tier * 1.8) * 0.1);
         ring.push(
           new THREE.Vector3(
@@ -140,12 +178,13 @@ export function createCanopyGeometry(
       }
       const top = new THREE.Vector3(offsetX, tip, offsetZ),
         bottom = new THREE.Vector3(offsetX, base + 0.055, offsetZ);
-      for (let side = 0; side < 5; side++) {
-        const next = (side + 1) % 5;
+      for (let side = 0; side < sides; side++) {
+        const next = (side + 1) % sides;
         // With Y up, clockwise viewed from above faces outwards.
         vertex(top, new THREE.Vector3(0, 1, 0), tier);
         vertex(ring[next], ringNormals[next], tier);
         vertex(ring[side], ringNormals[side], tier);
+        if (motion) continue;
         vertex(bottom, new THREE.Vector3(0, -1, 0), tier);
         vertex(
           ring[side],
@@ -260,4 +299,73 @@ export function prepareConiferOrbit(
     };
     mesh.onAfterRender = mesh.onBeforeShadow = restore;
   };
+}
+
+interface CanopyCell {
+  mesh: THREE.InstancedMesh;
+  original: THREE.BufferGeometry;
+  motion: THREE.BufferGeometry;
+  diameter: number;
+}
+
+/** The temporary geometry is borrowed only by the main orbit beauty pass.
+ * Keep the existing instancing, culling bounds, snow and lighting materials.
+ * Regional previews and utility scenes never register with this pass. */
+export class CanopyMotion {
+  private static readonly forests = new WeakMap<THREE.Group, CanopyMotion>();
+  static forGroup(group: THREE.Group) {
+    return this.forests.get(group);
+  }
+  private readonly cells: CanopyCell[] = [];
+  private readonly identity = new THREE.Matrix4();
+  private readonly fir = createCanopyGeometry(true, 'motion');
+  private readonly leaf = createCanopyGeometry(false, 'motion');
+  constructor(
+    group: THREE.Group,
+    conifer: THREE.BufferGeometry,
+    broadleaf: THREE.BufferGeometry,
+  ) {
+    CanopyMotion.forests.set(group, this);
+    conifer.addEventListener('dispose', () => this.fir.dispose());
+    broadleaf.addEventListener('dispose', () => this.leaf.dispose());
+  }
+  add(mesh: THREE.InstancedMesh, conifer: boolean, height: number) {
+    this.cells.push({
+      mesh,
+      original: mesh.geometry,
+      motion: conifer ? this.fir : this.leaf,
+      diameter: height * 0.57,
+    });
+  }
+  begin(camera: THREE.Camera, viewportHeight: number) {
+    const focal = camera.projectionMatrix.elements[5] * viewportHeight * 0.5;
+    for (let i = 0; i < this.cells.length; i++) {
+      const { mesh, original, motion, diameter } = this.cells[i];
+      const sphere = mesh.boundingSphere;
+      if (
+        !sphere ||
+        !mesh.frustumCulled ||
+        mesh.instanceMatrix.version ||
+        mesh.geometry !== original ||
+        !mesh.matrixWorld.equals(this.identity) ||
+        Array.isArray(mesh.material) ||
+        mesh.material.side !== THREE.FrontSide
+      )
+        continue;
+      // Apply both limits to the closest edge and the tallest tree in the
+      // entire cell. Keep full crowns when zoom, DPR or tree size enlarges them.
+      const distance = Math.max(3000, (diameter * focal) / 9) + sphere.radius;
+      if (
+        sphere.center.distanceToSquared(camera.position) >
+        distance * distance
+      )
+        mesh.geometry = motion;
+    }
+  }
+  restore() {
+    for (let i = 0; i < this.cells.length; i++) {
+      const { mesh, original, motion } = this.cells[i];
+      if (mesh.geometry === motion) mesh.geometry = original;
+    }
+  }
 }

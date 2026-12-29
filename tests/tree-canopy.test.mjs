@@ -7,7 +7,7 @@ const { createCanopyGeometry, prepareConiferOrbit, CANOPY_TRIANGLE_BUDGETS } =
   await import(cityModule('assets/tree-canopy'));
 
 for (const conifer of [false, true]) {
-  for (const detail of ['medium', 'distant']) {
+  for (const detail of ['medium', 'distant', 'motion']) {
     test(`${conifer ? 'conifer' : 'broadleaf'} ${detail} preserves height/clearance and existing triangle budget`, () => {
       const a = createCanopyGeometry(conifer, detail),
         b = createCanopyGeometry(conifer, detail),
@@ -19,7 +19,13 @@ for (const conifer of [false, true]) {
       assert.equal(corners.length / 3, a.userData.triangles);
       assert.equal(
         a.userData.triangles,
-        conifer ? 40 : detail === 'medium' ? 240 : 60,
+        detail === 'motion'
+          ? 14
+          : conifer
+            ? 40
+            : detail === 'medium'
+              ? 240
+              : 60,
       );
       assert.ok(
         corners.length / 3 <=
@@ -27,7 +33,15 @@ for (const conifer of [false, true]) {
       );
       assert.equal(
         position.count,
-        conifer ? 48 : detail === 'medium' ? 126 : 36,
+        detail === 'motion'
+          ? conifer
+            ? 17
+            : 9
+          : conifer
+            ? 48
+            : detail === 'medium'
+              ? 126
+              : 36,
       );
       assert.equal(
         new Set(corners).size,

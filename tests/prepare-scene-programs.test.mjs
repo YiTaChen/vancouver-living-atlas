@@ -456,3 +456,28 @@ test('a cancelled scheduler continuation cannot query a stale shader handle', as
   ]);
   f.material.dispose();
 });
+
+test('new prop links poll KHR before synchronous driver checks and survive disposal', async (t) => {
+  const clock = timers(t);
+  for (const cancelled of [true, false]) {
+    const f = fixture({ ready: false });
+    f.renderer.info.programs.length = 0;
+    f.renderer.compile = () => f.renderer.info.programs.push(f.program);
+    let queries = 0;
+    f.gl.isProgram = () => {
+      queries++;
+      assert.ok(f.raw.ready);
+      return f.raw.alive;
+    };
+    const pending = prepare(f, { onlyNew: true });
+    assert.equal(queries, 0);
+    assert.deepEqual(f.calls, [[f.raw, COMPLETION]]);
+    if (cancelled) f.material.dispose();
+    else f.raw.ready = true;
+    clock.run();
+    await pending;
+    assert.equal(queries, cancelled ? 0 : 1);
+    assert.equal(clock.pending.size, 0);
+    f.material.dispose();
+  }
+});

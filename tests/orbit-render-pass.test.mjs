@@ -6,6 +6,9 @@ import { cityModule } from './helpers/city-modules.mjs';
 
 const { OrbitRenderPass } = await import(cityModule('orbit-render-pass'));
 const { orbitDamping } = await import(cityModule('orbit-lifecycle'));
+const { CanopyMotion, createCanopyGeometry } = await import(
+  cityModule('assets/tree-canopy')
+);
 
 test('a released rotation settles in elapsed time at 20, 30, 60 and 120 Hz', () => {
   for (const hz of [20, 30, 60, 120]) {
@@ -171,4 +174,83 @@ test('failed depth copy falls back to the full draw, and exceptions restore borr
   assert.equal(second.city.water.material.depthFunc, T.LessEqualDepth);
   assert.equal(renderer.autoClear, true);
   assert(city.terrain.visible);
+});
+
+test('only moving Auto aerial views borrow small crowns, restoring every original on rest or failure', () => {
+  const { city, camera, renderer, frame } = fixture();
+  city.settings.qualityMode = 'auto';
+  city.sceneryMotion = {
+    auto: true,
+    mode: 'orbit',
+    altitudeM: 6000,
+    moving: false,
+  };
+  const fir = createCanopyGeometry(true);
+  const leaf = createCanopyGeometry(false, 'distant');
+  const forest = new CanopyMotion(city.vegetation, fir, leaf);
+  const material = new T.MeshStandardMaterial({ vertexColors: true });
+  function add(geometry, height = 25) {
+    const mesh = new T.InstancedMesh(geometry, material, 10);
+    mesh.computeBoundingSphere();
+    city.vegetation.add(mesh);
+    forest.add(mesh, geometry === fir, height);
+    return mesh;
+  }
+  const a = add(fir),
+    b = add(fir),
+    c = add(leaf);
+  const damaged = add(fir),
+    large = add(leaf, 250);
+  damaged.instanceMatrix.needsUpdate = true;
+  const matrix = a.instanceMatrix;
+  let expected = false,
+    fail = false,
+    temporary;
+  const render = renderer.render;
+  renderer.render = () => {
+    assert.equal(a.geometry.userData.detail === 'motion', expected);
+    assert.equal(c.geometry.userData.detail === 'motion', expected);
+    assert.equal(a.geometry, b.geometry);
+    assert.equal(a.instanceMatrix, matrix);
+    assert.equal(c.material, material);
+    assert.equal(damaged.geometry, fir);
+    assert.equal(large.geometry, leaf);
+    if (expected) {
+      temporary ??= a.geometry;
+      assert.equal(temporary, a.geometry);
+    }
+    if (fail) throw Error('interrupted');
+    render();
+  };
+  const draw = (moving) => {
+    expected = moving;
+    frame();
+    assert.equal(a.geometry, fir);
+    assert.equal(c.geometry, leaf);
+  };
+  draw(false);
+  camera.position.x = 200;
+  draw(true);
+  draw(false);
+  city.settings.qualityMode = 'manual';
+  camera.position.x++;
+  draw(false);
+  city.settings.qualityMode = 'auto';
+  camera.position.y = 2500;
+  draw(false);
+  camera.position.y = 6000;
+  renderer.shadowMap.enabled = true;
+  draw(false);
+  renderer.shadowMap.enabled = false;
+  draw(false);
+  camera.position.x++;
+  fail = true;
+  assert.throws(() => draw(true), /interrupted/);
+  assert.equal(a.geometry, fir);
+  assert.equal(c.geometry, leaf);
+  let disposed = 0;
+  temporary.addEventListener('dispose', () => disposed++);
+  fir.dispose();
+  assert.equal(disposed, 1);
+  leaf.dispose();
 });

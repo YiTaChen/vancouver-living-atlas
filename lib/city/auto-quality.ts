@@ -116,6 +116,8 @@ export class AutoQualityController {
   private hits = 0;
   private interacting = false;
   private verified = false;
+  private motionLimitedUntil = 0;
+  private provisionalScale = false;
   private pending?: SceneProfile;
   private readonly backoff = new Map<
     string,
@@ -147,10 +149,20 @@ export class AutoQualityController {
         ? hint
         : undefined;
     if (this.pending) this.hits++;
-    // Unknown views use the base geometry without increasing pixel cost.
+    // A struggling drag is evidence about the cost of redrawing the whole
+    // view, even if the stationary map cache is fast. Use it only when
+    // starting a NEW, unmeasured view. Never resize partway through the drag.
+    this.provisionalScale =
+      !this.pending &&
+      this.scale === 1 &&
+      this.motionLimitedUntil > this.foregroundMs;
     // An animated flight must not turn on destination shadows en route.
     if (!this.pending || scene.interacting)
-      this.change('balanced', this.scale, 'scene-entry');
+      this.change(
+        'balanced',
+        this.provisionalScale ? 0.8 : this.scale,
+        'scene-entry',
+      );
   }
 
   private updateScene(scene: AutoScene) {
@@ -159,7 +171,8 @@ export class AutoQualityController {
     if (!scene.interacting && this.pending) {
       const profile = this.pending;
       this.pending = undefined;
-      this.change(profile.quality, profile.resolutionScale, 'scene-recall');
+      if (profile.quality !== 'high' || this.cap() === 'high')
+        this.change(profile.quality, profile.resolutionScale, 'scene-recall');
     }
     // Measurements from the drag should never resize a newly resting view.
     if (!changed && this.interacting !== scene.interacting)
@@ -399,6 +412,19 @@ export class AutoQualityController {
     const highHeadroom = this.p95 <= targetMs * 0.8;
     // Leave ordinary gestures at a single resolution. Only prolonged severe
     // overload can trigger the existing bounded fallback during a gesture.
+    if (
+      this.interacting &&
+      this.scene &&
+      this.scale === 1 &&
+      this.warmupMs >= 3500 &&
+      sorted.length >= 45
+    ) {
+      // A single hitch cannot affect the next visit. Respect a settled
+      // 30 Hz display and expire old pressure even after a long idle.
+      if (slow || (this.median > targetMs && slowFraction > 0.2))
+        this.motionLimitedUntil = this.foregroundMs + 30000;
+      else if (resolutionHeadroom) this.motionLimitedUntil = 0;
+    }
     if (this.interacting && this.median <= targetMs * 1.8) {
       this.slowSince = this.headroomSince = this.highHeadroomSince = null;
       this.reason = 'camera-motion';
@@ -411,7 +437,7 @@ export class AutoQualityController {
       !slow &&
       this.warmupMs >= 4500 &&
       sorted.length >= 45 &&
-      this.p95 < targetMs * 1.65
+      this.p95 <= targetMs * 1.8
     ) {
       this.memory.remember(this.scene, {
         quality: this.quality,
@@ -448,6 +474,7 @@ export class AutoQualityController {
   }
 
   private lower(): void {
+    this.provisionalScale = false;
     const travel =
       this.mode === 'drive' || this.mode === 'boat' || this.mode === 'flight';
     if (this.quality === 'high' && (!travel || this.scale !== 1)) {
@@ -479,7 +506,13 @@ export class AutoQualityController {
     const movingTravel =
       this.moving && this.mode !== 'walk' && this.mode !== 'orbit';
     if (this.scale !== 1) {
-      if (stableMs >= (movingTravel ? 12_000 : 8_000)) {
+      const dwell = movingTravel
+        ? 12_000
+        : this.provisionalScale
+          ? 3_000
+          : 8_000;
+      if (stableMs >= dwell) {
+        this.provisionalScale = false;
         this.change(
           this.quality,
           SCALES[SCALES.indexOf(this.scale) - 1],

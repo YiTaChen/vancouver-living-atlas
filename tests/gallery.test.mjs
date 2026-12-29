@@ -250,3 +250,41 @@ void test('night bounce uses the sampled coat and can be removed after changing 
   next.material.dispose();
   city.snowCover.dispose();
 });
+
+test('GPU preparation keeps the original tree and courthouse until each replacement is ready', async () => {
+  const { makeGallery } = await import(cityModule('gallery-plaza'));
+  const city = fixture();
+  const pending = [];
+  city.prepareStreamedPrograms = (part) =>
+    new Promise((resolve) => {
+      assert.equal(part.visible, false);
+      pending.push({ part, resolve });
+    });
+  const plaza = makeGallery(city);
+  city.camera.position.copy(plaza.group.position);
+  const step = () => plaza.update(city.camera);
+  for (let i = 0; i < 75 && !pending.length; i++) step();
+  assert.equal(pending.length, 1);
+  for (let i = 0; i < 8; i++) step();
+  assert.equal(plaza.firReady, false);
+  pending[0].resolve();
+  await tick();
+  step();
+  assert.equal(plaza.firReady, true);
+  assert.equal(pending[0].part.visible, true);
+  for (let i = 0; i < 100 && pending.length < 2; i++) step();
+  assert.equal(pending.length, 2);
+  assert.equal(plaza.facadeReady, false);
+  pending[1].resolve();
+  await tick();
+  step();
+  assert.equal(plaza.facadeReady, true);
+  for (let i = 0; i < 100 && pending.length < 3; i++) step();
+  assert.equal(pending.length, 3);
+  plaza.dispose();
+  pending[2].resolve();
+  await tick();
+  step();
+  assert.equal(plaza.group.children.length, 0);
+  assert.equal(plaza.facadeReady, false);
+});

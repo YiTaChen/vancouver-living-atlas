@@ -538,3 +538,40 @@ test('a failed recalled High is backed off locally and cannot strand a different
   assert.ok(h.policy.snapshot().highRetryMs > 0);
   assert.equal(h.run(40000).quality, 'high');
 });
+
+test('expensive motion can budget a new cold view without resizing the drag or overriding a verified view', () => {
+  const h = harness();
+  h.run(7000, frame60, view('wide'));
+  h.run(9600, 40, view('wide', true));
+  assert.equal(h.run(4000, frame60, view('wide')).resolutionScale, 1);
+  assert.equal(h.events.length, 0);
+  assert.equal(h.step(frame60, view('plaza')).resolutionScale, 0.8);
+  assert.equal(h.run(3400, frame60, view('plaza')).resolutionScale, 0.8);
+  assert.equal(h.run(3600).resolutionScale, 1);
+  assert.equal(h.policy.snapshot().quality, 'balanced');
+  h.run(7100, 42, view('plaza', true));
+  assert.equal(h.step(frame60, view('wide')).resolutionScale, 1);
+  assert.equal(h.policy.snapshot().sceneHits, 1);
+});
+test('a brief pan, 30 Hz display or stale motion cannot lower a new view', () => {
+  for (const [duration, interval, idle] of [
+    [3000, 42, 0],
+    [20000, 1000 / 30, 0],
+    [8000, 42, 32000],
+  ]) {
+    const h = harness();
+    h.run(duration, interval, view('wide', true));
+    h.run(idle, 1000 / 30, view('wide'));
+    assert.equal(h.step(frame60, view('street')).resolutionScale, 1);
+  }
+});
+test('a cap applied during an animated recall takes precedence over a pending High hint', () => {
+  const h = harness();
+  h.run(28500, frame60, view('plaza'));
+  h.step(frame60, view('other'));
+  h.step(frame60, { ...view('plaza', true), transitioning: true });
+  assert.equal(
+    h.step(frame60, { ...view('plaza'), maxQuality: 'balanced' }).quality,
+    'balanced',
+  );
+});

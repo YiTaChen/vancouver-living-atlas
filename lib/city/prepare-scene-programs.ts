@@ -41,12 +41,17 @@ export async function prepareScenePrograms(
   renderer.compile(scene, camera, options.targetScene);
   if (unavailable()) throw aborted();
   const pending = new Map<WebGLProgram, string>();
+  const owners = options.onlyNew
+    ? new Map<WebGLProgram, { program: unknown }>()
+    : undefined;
   // Copy native handles now: Three's program wrapper clears .program on destroy.
   // The renderer.info array itself also changes as streaming releases resources.
   for (const entry of renderer.info.programs ?? []) {
     const program = entry.program as WebGLProgram | undefined;
-    if (program && !previous?.has(program) && !linkedPrograms.has(program))
+    if (program && !previous?.has(program) && !linkedPrograms.has(program)) {
       pending.set(program, entry.name || `program ${entry.id}`);
+      owners?.set(program, entry);
+    }
   }
   if (!pending.size) return;
   const extension = gl.getExtension('KHR_parallel_shader_compile');
@@ -92,7 +97,14 @@ export async function prepareScenePrograms(
           unvisited--;
           first = false;
           // Another preparation may have verified this link since our snapshot.
-          if (linkedPrograms.has(program) || !gl.isProgram(program)) {
+          // For a new private batch Three clears the wrapper on deletion.
+          // isProgram can block behind *all* outstanding GPU work. Check
+          // asynchronous KHR completion before synchronizing that handle.
+          const owner = extension && owners?.get(program);
+          if (
+            linkedPrograms.has(program) ||
+            (owner ? owner.program !== program : !gl.isProgram(program))
+          ) {
             pending.delete(program);
             continue;
           }
@@ -102,6 +114,10 @@ export async function prepareScenePrograms(
           ) {
             pending.delete(program);
             pending.set(program, label);
+            continue;
+          }
+          if (owner && !gl.isProgram(program)) {
+            pending.delete(program);
             continue;
           }
           if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {

@@ -28,6 +28,7 @@ import {
   type TreeRoadPolygon,
 } from './park-tree-road-clearance';
 import {
+  CanopyMotion,
   createCanopyGeometry,
   prepareConiferOrbit,
 } from './assets/tree-canopy';
@@ -506,6 +507,7 @@ export function* forestSteps<T extends ForestTree>(
 ) {
   const prepareConifer =
     orbitCamera && prepareConiferOrbit(conifer, orbitCamera);
+  const motion = orbitCamera && new CanopyMotion(vegetation, conifer, lowLeaf);
   const cells = new Map<string, typeof trees>();
   for (const t of trees) {
     const key = Math.floor(t.x / 350) + ',' + Math.floor(t.z / 350);
@@ -521,8 +523,10 @@ export function* forestSteps<T extends ForestTree>(
     ] as [typeof trees, THREE.BufferGeometry, THREE.MeshStandardMaterial][]) {
       if (!list.length) continue;
       const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      let tallest = 0;
       for (let i = 0; i < list.length; i++) {
         const t = list[i];
+        tallest = Math.max(tallest, t.h);
         dummy.position.set(t.x, elevation(t), t.z);
         dummy.scale.set(t.h, t.h, t.h);
         dummy.rotation.set(0, hash(t.seed) * Math.PI, 0);
@@ -550,6 +554,7 @@ export function* forestSteps<T extends ForestTree>(
         low.castShadow = false;
         low.receiveShadow = true;
         low.computeBoundingSphere();
+        motion?.add(low, false, tallest);
         const lod = new THREE.LOD(),
           center = mesh.boundingSphere!.center;
         lod.position.copy(center);
@@ -560,6 +565,7 @@ export function* forestSteps<T extends ForestTree>(
         vegetation.add(lod);
       } else {
         prepareConifer?.(mesh);
+        motion?.add(mesh, true, tallest);
         vegetation.add(mesh);
       }
     }

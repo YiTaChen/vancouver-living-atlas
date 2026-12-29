@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { CityEngine } from './engine';
 import { visitorSteps } from './gallery-crowd';
-import { advanceFestival } from './festival-steps';
+import { advanceFestival, warmFestival } from './festival-steps';
 import { makeGroveTree } from './gallery-grove';
 import { boothSteps } from './gallery-sides';
 import { FestivalLights, randomSequence } from './gallery-tree';
@@ -825,6 +825,7 @@ export function makeHarbourMarket(e: CityEngine) {
     const lane = makeLane(floor, night, seconds, screen);
     group.add(lane, pools(floor, night, e.snowCover.depth));
     e.snowCover.watch(lane.getObjectByName('Market roofs')!);
+    yield* warmFestival(e, lane);
     updates.push(lane.userData.updateNight);
     e.renderer.shadowMap.needsUpdate = true;
     for (const site of gateway) {
@@ -837,6 +838,7 @@ export function makeHarbourMarket(e: CityEngine) {
       e.snowCover.watch(booth.getObjectByName('Tensioned canvas')!);
       updates.push(booth.userData.updateNight);
       group.add(booth);
+      yield* warmFestival(e, booth);
     }
     e.renderer.shadowMap.needsUpdate = true;
     for (const [i, [x, z]] of maples.entries()) {
@@ -846,9 +848,11 @@ export function makeHarbourMarket(e: CityEngine) {
       group.add(maple);
     }
     yield true;
-    crowd = yield* visitorSteps('market');
-    crowd.userData.setFloor(floor);
-    group.add(crowd);
+    const visitors = yield* visitorSteps('market');
+    visitors.userData.setFloor(floor);
+    group.add(visitors);
+    yield* warmFestival(e, visitors);
+    crowd = visitors;
   }
   const stages = build();
   let done = false;

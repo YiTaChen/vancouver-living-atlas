@@ -1722,8 +1722,11 @@ export class CityEngine {
     this.travelOcclusion?.refresh([group]);
   }
   prepareStationPrograms(group: THREE.Group) {
+    return this.prepareStreamedPrograms(group);
+  }
+  prepareStreamedPrograms(group: THREE.Object3D) {
     // The initial city compile already covers stations present at startup.
-    // Later stations need the same lighting and output target as the next
+    // Later arrivals need the same lighting and output target as the next
     // composer pass before the first visible draw can request uniforms.
     if (!this.renderReady || this.disposed || this.contextLost) return;
     return withRendererState(this.renderer, () => {

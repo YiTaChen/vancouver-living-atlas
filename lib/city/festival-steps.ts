@@ -1,4 +1,27 @@
 import * as T from 'three';
+import type { CityEngine } from './engine';
+
+// Retain ownership in the display group throughout, including cancellation.
+// Keep rendering the placeholder until the actual HDR shader is linked.
+export function* warmFestival(e: CityEngine, part: T.Object3D) {
+  if (!e.prepareStreamedPrograms) return;
+  const visible = part.visible;
+  part.visible = false;
+  try {
+    const preparation = e.prepareStreamedPrograms(part);
+    if (!preparation) return;
+    let finished = false;
+    const resume = () => {
+      finished = true;
+    };
+    // This is speculative. The normal render path still checks shader errors
+    // and must remain available if preparation is interrupted.
+    void preparation.then(resume, resume);
+    while (!finished) yield true as const;
+  } finally {
+    part.visible = visible;
+  }
+}
 
 // Stop before a new, indivisible prop (yield true) or once the small CPU
 // allowance runs out. Fast devices can finish several geometry batches in
