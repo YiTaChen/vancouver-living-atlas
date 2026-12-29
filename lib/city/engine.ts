@@ -535,7 +535,7 @@ export class CityEngine {
         this.trafficGroup,
       );
       this.sun.position.set(-2500, 3600, 1400);
-      this.sun.castShadow = true;
+      this.sun.castShadow = this.renderer.shadowMap.enabled;
       Object.assign(this.sun.shadow.camera, {
         left: -2700,
         right: 2700,
@@ -1201,7 +1201,7 @@ export class CityEngine {
         this.scene,
         this.ssao,
         this.fxaa,
-        this.settings.quality !== 'balanced',
+        this.renderer.shadowMap.enabled,
       );
     }
     performance.mark('atlas.warmup-end');
@@ -1423,7 +1423,18 @@ export class CityEngine {
     target = this.controls.target,
     mode = this.settings.mode,
   ) {
-    if (this.compatibleGraphics || this.settings.quality === 'balanced') return;
+    const detailed =
+      !this.compatibleGraphics && this.settings.quality !== 'balanced';
+    const shadows = detailed && view.position.distanceTo(target) < 4500;
+    // Three invalidates lit material programs when the shadow-casting light
+    // count changes. Toggling the renderer alone can leave a shadow sampler
+    // pointing at a map already released during an Ultra resolution change.
+    const map = this.renderer.shadowMap;
+    if (this.sun.castShadow !== shadows || map.enabled !== shadows) {
+      this.sun.castShadow = map.enabled = shadows;
+      map.needsUpdate = shadows;
+    }
+    if (!detailed) return;
     const direction = this.sun.position.clone().sub(this.sun.target.position);
     const coverage = shadowCoverage({
       mode: this.tesla?.active
@@ -1625,14 +1636,6 @@ export class CityEngine {
     if (this.settings.traffic)
       this.traffic?.vehicleAssets.prepareRender(this.camera);
     this.renderer.info.reset();
-    const shadows =
-      !this.compatibleGraphics &&
-      this.settings.quality !== 'balanced' &&
-      this.camera.position.distanceTo(this.controls.target) < 4500;
-    if (shadows !== this.renderer.shadowMap.enabled) {
-      this.renderer.shadowMap.enabled = shadows;
-      this.renderer.shadowMap.needsUpdate = shadows;
-    }
     const ao =
       !this.compatibleGraphics &&
       this.settings.quality !== 'balanced' &&
@@ -2406,10 +2409,6 @@ export class CityEngine {
     this.vegetation.visible = settings.trees;
     this.controls.autoRotate = settings.autoRotate;
     this.resizeQuality();
-    this.renderer.shadowMap.enabled =
-      !this.compatibleGraphics &&
-      this.settings.quality !== 'balanced' &&
-      this.camera.position.distanceTo(this.controls.target) < 4500;
     this.controls.autoRotateSpeed = 0.5;
     this.trafficGroup.visible = settings.traffic;
     if (this.railway) this.railway.group.visible = settings.trains;

@@ -71,6 +71,7 @@ await test('the compatible coastal draw shares the sky, water and lighting witho
     assert.equal(scene.fog, city.scene.fog);
     assert(resources.every((o) => o.parent === scene));
     assert.equal(city.renderer.shadowMap.enabled, false);
+    assert.equal(city.sun.castShadow, false);
   };
   view.render(1200);
   view.render(2400);

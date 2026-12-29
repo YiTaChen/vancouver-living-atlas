@@ -347,3 +347,29 @@ test('weather changes update direct and indirect light, fog, glass, sky and envi
   e.sky.geometry.dispose();
   e.sky.material.dispose();
 });
+
+test('light shadow variants track Ultra, Balanced, High and the 4500m orbit threshold', () => {
+  const e = fixture();
+  for (const [quality, enabled] of [
+    ['ultra', true],
+    ['balanced', false],
+    ['high', true],
+    ['balanced', false],
+    ['ultra', true],
+  ]) {
+    e.renderer.shadowMap.needsUpdate = false;
+    e.applySettings({ ...e.settings, qualityMode: 'manual', quality });
+    assert.equal(e.sun.castShadow, enabled);
+    assert.equal(e.renderer.shadowMap.enabled, enabled);
+    if (enabled) assert.ok(e.renderer.shadowMap.needsUpdate);
+  }
+  e.camera.position.copy(e.controls.target).add(new THREE.Vector3(4501, 0, 0));
+  e.updateShadowFrustum();
+  assert.equal(e.sun.castShadow, false);
+  assert.equal(e.renderer.shadowMap.enabled, false);
+  e.camera.position.x -= 2;
+  e.renderer.shadowMap.needsUpdate = false;
+  e.updateShadowFrustum();
+  assert.ok(e.sun.castShadow && e.renderer.shadowMap.enabled);
+  assert.ok(e.renderer.shadowMap.needsUpdate);
+});

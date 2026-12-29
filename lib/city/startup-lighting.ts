@@ -45,8 +45,11 @@ export class StartupLighting {
     const detailed =
       !city.compatibleGraphics && city.settings.quality !== 'balanced';
     const shadows = detailed && distance < 4500;
-    if (shadows !== renderer.shadowMap.enabled) {
-      renderer.shadowMap.enabled = shadows;
+    if (
+      shadows !== renderer.shadowMap.enabled ||
+      shadows !== city.sun.castShadow
+    ) {
+      city.sun.castShadow = renderer.shadowMap.enabled = shadows;
       renderer.shadowMap.needsUpdate = shadows;
     }
     if (shadows)
